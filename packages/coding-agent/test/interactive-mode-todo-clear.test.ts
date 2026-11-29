@@ -288,9 +288,11 @@ describe("InteractiveMode todo HUD", () => {
 		]);
 		const lines = todoRows(mode, 80);
 
-		// Unboxed, with a bare title; overall progress colors the spine, not the title.
+		// Unboxed, with total progress visible even when the section folds.
 		expect(lines).not.toContain("─".repeat(80));
-		expect(lines.find(line => line.includes("TODO"))?.trim()).toBe("TODO");
+		expect(lines.find(line => line.includes("TODO"))?.trim()).toBe(
+			`${currentTheme().symbols.symbol("nav.collapse")} TODO 1/4`,
+		);
 		// The completed task stays as the active stage's lead row.
 		expect(rowsWith(lines, "I. Foundation", "1/3")).toBe(true);
 		// The test terminal draws no emoji, so one-cell icons render as their fallbacks.
@@ -311,7 +313,9 @@ describe("InteractiveMode todo HUD", () => {
 	it("omits the roman numeral for a lone stage and caps long stage lists with an overflow row", () => {
 		mode.setTodos(todos("Tasks", { alpha: "pending", beta: "pending" }));
 		let lines = todoRows(mode, 80);
-		expect(lines.find(line => line.includes("TODO"))?.trim()).toBe("TODO");
+		expect(lines.find(line => line.includes("TODO"))?.trim()).toBe(
+			`${currentTheme().symbols.symbol("nav.collapse")} TODO 0/2`,
+		);
 		expect(rowsWith(lines, "Tasks", "0/2")).toBe(true);
 		expect(rowsWith(lines, "I. Tasks")).toBe(false);
 		expect(rowsWith(lines, "alpha")).toBe(true);
@@ -324,7 +328,10 @@ describe("InteractiveMode todo HUD", () => {
 		expect(rowsWith(lines, "V. Five")).toBe(true);
 		expect(rowsWith(lines, "Six")).toBe(false);
 		expect(rowsWith(lines, "2 more stages")).toBe(true);
-		expect(lines.find(line => line.includes("TODO"))?.trim()).toBe("TODO");
+		// Hidden stages still contribute to the header's total progress.
+		expect(lines.find(line => line.includes("TODO"))?.trim()).toBe(
+			`${currentTheme().symbols.symbol("nav.collapse")} TODO 0/7`,
+		);
 	});
 
 	it("wraps a row wider than the panel beneath its own content instead of the panel edge", () => {
@@ -345,7 +352,8 @@ describe("InteractiveMode todo HUD", () => {
 		while (styled.length > 0 && Bun.stripANSI(styled.at(-1)!).trim() === "") styled.pop();
 		const rows = styled.map(row => Bun.stripANSI(row).trimEnd());
 		const indexOf = (part: string) => rows.findIndex(row => row.includes(part));
-		const pad = " ".repeat(rows.find(row => row.trim() === "TODO")!.indexOf("TODO"));
+		const header = rows.find(row => row.includes("TODO"))!;
+		const pad = header.slice(0, header.indexOf(currentTheme().symbols.symbol("nav.collapse")));
 		const symbols = currentTheme().symbols;
 		const [branch, last, vertical] = (["tree.branch", "tree.last", "tree.vertical"] as const).map(name =>
 			symbols.symbol(name),

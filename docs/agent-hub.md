@@ -21,6 +21,8 @@ app.session.observe: Ctrl+S
 
 The double-`←` gesture is not a keybinding action. While focused on a subagent, double-`←` returns to the main session instead of opening the Hub.
 
+In the terminal, click the **Subagents** heading to fold or unfold its section. While viewing a subagent, the heading includes a separate **← Main agent** link, even when no agents are running. Clicking the link returns to main without changing the section's fold state.
+
 ## Roster and inspector
 
 The roster updates from the session's agent registry and progress events. Its responsive rows show:

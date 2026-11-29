@@ -4257,6 +4257,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#watchedSpotlightProbe = probe;
 			void probe.then(() => this.syncComposerState());
 		}
+		this.hud.subagents.viewing.set(viewing !== undefined);
 		this.composer.setState({
 			// Stop acts on the viewed session, so main's work shows none over an idle subagent: neither its
 			// turn nor a maintenance row, which is always main's.
@@ -8453,6 +8454,14 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	toggleToolOutputExpansion(): void {
 		this.#inputController.toggleToolOutputExpansion();
+	}
+
+	toggleNewestToolCard(): boolean {
+		return this.#presenter.toggleNewestTool();
+	}
+
+	toggleToolRuns(): "opened" | "folded" | undefined {
+		return this.#presenter.toggleToolRuns();
 	}
 
 	setToolsExpanded(expanded: boolean): void {

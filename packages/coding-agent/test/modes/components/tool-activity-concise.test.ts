@@ -184,6 +184,16 @@ describe("concise tool activity", () => {
 		]);
 		expect(text(concise)).not.toContain(LIST_OUTPUT);
 
+		// Grouped stays separate from per-call concise when rebuilding the same tool-only replies.
+		const grouped = render("grouped");
+		expect(rowsWith(grouped, "tool calls")).toEqual([expect.stringContaining("▸ 2 tool calls")]);
+		expect(text(grouped)).not.toContain(LIST_OUTPUT);
+		expect(text(grouped)).not.toContain(FILE_CONTENT);
+		expect(grouped.toggleNewestToolCard()).toBe(true);
+		expect(text(grouped)).toContain(LIST_OUTPUT);
+		expect(grouped.toggleNewestToolCard()).toBe(true);
+		expect(text(grouped)).not.toContain(LIST_OUTPUT);
+
 		// Detailed draws the full cards, as before the mode existed.
 		const detailed = text(render("detailed"));
 		expect(detailed).toContain(LIST_OUTPUT);

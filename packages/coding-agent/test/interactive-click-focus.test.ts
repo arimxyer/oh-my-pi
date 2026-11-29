@@ -17,6 +17,7 @@ import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { jsx, type KeyEvent, signal } from "@oh-my-pi/pi-tui";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { cfgTuiMouse } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { initTheme } from "../src/ui/theme/service";
 import { createModeTerminal, type ModeTerminal, transcriptText } from "./helpers/mode-terminal";
 
@@ -113,6 +114,68 @@ describe("inline click-to-focus geometry", () => {
 		term.mouse({ x: 5, y: term.screen().length - 1 });
 		await term.settle();
 		expect(focus).not.toHaveBeenCalled();
+	});
+
+	it("returns from a nested agent through the Subagents header without losing the draft or opening the list", async () => {
+		cfgTuiMouse.set(mode.settings, true);
+		await mode.init({ suppressWelcomeIntro: true });
+		void mode.getUserInput();
+		const registry = AgentRegistry.global();
+		const agents = ["ClickParent", "ClickChild"].map(
+			() =>
+				new AgentSession({
+					agent: new Agent({
+						initialState: { model: session.agent.state.model, systemPrompt: ["Test"], tools: [], messages: [] },
+					}),
+					sessionManager: SessionManager.inMemory(),
+					settings: Settings.isolated(),
+					modelRegistry,
+				}),
+		);
+		const parent = registry.register({
+			id: "ClickParent",
+			displayName: "ClickParent",
+			kind: "sub",
+			parentId: MAIN_AGENT_ID,
+			session: agents[0]!,
+			status: "idle",
+		});
+		const child = registry.register({
+			id: "ClickChild",
+			displayName: "ClickChild",
+			kind: "sub",
+			parentId: parent.id,
+			session: agents[1]!,
+			status: "idle",
+		});
+		const click = async (label: string): Promise<void> => {
+			await term.waitFor(() => term.screen().some(row => row.includes("Subagents") && row.includes(label)), 1000);
+			const screen = term.screen();
+			const y = screen.findIndex(row => row.includes("Subagents") && row.includes(label));
+			term.mouse({ x: screen[y]!.indexOf(label), y });
+		};
+		try {
+			await mode.focusAgentSession(child.id);
+			mode.composer.setText("unfinished draft");
+			await term.waitFor(
+				() => term.screen().some(row => row.includes("Subagents") && row.includes("Main agent")),
+				1000,
+			);
+			await click("Subagents");
+			await term.waitFor(() => mode.hud.subagents.collapsed(), 1000);
+			// The return action skips ancestors and stays available with the list folded.
+			await click("Main agent");
+			await term.waitFor(() => mode.focusedAgentId === undefined, 1000);
+			await term.waitFor(() => !term.screen().some(row => row.includes("Main agent")), 1000);
+			expect(mode.viewSession).toBe(session);
+			expect(mode.composer.text()).toBe("unfinished draft");
+			expect(mode.hud.subagents.collapsed()).toBe(true);
+		} finally {
+			await mode.unfocusSession();
+			registry.unregister(child.id, child);
+			registry.unregister(parent.id, parent);
+			await Promise.all(agents.map(agent => agent.dispose()));
+		}
 	});
 
 	it("bands the hovered live task row and clears it off-target", async () => {
