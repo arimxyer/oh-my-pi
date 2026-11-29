@@ -1,6 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * Grouped activity: thinking and consecutive tool blocks share one summary at the first block.
+ * Grouped activity: thinking, tools and completion notices share one summary at the first block.
  * Visible reply text, prompts and other blocks end a run; a reply's leading thinking joins it.
  * Opening a run keeps its summary as a clickable header above its thinking and cards.
  */
@@ -8,13 +8,14 @@ import { type Accessor, computed, type JSXNode, type Signal, signal, type UiNode
 import type { TranscriptBlock } from "../../ui/shell";
 import type { TranscriptEntry } from "../types";
 
-/** A tool or assistant block's contribution to its activity summary. */
+/** A block's contribution to its activity summary. */
 export interface ToolRunMember {
 	readonly names: Accessor<readonly string[]>;
 	readonly running: Accessor<boolean>;
 	readonly failed: Accessor<number>;
 	readonly latest: Accessor<string | undefined>;
 	readonly thinking?: Accessor<number>;
+	readonly completions?: number;
 	readonly endsRun?: Accessor<boolean>;
 	/** Request statistics join existing work without starting a group of their own. */
 	readonly usage?: boolean;
@@ -182,6 +183,7 @@ export class ToolRuns {
 		const counts = new Map<string, number>();
 		let running = false;
 		let thoughts = 0;
+		let completions = 0;
 		let failed = 0;
 		let latest: string | undefined;
 		let latestRunning: string | undefined;
@@ -189,6 +191,7 @@ export class ToolRuns {
 			const info = members.get(member);
 			if (!info) continue;
 			thoughts += info.thinking?.() ?? 0;
+			completions += info.completions ?? 0;
 			for (const name of info.names()) counts.set(name, (counts.get(name) ?? 0) + 1);
 			const live = info.running();
 			if (live) running = true;
@@ -199,11 +202,12 @@ export class ToolRuns {
 		}
 		let calls = 0;
 		for (const count of counts.values()) calls += count;
-		if (calls === 0 && thoughts === 0) return undefined;
+		if (calls === 0 && thoughts === 0 && completions === 0) return undefined;
 		const shown = this.#open(block);
 		const countsLabel = [
 			thoughts > 0 ? `${thoughts} thinking block${thoughts === 1 ? "" : "s"}` : undefined,
 			calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : undefined,
+			completions > 0 ? `${completions} completion${completions === 1 ? "" : "s"}` : undefined,
 		]
 			.filter(Boolean)
 			.join(" · ");
