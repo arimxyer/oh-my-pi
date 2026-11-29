@@ -1,6 +1,6 @@
 /**
- * Collapsed tool activity (`display.toolActivity: grouped`): each run of tool cards draws as one
- * summary row; reply text between calls starts a new run; a click on the row shows its cards.
+ * Collapsed activity (`display.toolActivity: grouped`): thinking and tool cards between visible
+ * replies share one summary; clicking it shows their individual sections in order.
  */
 import { describe, expect, it } from "bun:test";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
@@ -244,5 +244,115 @@ describe("grouped display boundaries", () => {
 		expect(text).not.toContain("tool calls");
 		ctx.toolActivity = "grouped";
 		expect(renderTranscript(ctx).join("\n")).toContain("▸ 2 tool calls");
+	});
+});
+
+describe("grouped thinking and tools", () => {
+	function thought(ctx: InteractiveModeContext, text: string, answer?: string): void {
+		ctx.presentAssistant({
+			...reply(""),
+			content: [{ type: "thinking", thinking: text }, ...(answer ? [{ type: "text" as const, text: answer }] : [])],
+		});
+	}
+
+	it("folds thinking before, between and after calls without hiding the answer or losing individual folds", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		ctx.expandThinkingBlocks = true;
+		ctx.presentAssistant(reply("Before the work."));
+		thought(ctx, "first-thought");
+		bash(ctx, "one", "first-output");
+		thought(ctx, "second-thought");
+		bash(ctx, "two", "second-output");
+		thought(ctx, "final-thought", "The answer stays visible.");
+		bash(ctx, "three", "separate-output");
+		const term = attachTerminal(ctx, { columns: 140, rows: 60, fullscreen: true });
+		try {
+			const screen = () => term.screen().join("\n");
+			const click = (label: string) => {
+				const row = term.screen().findIndex(line => line.includes(label));
+				expect(row).toBeGreaterThanOrEqual(0);
+				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			};
+			expect(screen()).toContain("▸ 3 thinking blocks · 2 tool calls");
+			expect(screen()).toContain("Before the work.");
+			expect(screen()).toContain("The answer stays visible.");
+			expect(screen()).not.toContain("first-thought");
+			expect(screen()).not.toContain("first-output");
+			click("▸ 3 thinking blocks");
+			expect(screen()).toMatch(
+				/first-thought[\s\S]*first-output[\s\S]*second-thought[\s\S]*second-output[\s\S]*final-thought/,
+			);
+			expect(screen()).not.toContain("separate-output");
+			click("▾ Thought");
+			expect(screen()).not.toContain("first-thought");
+			expect(screen()).toContain("second-thought");
+			click("▾ 3 thinking blocks");
+			expect(screen()).not.toContain("second-thought");
+			expect(screen()).not.toContain("second-output");
+			click("▸ 3 thinking blocks");
+			expect(screen()).not.toContain("first-thought");
+			expect(screen()).toContain("second-thought");
+			expect(screen()).toContain("The answer stays visible.");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	it("lets the newest and all-group controls fold thinking-only work separated by replies and prompts", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		ctx.expandThinkingBlocks = true;
+		thought(ctx, "first-thought", "First answer.");
+		ctx.presentMessage({ role: "user", content: "Another request.", timestamp: 1 });
+		thought(ctx, "second-thought", "Second answer.");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		let text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("second-thought");
+		expect(text).not.toContain("first-thought");
+		expect(text).toContain("First answer.");
+		expect(text).toContain("Second answer.");
+		expect(ctx.toggleToolRuns()).toBe("folded");
+		text = renderTranscript(ctx).join("\n");
+		expect(text).not.toContain("second-thought");
+		expect(ctx.toggleToolRuns()).toBe("opened");
+		text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("first-thought");
+		expect(text).toContain("second-thought");
+		ctx.hideThinkingBlock = true;
+		text = renderTranscript(ctx).join("\n");
+		expect(text).not.toContain("first-thought");
+		expect(text).not.toContain("second-thought");
+		expect(text).toContain("First answer.");
+	});
+
+	it("updates a folded live group and keeps errors and subsequent reply boundaries visible", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		const view = ctx.presentAssistant();
+		view.transient.set(true);
+		view.message.set({ ...reply(""), content: [{ type: "thinking", thinking: "live-thought" }] });
+		expect(renderTranscript(ctx).join("\n")).toContain("▸ 1 thinking block");
+		expect(renderTranscript(ctx).join("\n")).not.toContain("live-thought");
+		bash(ctx, "one", "first-output", true);
+		view.message.set({
+			...reply(""),
+			content: [
+				{ type: "thinking", thinking: "live-thought" },
+				{ type: "text", text: "A visible update." },
+			],
+		});
+		view.finalized.set(true);
+		thought(ctx, "next-thought");
+		ctx.presentAssistant({ ...reply(""), stopReason: "error", errorMessage: "Service unavailable" });
+		thought(ctx, "after-error");
+		const text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("A visible update.");
+		expect(text).toContain("Service unavailable");
+		expect(text).toContain("1 failed");
+		expect(text).not.toContain("first-output");
+		expect(text).not.toContain("next-thought");
+		expect(text).not.toContain("after-error");
+		expect(text.match(/▸ 1 thinking block/g)).toHaveLength(3);
 	});
 });

@@ -143,11 +143,11 @@ export const KEYBINDINGS = {
 	},
 	"app.tools.toggleLatest": {
 		defaultKeys: "alt+e",
-		description: "Fold or unfold the newest tool card or group",
+		description: "Fold or unfold the newest activity group or tool card",
 	},
 	"app.tools.toggleRuns": {
 		defaultKeys: "alt+shift+e",
-		description: "Open every tool group, or fold all if any is open",
+		description: "Open every thinking and tool group, or fold all if any is open",
 	},
 	"app.tools.toggleVisibility": {
 		defaultKeys: "ctrl+shift+o",

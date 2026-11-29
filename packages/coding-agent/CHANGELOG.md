@@ -543,6 +543,7 @@
 ### Changed
 
 - Wrapped ordinary ask-form answers and Other inputs across rows while keeping the caret visible.
+- Grouped activity now folds thinking and tools together between assistant replies, with clickable individual thinking headers.
 - Migrated legacy fork display and fullscreen settings to the upstream settings without overriding explicit new choices.
 
 ## [19.3.0] - 2026-11-28

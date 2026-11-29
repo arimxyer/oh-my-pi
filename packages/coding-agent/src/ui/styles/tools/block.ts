@@ -327,6 +327,7 @@ function paintSlot(node: UiNode, cx: PaintContext): Block {
 	return {
 		rows: cx.height === undefined ? rows : rows.slice(0, cx.height),
 		...(hits.length > 0 ? { hits } : {}),
+		...(body.stable === undefined ? {} : { stable: top + body.stable }),
 		...(body.cursor ? { cursor: { row: body.cursor.row + top, col: body.cursor.col } } : {}),
 	};
 }
