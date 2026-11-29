@@ -953,7 +953,7 @@ export const cfgDisplayToolActivity = register({
 		group: "Display",
 		label: "Tool Activity",
 		description:
-			"How model-initiated tool calls show in the transcript (concise draws one row per call; grouped draws one summary per run; the tool-output toggle opens the full cards)",
+			"How model-initiated tool calls show in the transcript (concise draws one row per call; grouped folds thinking and tools between replies; the tool-output toggle opens the full cards)",
 		options: [
 			{ value: "detailed", label: "Detailed", description: "Full tool cards with arguments and output previews" },
 			{
@@ -964,7 +964,7 @@ export const cfgDisplayToolActivity = register({
 			{
 				value: "grouped",
 				label: "Grouped",
-				description: "One summary row per run of tool calls; open it to show its cards",
+				description: "One summary row for thinking and tool calls between replies; open it to inspect them",
 			},
 			{ value: "hidden", label: "Hidden", description: "Hide tool calls and results from the transcript" },
 		],
