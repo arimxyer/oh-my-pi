@@ -88,6 +88,8 @@ export interface AssistantMessageModel {
 	readonly expandThinking?: Reactive<boolean>;
 	/** Elide fenced code in thinking. */
 	readonly proseOnlyThinking?: boolean;
+	/** An enclosing activity group hides thinking, including the live indicator, without hiding prose. */
+	readonly foldThinking?: Reactive<boolean>;
 	/** Assistant and tool-result images (default true). */
 	readonly showImages?: Reactive<boolean>;
 	/** Lift accepted SVG code fences out of assistant Markdown. */
@@ -293,6 +295,11 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const clocks = new Map<number, ThinkingClock>();
 	/** Thinking sections a native terminal folded or opened, by content index. */
 	const toggled = signal<ReadonlyMap<number, boolean>>(new Map());
+	const toggleThinking = (index: number, collapsed: boolean): void => {
+		const next = new Map(toggled());
+		next.set(index, collapsed);
+		toggled.set(next);
+	};
 	const flag = (value: Reactive<boolean> | undefined, fallback: boolean): boolean =>
 		value === undefined ? fallback : read(value);
 
@@ -356,6 +363,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		const finalized = flag(model.finalized, false);
 		const live = !finalized && flag(model.transient, false);
 		const hide = flag(model.hideThinking, false);
+		const folded = flag(model.foldThinking, false);
 		const expand = flag(model.expandThinking, false);
 		const showImages = flag(model.showImages, true);
 		const renderSvg = flag(model.renderSvg, false) && showFigureImages();
@@ -475,21 +483,23 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				} else if (clock && clock.end === undefined) {
 					clock.end = untrack(now);
 				}
+				if (folded) continue;
 				if (hide && !thinkingLive) continue;
+				const collapsed = toggles.get(i) ?? (hide || (!thinkingLive && !expand));
 				out.set(`k${i}`, {
 					kind: "thinking",
 					index: i,
 					text: text.trim(),
 					live: thinkingLive,
 					stream: streaming,
-					collapsed: toggles.get(i) ?? (hide || (!thinkingLive && !expand)),
+					collapsed,
 					tokens: thinkingLive ? tokens : (clock?.tokens ?? 0),
 					start: clock?.start,
 					end: clock?.end,
 					hidden: hide,
 					spaceAfter: visibleAfter(i),
 				});
-				if (!hide && thinkingRenderers.length > 0) {
+				if (!hide && !collapsed && thinkingRenderers.length > 0) {
 					out.set(`x${i}`, {
 						kind: "thinkingExtension",
 						contentIndex: offset + i,
@@ -538,6 +548,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const slots = computed(() => [...parts().keys()], { equals: sameSlots });
 	const thinkingDots = (): { tokens: number; rate: number } | undefined => {
 		const current = reply();
+		if (flag(model.foldThinking, false)) return undefined;
 		if (!current || !flag(model.hideThinking, false) || flag(model.finalized, false)) return undefined;
 		if (!flag(model.transient, false) || thinkingTail(current.answer) === undefined) return undefined;
 		return {
@@ -576,14 +587,6 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 					if (blocks?.length) model.onAction?.(act, blocks.join("\n\n"));
 				} else model.onAction?.(act);
 			}}
-			onToggle={(collapsed, event) => {
-				if (!event.key.startsWith("k")) return;
-				const index = Number(event.key.slice(1));
-				if (!Number.isInteger(index)) return;
-				const next = new Map(toggled());
-				next.set(index, collapsed);
-				toggled.set(next);
-			}}
 		>
 			<For each={slots}>
 				{slot => (
@@ -597,6 +600,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 						showFigureImages={showFigureImages}
 						rate={() => read(model.thinkingRate) ?? 0}
 						tone={() => read(model.tone)}
+						onThinkingToggle={toggleThinking}
 						thinkingRenderers={() => read(model.thinkingRenderers) ?? []}
 						fleet={model.fleet}
 					/>
@@ -681,6 +685,7 @@ function ReplyPart(props: {
 	tone: () => TspTone | undefined;
 	thinkingRenderers: () => readonly AssistantThinkingRenderer[];
 	fleet: FleetView | undefined;
+	onThinkingToggle: (index: number, collapsed: boolean) => void;
 }): JSXNode {
 	const initial = untrack(props.part);
 	const kind = initial?.kind;
@@ -769,6 +774,10 @@ function ReplyPart(props: {
 				role={() => (live() ? "omp.thinking.live" : "omp.thinking")}
 				collapsible
 				collapsed={() => thinking()?.collapsed ?? true}
+				onToggle={collapsed => {
+					const part = thinking();
+					if (part) props.onThinkingToggle(part.index, collapsed);
+				}}
 				took={() => {
 					const part = thinking();
 					return part?.end === undefined || part.start === undefined

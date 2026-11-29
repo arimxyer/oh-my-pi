@@ -41,6 +41,7 @@ import type { AgentViewSession } from "../../session/agent-session-handle";
 import type { BashExecutionMessage, PythonExecutionMessage } from "../../session/transcript/messages";
 import type { ToolActivityMode } from "../settings";
 import { isReplyWrite, replyDisplayMessage } from "../../session/transcript/reply-write";
+import { formatThinkingForDisplay, hasDisplayableThinking } from "../../session/transcript/thinking-display";
 import { messageBlock, readTranscriptPresentation } from "../../session/transcript/transcript-presentation";
 import { capturePage } from "../../tools/browser/page-shot";
 import { type SpotlightDetails, spotlightDetails } from "../../tools/details/spotlight";
@@ -318,6 +319,7 @@ export class TranscriptPresenter {
 			errorExpanded: signal(false),
 		};
 		const thinkingRate = signal(0);
+		const self = signal<TranscriptBlock | undefined>(undefined);
 		const sessionManager = this.#host.viewSession.sessionManager;
 		const model: AssistantMessageModel = {
 			message: signals.message,
@@ -326,13 +328,14 @@ export class TranscriptPresenter {
 			hideThinking: display.hideThinking,
 			expandThinking: display.expandThinkingBlocks,
 			proseOnlyThinking: display.proseOnlyThinking.peek(),
+			foldThinking: () => this.#toolRuns.folded(self()),
 			showImages: display.showImages,
 			renderSvg: display.renderSvg,
 			renderEmbeds: display.renderEmbeds,
 			figureCell: display.figureCell,
 			figureRows: display.figureRows,
 			embedHost: { cwd: () => sessionManager.getCwd(), capturePage },
-			showToolResultImages: () => display.toolActivity() !== "hidden",
+			showToolResultImages: () => display.toolActivity() !== "hidden" && !this.#toolRuns.folded(self()),
 			tableCharts: display.tableCharts,
 			toolResultMedia: signals.toolResultMedia,
 			linkTargets: signals.linkTargets,
@@ -393,9 +396,16 @@ export class TranscriptPresenter {
 					}
 				});
 			});
-			return <AssistantMessageBlock model={model} />;
+			onCleanup(() => this.#toolRuns.remove(untrack(self)));
+			return (
+				<col role="omp.tool.slot">
+					{() => this.#toolRuns.summary(self())}
+					<AssistantMessageBlock model={model} />
+				</col>
+			);
 		};
 		const block = this.#mount(factory, { before: options?.before });
+		self.set(block);
 		const view: AssistantView = {
 			block,
 			model,
@@ -404,6 +414,43 @@ export class TranscriptPresenter {
 				signals.toolResultMedia.update(current => new Map(current).set(toolCallId, media)),
 		};
 		this.register(block, { kind: "assistant", view });
+		const thinkingLive = computed(() => {
+			const message = signals.message();
+			return (
+				signals.transient() && !signals.finalized() && message !== undefined && thinkingTail(message) !== undefined
+			);
+		});
+		this.#toolRuns.add(block, {
+			names: () => [],
+			thinking: computed(() => {
+				let count = 0;
+				for (const part of signals.message()?.content ?? []) {
+					if (
+						part.type === "thinking" &&
+						hasDisplayableThinking(
+							part.thinking,
+							formatThinkingForDisplay(part.thinking, display.proseOnlyThinking()),
+						)
+					)
+						count++;
+				}
+				return count;
+			}),
+			endsRun: () => {
+				const message = signals.message();
+				return (
+					message !== undefined &&
+					(message.stopReason === "error" ||
+						message.stopReason === "aborted" ||
+						message.content.some(
+							part => (part.type === "text" && part.text.trim() !== "") || part.type === "image",
+						))
+				);
+			},
+			running: thinkingLive,
+			failed: () => 0,
+			latest: () => (thinkingLive() ? "Thinking…" : undefined),
+		});
 		return view;
 	}
 
@@ -500,15 +547,25 @@ export class TranscriptPresenter {
 		this.register(pending.block, { kind: "tool", tool: pending });
 		return pending;
 	}
-	/** Toggle the newest card, or its group while grouped. Opening a group also opens that card fully. */
+	/** Toggle the newest activity group while grouped, otherwise the newest tool card. */
 	toggleNewestTool(): boolean {
 		const newest = this.#newestTool;
+		if (untrack(this.#host.display.toolActivity) === "grouped") {
+			const run = this.#toolRuns.toggleNewest();
+			if (!run) return false;
+			const block = newest && untrack(newest.block);
+			if (
+				run.state === "opened" &&
+				newest &&
+				block &&
+				run.blocks.includes(block) &&
+				!untrack(newest.call.state).expanded
+			)
+				newest.call.toggleShown();
+			return true;
+		}
 		if (!newest) return false;
-		const block = untrack(newest.block);
-		const run = block && this.#toolRuns.toggleRun(block);
-		if (run === "opened") {
-			if (!untrack(newest.call.state).expanded) newest.call.toggleShown();
-		} else if (run === undefined) newest.call.toggleShown();
+		newest.call.toggleShown();
 		return true;
 	}
 
@@ -516,7 +573,6 @@ export class TranscriptPresenter {
 	toggleToolRuns(): "opened" | "folded" | undefined {
 		return this.#toolRuns.toggleAll();
 	}
-
 
 	#presentCard(spec: ToolCallSpec, builtIn: boolean, before: TranscriptBlock | undefined): PendingTool {
 		const { display } = this.#host;
