@@ -119,6 +119,8 @@ interface SessionWindow {
 	readonly width: number;
 	/** The wheel scrolls it: no modal sheet owns the pointer. */
 	readonly wheel: boolean;
+	/** First hit belonging to the pinned header; underlying row-zero hits cannot receive its clicks. */
+	readonly headerHits?: number;
 }
 
 /** Options for replaying terminal scrollback from the current transcript. */
@@ -181,6 +183,13 @@ export interface TermBackendOptions {
 	readonly exitTranscript?: Accessor<boolean>;
 	/** Whether a transcript node starts a semantic prompt. */
 	readonly isPrompt?: (node: UiNode) => boolean;
+	/**
+	 * Fullscreen: pin a node's first row over the top transcript row.
+	 * `row` is block-relative, negative inside its leading separator. Search keeps its full window.
+	 */
+	readonly stickyHeader?: (node: UiNode, row: number) => UiNode | undefined;
+	/** The formatted key bound to the host's bottom action; absent or empty means no key hint. */
+	readonly jumpToEndKey?: Accessor<string | undefined>;
 }
 
 /** A history batch offered to the driver until it acknowledges the id. */
@@ -741,7 +750,19 @@ export class TermBackend {
 	#closeSearch(accept = false): void {
 		const search = this.#search;
 		if (!search) return;
-		this.#anchor = (accept ? search.selectedAnchor : undefined) ?? search.savedAnchor;
+		const selected = accept ? search.selectedAnchor : undefined;
+		let anchor = selected ?? search.savedAnchor;
+		if (selected && this.#options.stickyHeader) {
+			const doc = this.#index?.read();
+			const entry = doc?.entry(selected.node);
+			if (entry && this.#options.stickyHeader(selected.node, selected.row - entry.lead)) {
+				// Accept keeps the matched row below the pinned heading, not underneath it.
+				const row = entry.top + selected.row - 1;
+				const above = doc?.at(row);
+				if (above) anchor = { node: above.node, row: row - above.top };
+			}
+		}
+		this.#anchor = anchor;
 		search.dispose();
 		this.#search = undefined;
 	}
@@ -1619,8 +1640,12 @@ export class TermBackend {
 				: undefined;
 
 		// The window: entry rows from the top down, the indicator taking its last row while anchored.
-		const indicator = below > 0 && !lane && room > 1;
+		const indicator = !search && below > 0 && room > 1;
 		const content = indicator ? room - 1 : room;
+		const header =
+			!search && first && content > 1 ? this.#options.stickyHeader?.(first.node, skip - first.lead) : undefined;
+		const head = header ? this.#paint(header, width) : undefined;
+		const coveredTop = head?.rows.length ? 1 : 0;
 		const window: string[] = [];
 		for (let i = index; i < main.length && window.length < content; i++) {
 			const rows = size(i);
@@ -1635,22 +1660,30 @@ export class TermBackend {
 				window.push(search ? search.highlight(node, r, raw) : raw);
 			}
 			if (this.#options.images) {
-				const from = Math.max(0, -top);
+				const from = Math.max(0, coveredTop - top);
 				const to = Math.min(block.rows.length, content - top);
 				clipViewportImages(window, top + from, block.rows, from, to, this.#options.images.cell().h);
 			}
 			if (block.cursor && this.#surface.focused()) {
 				const row = top + block.cursor.row;
-				if (row >= 0 && row < window.length) cursor = { row, col: block.cursor.col };
+				if (row >= coveredTop && row < window.length) cursor = { row, col: block.cursor.col };
 			}
 			for (const hit of block.hits ?? []) {
 				if (top + hit.row >= 0 && top + hit.row + hit.height <= window.length) hits.push({ hit, top, left: 0 });
 			}
 		}
 		dropCutImages(window, 0);
+		const headerHits = coveredTop ? hits.length : undefined;
+		if (coveredTop && head) {
+			window[0] = head.rows[0]!;
+			for (const hit of head.hits ?? [])
+				if (hit.row === 0) hits.push({ hit: { ...hit, height: 1 }, top: 0, left: 0 });
+		}
 		if (indicator) {
 			const theme = this.#options.theme();
-			window.push(truncate(theme.fg("dim", `↓ ${below} ${below === 1 ? "line" : "lines"} below`), width, ""));
+			const key = this.#options.jumpToEndKey?.();
+			const hint = `${theme.fg("accent", `↓ jump to end${key ? ` (${key})` : ""}`)}${theme.fg("dim", ` · ${below} ${below === 1 ? "line" : "lines"} below`)}`;
+			window.push(truncate(hint, width, ""));
 		}
 		while (window.length < room) window.push("");
 		this.#window = {
@@ -1658,6 +1691,7 @@ export class TermBackend {
 			rows: room,
 			width,
 			wheel,
+			...(headerHits === undefined ? {} : { headerHits }),
 		};
 
 		this.#sessionPointer().update(
@@ -1666,6 +1700,8 @@ export class TermBackend {
 				top: offset,
 				rows: room,
 				content: Math.min(content, doc.rows - offset),
+				coveredTop,
+				indicator,
 				width,
 				scrollbar: lane && room > 0 && doc.rows > room,
 			},
@@ -1781,7 +1817,9 @@ export class TermBackend {
 				rect =>
 					viewportRow >= rect.top && viewportRow < rect.bottom && mouse.col >= rect.left && mouse.col < rect.right,
 			);
-		const firstHit = cover ? cover.firstHit : 0;
+		const headerHits =
+			viewportRow === 0 && mouse.col < (this.#window?.width ?? 0) ? this.#window?.headerHits : undefined;
+		const firstHit = Math.max(cover ? cover.firstHit : 0, headerHits ?? 0);
 		this.#trackHover(viewportRow, mouse.col, firstHit);
 		for (let i = this.#hits.length - 1; i >= firstHit; i--) {
 			const { hit, top, left } = this.#hits[i]!;
@@ -1803,6 +1841,19 @@ export class TermBackend {
 			if (mouse.action === "press" && mouse.button === "left" && hit.item !== undefined) {
 				pointer?.reset();
 				bubbleEvent(path, { type: "select", key: keypathOf(path), item: hit.item });
+				return;
+			}
+			if (
+				mouse.action === "press" &&
+				mouse.button === "left" &&
+				hit.toggle &&
+				hit.node.handlers.onToggle
+			) {
+				const props = hit.node.props();
+				if (!("collapsible" in props) || props.collapsible !== true) continue;
+				pointer?.reset();
+				const collapsed = "collapsed" in props && props.collapsed === true;
+				bubbleEvent(path, { type: "toggle", key: keypathOf(path), collapsed: !collapsed });
 				return;
 			}
 		}

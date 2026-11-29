@@ -941,7 +941,7 @@ export const cfgDisplaySmoothStreaming = register({
 });
 
 /** How the transcript shows model-initiated tool calls, in `app.tools.toggleVisibility` cycle order. */
-export const TOOL_ACTIVITY_MODES = ["detailed", "concise", "hidden"] as const;
+export const TOOL_ACTIVITY_MODES = ["detailed", "concise", "grouped", "hidden"] as const;
 
 export const cfgDisplayToolActivity = register({
 	id: "display.toolActivity",
@@ -953,13 +953,18 @@ export const cfgDisplayToolActivity = register({
 		group: "Display",
 		label: "Tool Activity",
 		description:
-			"How model-initiated tool calls show in the transcript (concise draws one status row per call; the tool-output toggle opens the full card)",
+			"How model-initiated tool calls show in the transcript (concise draws one row per call; grouped draws one summary per run; the tool-output toggle opens the full cards)",
 		options: [
 			{ value: "detailed", label: "Detailed", description: "Full tool cards with arguments and output previews" },
 			{
 				value: "concise",
 				label: "Concise",
 				description: "One row per call: time, status, tool and intent; no arguments or output",
+			},
+			{
+				value: "grouped",
+				label: "Grouped",
+				description: "One summary row per run of tool calls; open it to show its cards",
 			},
 			{ value: "hidden", label: "Hidden", description: "Hide tool calls and results from the transcript" },
 		],

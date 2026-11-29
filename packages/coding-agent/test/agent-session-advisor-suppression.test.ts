@@ -15,6 +15,7 @@ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import type { AdvisorMessageDetails } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { Snowflake, TempDir } from "@oh-my-pi/pi-utils";
 import { fixedAdvisorTools } from "./helpers/agent-session-setup";
 
@@ -233,6 +234,9 @@ describe("AgentSession advisor auto-resume suppression", () => {
 		const cards = session.agent.state.messages.filter(isAdvisorCard);
 		expect(cards).toHaveLength(1);
 		expect(cards[0].content).toContain("Final yield needs correction");
+		const details = cards[0].details as AdvisorMessageDetails | undefined;
+		expect(details?.notes[0]?.model).toBe(MODEL.id);
+		expect(cards[0].content).not.toContain(MODEL.id);
 	});
 
 	const lateAdviceCases: Array<{
@@ -298,7 +302,13 @@ describe("AgentSession advisor auto-resume suppression", () => {
 			await session.waitForIdle();
 
 			expect(mock.calls).toHaveLength(calls);
-			expect(session.agent.state.messages.filter(isAdvisorCard)).toHaveLength(cards);
+			const advisorCards = session.agent.state.messages.filter(isAdvisorCard);
+			expect(advisorCards).toHaveLength(cards);
+			const latest = advisorCards.at(-1)!;
+			const details = latest.details as AdvisorMessageDetails | undefined;
+			const advisorModel = session.getAdvisorAgent()!.state.model!.id;
+			expect(details?.notes[0]?.model).toBe(advisorModel);
+			expect(latest.content).not.toContain(advisorModel);
 			expect(persisted.at(-1)).toContain("Fixture verdict confirmed");
 		},
 	);

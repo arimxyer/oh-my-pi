@@ -16,6 +16,7 @@ import type { CellSize } from "../driver/images/fit";
 import type { ImageRequest, ImageRows, ImageSource } from "../driver/images/store";
 import type { UiKind, UiNode } from "../node";
 import { type Accessor, computed, createRoot, signal } from "../reactive";
+import { stripEscapes } from "../text/ansi";
 import type { Theme } from "../theme/contract";
 
 /** A cell position inside a block. */
@@ -36,6 +37,8 @@ export interface Hit {
 	readonly item?: string;
 	/** The action a click runs (buttons). */
 	readonly act?: string;
+	/** A left click toggles this collapsible node's title, never its body. */
+	readonly toggle?: boolean;
 }
 
 /** What a painter returns: rows (none wider than the width it got), plus cursor and hit regions. */
@@ -104,6 +107,7 @@ function sameBlock(a: Block, b: Block): boolean {
 				(x.node !== y.node ||
 					x.item !== y.item ||
 					x.act !== y.act ||
+					x.toggle !== y.toggle ||
 					x.row !== y.row ||
 					x.col !== y.col ||
 					x.width !== y.width ||
@@ -305,7 +309,7 @@ export function paintNode(env: PaintEnvironment, node: UiNode, width: number, he
 					if (node.props().hidden === true) return EMPTY_BLOCK;
 					const painter = painterFor(node);
 					if (!painter) throw new Error(`pi-tui: no terminal painter for <${node.kind}>`);
-					return painter(node, cx);
+					return withFoldHit(node, painter(node, cx), width, height);
 				},
 				{ equals: sameBlock },
 			),
@@ -314,6 +318,18 @@ export function paintNode(env: PaintEnvironment, node: UiNode, width: number, he
 		cache.entries.set(size, entry);
 	}
 	return entry.block();
+}
+
+/** Add a title hit before child and action hits, so those retain pointer priority. */
+function withFoldHit(node: UiNode, block: Block, width: number, height: number | undefined): Block {
+	// A fixed-height allocation may cut the title away.
+	if (width <= 0 || height !== undefined || !node.handlers.onToggle) return block;
+	const props = node.props();
+	if (!("collapsible" in props) || props.collapsible !== true) return block;
+	const row = block.rows.findIndex(text => stripEscapes(text).trim() !== "");
+	if (row < 0) return block;
+	const fold: Hit = { row, col: 0, width, height: 1, node, toggle: true };
+	return { ...block, hits: block.hits ? [fold, ...block.hits] : [fold] };
 }
 
 /** Drop every cached block of `node`. */
