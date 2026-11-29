@@ -130,7 +130,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 	const { width, theme, hyperlinks } = cx;
 	const text = term.source ?? props.text ?? "";
 	const source = term.chips?.length ? paintRichTextChips(theme, text, term.chips, hyperlinks) : text;
-	const paddingX = terminalPaddingX();
+	const paddingX = thinking ? 4 : terminalPaddingX();
 	const textStyle = thinking
 		? "thinkingText em"
 		: (props.tone ?? (theme.has("assistantMessageText") ? "assistantMessageText" : undefined));
@@ -282,13 +282,13 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			const section = propsOf<{ collapsed?: boolean }>(child);
 			const head = child.children()[0];
 			const header = head ? cx.paint(head, cx.width).rows.join(" ").trim() : "Thought";
-			const pad = " ".repeat(terminalPaddingX());
+			const pad = "  ";
 			const row = rows.length;
 			rows.push(truncate(`${pad}${theme.fg("muted", `${section.collapsed ? "▸" : "▾"} ${header}`)}`, cx.width));
 			hits.push({
 				row,
-				col: terminalPaddingX(),
-				width: Math.max(1, cx.width - 2 * terminalPaddingX()),
+				col: 2,
+				width: Math.max(1, cx.width - 2),
 				height: 1,
 				node: child,
 				toggle: true,
