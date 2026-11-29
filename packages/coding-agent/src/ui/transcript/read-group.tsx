@@ -719,7 +719,7 @@ export class ReadGroup {
 		}
 		const id = key.slice(1);
 		if (key.startsWith("c")) {
-			if (!collapsed) this.#update(id, entry => ({ ...entry, expanded: true }));
+			this.#update(id, entry => ({ ...entry, expanded: !collapsed }));
 			return;
 		}
 		if (key.startsWith("p") || key.startsWith("m")) this.#update(id, entry => ({ ...entry, expanded: !collapsed }));
@@ -976,6 +976,7 @@ interface GroupNodeProps {
 	/** The (single) read's concise row. */
 	readonly activityLine?: Accessor<HubRecentLine | undefined>;
 	readonly onToggle: (collapsed: boolean) => void;
+	readonly nested?: boolean;
 }
 
 /** The `tool` props a read node shows (everything but children); see {@link groupView}. */
@@ -1006,7 +1007,7 @@ function GroupNode(props: GroupNodeProps): JSXNode {
 	const { group } = props;
 	const view = computed(() => {
 		group.track();
-		return groupView(group, props.entries(), props.compact?.(), props.activityLine?.(), props.hidden?.());
+		return groupView(group, props.entries(), props.compact?.(), props.activityLine?.(), props.hidden?.(), props.nested === true);
 	});
 	const prop =
 		<K extends keyof GroupToolProps>(name: K): Accessor<GroupToolProps[K]> =>
@@ -1047,12 +1048,17 @@ function groupView(
 	compact: CompactRow | undefined,
 	activityLine: HubRecentLine | undefined,
 	hidden: boolean | undefined,
+	nested: boolean,
 ): { props: GroupToolProps; body: JSXNode } {
 	const rows = group.rows(entries);
 	const status = group.status(entries);
-	const previews = entries.filter(entry => entry.status !== "error" && group.previews(entry));
+	const previews = entries.filter(
+		entry =>
+			entry.status !== "error" &&
+			(group.previews(entry) || (nested && entry.expanded && entry.contentText !== undefined)),
+	);
 	const body: JSXNode[] = [];
-	let collapsible = previews.length > 0;
+	let collapsible = nested || previews.length > 0;
 	let head: {
 		target: string;
 		targetKind: "path" | "text";
@@ -1133,7 +1139,10 @@ function groupView(
 			if (own) body.push(<UsageText usage={own} nodeKey={`u${entry.id}`} />);
 		}
 	}
-	const term = groupTerm(group, entries, compact, activityLine);
+	const term = {
+		...groupTerm(group, entries, compact, activityLine, nested),
+		...(nested ? { expanded: entries.some(entry => entry.expanded) } : {}),
+	};
 	const shared = {
 		status,
 		at: entries[0]?.timestamp,
@@ -1181,6 +1190,7 @@ function groupTerm(
 	entries: readonly ReadEntry[],
 	compact: CompactRow | undefined,
 	activityLine: HubRecentLine | undefined,
+	nested: boolean,
 ): ReadGroupTerm {
 	if (compact) {
 		const entry = entries[0]!;
@@ -1196,7 +1206,9 @@ function groupTerm(
 		};
 	}
 	const rows = group.rows(entries);
-	const previewed = entries.filter(entry => group.previews(entry));
+	const previewed = entries.filter(
+		entry => group.previews(entry) || (nested && entry.expanded && entry.contentText !== undefined),
+	);
 	const previews: ReadTermPreview[] = previewed.map(entry => {
 		const split = splitTarget(entry.path);
 		const linkPath = entry.linkPath ?? (path.isAbsolute(split.path) ? split.path : undefined);
@@ -1295,15 +1307,50 @@ function readLayout(entries: readonly ReadEntry[], shown: readonly ToolPresentat
  * Its nodes are rebuilt only when that shape changes; a read's args, result or presenter row streaming in redraws
  * its node in place.
  */
-export function ReadGroupBlock(props: { readonly group: ReadGroup }): Accessor<JSXNode> {
+export function ReadGroupBlock(props: {
+	readonly group: ReadGroup;
+	readonly nested?: Accessor<boolean>;
+}): Accessor<JSXNode> {
 	const { group } = props;
 	const shown = computed(() => group.entries().map(entry => group.presentation(entry)));
-	const layout = structural(() => readLayout(group.entries(), shown()), { equals: Bun.deepEquals });
+	const layout = structural(() => props.nested?.()
+		? { kind: "nested" as const, ids: group.entries().filter((_, i) => shown()[i] !== "hidden").map(entry => entry.id) }
+		: readLayout(group.entries(), shown()), { equals: Bun.deepEquals });
 	const toggle = (key: string) => (collapsed: boolean) => group.toggle(key, collapsed);
 	const full = computed(() => group.entries().filter((_, i) => shown()[i] === "full"));
 	const hidden = (): boolean | undefined => (!group.activityVisible() ? true : undefined);
 	return structural(() => {
 		const plan = layout();
+		if (plan.kind === "nested")
+			return (
+				<col role="omp.tool.read" hidden={hidden}>
+					{plan.ids.map(id => {
+						const entries = computed(() => group.entries().filter(entry => entry.id === id));
+						const presentation = (): ToolPresentation | undefined =>
+							shown()[group.entries().findIndex(entry => entry.id === id)];
+						return (
+							<col role="omp.tool.child" term={{ nested: true }}>
+								<GroupNode
+									group={group}
+									entries={entries}
+									nodeKey={`c${id}`}
+									nested
+									compact={() => {
+										const current = presentation();
+										return current === undefined || current === "full" ? undefined
+											: typeof current === "object" ? current.compact : {};
+									}}
+									activityLine={() => {
+										const entry = entries()[0];
+										return entry && presentation() === "concise" ? readActivityLine(group, entry) : undefined;
+									}}
+									onToggle={toggle(`c${id}`)}
+								/>
+							</col>
+						);
+					})}
+				</col>
+			);
 		if (plan.kind === "group")
 			return (
 				<GroupNode
