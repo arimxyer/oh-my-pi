@@ -49,21 +49,32 @@ if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --
 	echo "omp-update: a rebase is in progress; finish it ('git rebase --continue') or abort it first." >&2
 	exit 1
 fi
-git fetch --quiet upstream --tags
+echo "Checking upstream for updates..."
+# Keep upstream release tags separate: a moved tag must not replace a local tag.
+if ! git fetch --no-tags upstream \
+	'+refs/heads/main:refs/remotes/upstream/main' \
+	'+refs/tags/v*:refs/tags/omp-upstream/v*'; then
+	echo "omp-update: could not fetch upstream; no build or installation was attempted." >&2
+	exit 1
+fi
 # The patches are the commits since the branch left upstream/main's history.
 base="$(git merge-base "$branch" upstream/main)"
 if [ "$track" = main ]; then
 	target="$(git rev-parse upstream/main)"
 else
-	tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' upstream/main)"
-	if git merge-base --is-ancestor "$base" "$tag"; then
-		target="$(git rev-parse "$tag^{commit}")"
+	tag="$(git describe --tags --abbrev=0 --match 'omp-upstream/v[0-9]*' upstream/main)"
+	if git merge-base --is-ancestor "$base" "refs/tags/$tag"; then
+		target="$(git rev-parse "refs/tags/$tag^{commit}")"
 	else
 		target="$base"
 	fi
 fi
 
-label() { git describe --tags --match 'v[0-9]*' "$1"; }
+label() {
+	local description
+	description="$(git describe --tags --match 'v[0-9]*' --match 'omp-upstream/v[0-9]*' "$1")"
+	printf '%s\n' "${description#omp-upstream/}"
+}
 # What origin's branch may hold without losing work: nothing yet, the local tip or an ancestor of it,
 # or the tip this clone last published or rebased away from (recorded, since a rebase leaves it behind).
 # Anything else came from elsewhere (another machine): refuse rather than force over it.
