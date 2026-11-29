@@ -26,6 +26,7 @@ const msg = (content: Content, extra: Partial<AssistantMessage> = {}) =>
 interface Flags {
 	hideThinking?: boolean;
 	transient?: boolean;
+	expandThinking?: boolean;
 }
 
 interface Block {
@@ -44,7 +45,11 @@ function block(flags: Flags = {}): Block {
 	const transient = signal(flags.transient ?? false);
 	const hideThinking = signal(flags.hideThinking ?? false);
 	const term = createTestTerminal(
-		() => ({ main: AssistantMessageBlock({ model: { message, transient, hideThinking } }) }),
+		() => ({
+			main: AssistantMessageBlock({
+				model: { message, transient, hideThinking, expandThinking: flags.expandThinking },
+			}),
+		}),
 		{ columns: 100, rows: 80, theme: DARK },
 	);
 	const rows = () => {
@@ -193,6 +198,6 @@ Average Latency: 1,240 ms
 		const content = [
 			{ type: "thinking", thinking: "Visible\n```\nkeep me\n```", rawThinking: "raw" },
 		] as unknown as Content;
-		expect(Bun.stripANSI(freshRender(msg(content)))).toContain("keep me");
+		expect(Bun.stripANSI(freshRender(msg(content), { expandThinking: true }))).toContain("keep me");
 	});
 });

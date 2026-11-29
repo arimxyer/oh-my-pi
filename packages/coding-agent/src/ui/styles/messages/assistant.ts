@@ -5,8 +5,8 @@
  * - Text: Markdown with the standard inset, code fences drawn literally at column 0;
  *   prose in the block's `tone` when set (`/live`'s spoken reply), else in
  *   `assistantMessageText` when the theme sets it.
- * - Thinking: italic Markdown in `thinkingText`, set off from what follows
- *   by a blank row. Hidden thinking draws nothing; while it streams, a
+ * - Thinking: a clickable header with a fold marker; expanded sections draw
+ *   italic Markdown in `thinkingText`. Hidden thinking draws nothing; while it streams, a
  *   pulsing `✻ Thinking` line (with tokens and speed when known) follows
  *   the reply.
  * - Images: drawn one cell in where the terminal draws images, else
@@ -34,7 +34,7 @@ import {
 	renderMarkdownFrame,
 	takeExtensionLinks,
 } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { formatNumber } from "@oh-my-pi/pi-utils";
 import type { RichTextTermChip } from "../../../atoms";
@@ -279,11 +279,27 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 		} else if (child.kind === "section" && role.startsWith("omp.thinking")) {
 			const term = termOf<SectionTerm>(child);
 			if (term.hidden) continue;
-			const body = child.children().find(c => c.kind === "md");
-			if (body) {
-				const frame = markdownRows(body, cx, true);
-				streamed(frame, propsOf<{ stream: boolean }>(body).stream === true);
-				rendered ||= frame.rows.length > 0;
+			const section = propsOf<{ collapsed?: boolean }>(child);
+			const head = child.children()[0];
+			const header = head ? cx.paint(head, cx.width).rows.join(" ").trim() : "Thought";
+			const pad = " ".repeat(terminalPaddingX());
+			const row = rows.length;
+			rows.push(truncate(`${pad}${theme.fg("muted", `${section.collapsed ? "▸" : "▾"} ${header}`)}`, cx.width));
+			hits.push({
+				row,
+				col: terminalPaddingX(),
+				width: Math.max(1, cx.width - 2 * terminalPaddingX()),
+				height: 1,
+				node: child,
+				toggle: true,
+			});
+			rendered = true;
+			if (!section.collapsed) {
+				const body = child.children().find(c => c.kind === "md");
+				if (body) {
+					const frame = markdownRows(body, cx, true);
+					streamed(frame, propsOf<{ stream: boolean }>(body).stream === true);
+				}
 			}
 			if (term.spaceAfter) rows.push("");
 		} else if (role === "omp.thinking.extension") {

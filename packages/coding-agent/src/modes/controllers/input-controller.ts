@@ -975,7 +975,7 @@ export class InputController {
 				this.toggleToolOutputExpansion();
 				return true;
 			}
-			if (!this.ctx.toggleNewestToolCard()) this.ctx.showStatus("No tool card to fold");
+			if (!this.ctx.toggleNewestToolCard()) this.ctx.showStatus("No activity to fold");
 			return true;
 		}
 		if (km.matches(key, "app.tools.toggleRuns")) {
@@ -983,9 +983,9 @@ export class InputController {
 			const done = this.ctx.toggleToolRuns();
 			this.ctx.showStatus(
 				done === "opened"
-					? "Opened every group of tool calls"
+					? "Opened every thinking and tool group"
 					: done === "folded"
-						? "Folded every group of tool calls"
+						? "Folded every thinking and tool group"
 						: `Tool activity is not grouped${toggle ? ` (${toggle} cycles it)` : ""}`,
 			);
 			return true;
