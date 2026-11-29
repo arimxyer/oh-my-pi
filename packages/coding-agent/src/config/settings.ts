@@ -3333,9 +3333,8 @@ export class Settings {
 			raw["snapcompact.systemPrompt"] = raw["snapcompact.systemPrompt"] ? "all" : "none";
 		}
 
-		// display.hideToolActivity (boolean) -> display.toolActivity (detailed |
-		// concise | hidden): true hid tool calls, false drew full cards. Nested
-		// values win over quoted-dotted ones; an explicit new mode wins over both.
+		// Legacy display booleans -> one mode. Hiding wins over grouping;
+		// nested values win over dotted values, and an explicit new mode wins.
 		const displayObj = isRecord(raw.display) ? raw.display : undefined;
 		const legacyHideToolActivity =
 			typeof displayObj?.hideToolActivity === "boolean"
@@ -3343,14 +3342,48 @@ export class Settings {
 				: typeof raw["display.hideToolActivity"] === "boolean"
 					? raw["display.hideToolActivity"]
 					: undefined;
-		if (displayObj) delete displayObj.hideToolActivity;
+		const legacyCollapseToolActivity =
+			typeof displayObj?.collapseToolActivity === "boolean"
+				? displayObj.collapseToolActivity
+				: typeof raw["display.collapseToolActivity"] === "boolean"
+					? raw["display.collapseToolActivity"]
+					: undefined;
+		if (displayObj) {
+			delete displayObj.hideToolActivity;
+			delete displayObj.collapseToolActivity;
+		}
 		delete raw["display.hideToolActivity"];
+		delete raw["display.collapseToolActivity"];
 		if (
-			legacyHideToolActivity !== undefined &&
+			(legacyHideToolActivity !== undefined || legacyCollapseToolActivity !== undefined) &&
 			displayObj?.toolActivity === undefined &&
 			raw["display.toolActivity"] === undefined
 		) {
-			raw.display = { ...displayObj, toolActivity: legacyHideToolActivity ? "hidden" : "detailed" };
+			raw.display = {
+				...displayObj,
+				toolActivity: legacyHideToolActivity ? "hidden" : legacyCollapseToolActivity ? "grouped" : "detailed",
+			};
+		}
+
+		// The fork's fullscreen boolean used a restored screen and three-row
+		// wheel steps. Preserve that policy only when migrating the old mode.
+		const tuiObj = isRecord(raw.tui) ? raw.tui : undefined;
+		const legacyFullscreen =
+			typeof tuiObj?.fullscreen === "boolean"
+				? tuiObj.fullscreen
+				: typeof raw["tui.fullscreen"] === "boolean"
+					? raw["tui.fullscreen"]
+					: undefined;
+		if (tuiObj) delete tuiObj.fullscreen;
+		delete raw["tui.fullscreen"];
+		if (legacyFullscreen !== undefined && tuiObj?.screen === undefined && raw["tui.screen"] === undefined) {
+			const target: Record<string, unknown> = { ...tuiObj, screen: legacyFullscreen ? "fullscreen" : "inline" };
+			if (legacyFullscreen) {
+				if (target.exitTranscript === undefined && raw["tui.exitTranscript"] === undefined)
+					target.exitTranscript = false;
+				if (target.wheelLines === undefined && raw["tui.wheelLines"] === undefined) target.wheelLines = 3;
+			}
+			raw.tui = target;
 		}
 
 		// inlineToolDescriptors: boolean -> enum (auto | on | off). The old

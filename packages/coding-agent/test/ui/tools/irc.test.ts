@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { createRoot, isUiNode, signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { createRoot, createSurface, isUiNode, signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
+import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
+import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
+import "../../../src/ui/styles/messages/panel";
 import { firstCellDiff } from "@oh-my-pi/pi-tui/testing/cells";
 import { corpusEnvironment, describeTree, firstDiff, stageNative } from "@oh-my-pi/pi-tui/testing/corpus";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
@@ -7,6 +11,7 @@ import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import "../../../src/ui/styles/tools/irc";
 import { type IrcMessage, IrcMessageCard } from "../../../src/ui/tools/irc";
+import { IrcMessageBlock } from "../../../src/ui/transcript/messages/async-cards";
 import { loadScreenCase, screenCaseFiles } from "./screens";
 
 const DIR = "tools/irc-card";
@@ -33,6 +38,43 @@ test("IRC message cards use the active preset's directional glyphs in native and
 			dispose();
 		}
 	});
+});
+
+test("a transcript IRC title toggles that card through its activity wrapper", async () => {
+	const theme = loadThemeSync("dark", { symbolPreset: "ascii" });
+	setCurrentTheme(theme);
+	const memory = memoryTerminal({ columns: 60, rows: 12 });
+	const driver = createTerminalDriver(memory.options);
+	const body = ["one", "two", "three", "four", "five"].join("\n");
+	const surface = createSurface(() => ({
+		dock: IrcMessageBlock({
+			message: { customType: "irc:incoming", details: { from: "Anna", message: body }, timestamp: Date.now() },
+			expanded: false,
+			visible: true,
+		}),
+	}));
+	const backend = new TermBackend({ surface, driver, theme: () => theme });
+	const shown = (): string[] =>
+		paintNode(backend.environment, surface.dock()[0]!, 60).rows.map(row => Bun.stripANSI(row));
+	await driver.start();
+	try {
+		backend.start();
+		backend.renderNow();
+		expect(shown().some(row => row.includes("five"))).toBe(false);
+		let head = 0;
+		for (let row = 1; row <= 12 && head === 0; row++) {
+			memory.feed(`\x1b[<35;3;${row}M`);
+			if (backend.environment.hover?.()) head = row;
+		}
+		expect(head).toBeGreaterThan(0);
+		memory.feed(`\x1b[<0;3;${head}M`);
+		backend.renderNow();
+		expect(shown().some(row => row.includes("five"))).toBe(true);
+	} finally {
+		backend.stop();
+		await driver.stop();
+		surface.dispose();
+	}
 });
 
 describe.skipIf(files.length === 0)(`${DIR} corpus`, () => {

@@ -732,6 +732,26 @@ export class InputController {
 			this.toggleToolOutputExpansion();
 			return true;
 		}
+		if (km.matches(key, "app.tools.toggleLatest")) {
+			if (this.ctx.toolActivity === "hidden") {
+				this.toggleToolOutputExpansion();
+				return true;
+			}
+			if (!this.ctx.toggleNewestToolCard()) this.ctx.showStatus("No tool card to fold");
+			return true;
+		}
+		if (km.matches(key, "app.tools.toggleRuns")) {
+			const toggle = actionKey("app.tools.toggleVisibility", this.ctx.keybindings);
+			const done = this.ctx.toggleToolRuns();
+			this.ctx.showStatus(
+				done === "opened"
+					? "Opened every group of tool calls"
+					: done === "folded"
+						? "Folded every group of tool calls"
+						: `Tool activity is not grouped${toggle ? ` (${toggle} cycles it)` : ""}`,
+			);
+			return true;
+		}
 		return false;
 	}
 
@@ -3238,7 +3258,7 @@ export class InputController {
 		this.ctx.showStatus(`Tool output expansion: ${this.ctx.toolOutputExpanded ? "enabled" : "disabled"}`);
 	}
 
-	/** `app.tools.toggleVisibility`: tool activity detailed → concise → hidden → detailed. */
+	/** `app.tools.toggleVisibility`: detailed → concise → grouped → hidden → detailed. */
 	cycleToolActivity(): void {
 		const next =
 			TOOL_ACTIVITY_MODES[(TOOL_ACTIVITY_MODES.indexOf(this.ctx.toolActivity) + 1) % TOOL_ACTIVITY_MODES.length]!;

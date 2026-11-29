@@ -9,6 +9,7 @@ import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { batch, createRoot, resolveChildren, signal } from "@oh-my-pi/pi-tui";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { styledSpans } from "@oh-my-pi/pi-tui/text/styled-spans";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { CORPUS_NOW } from "@oh-my-pi/pi-tui/testing/corpus";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
@@ -256,7 +257,7 @@ test("wraps a long textarea line and keeps the caret row visible in a short term
 	expect(f.onSubmit).toHaveBeenCalledWith({ notes: start.replace("Use the m", "Use the mX") + suffix }, []);
 });
 
-test.each(["radio", "checkbox"])("keeps a long %s Other answer visible and editable at both ends", type => {
+test.each(["radio", "checkbox"])("wraps a long %s Other answer and keeps both ends editable", type => {
 	using f = formTerm(
 		`<form>${choice(type, "route", "road", "Road", true)}${choice(type, "route", "river", "River")}</form>`,
 		{ dark: true },
@@ -265,32 +266,54 @@ test.each(["radio", "checkbox"])("keeps a long %s Other answer visible and edita
 	term.press("down");
 	term.press("down");
 	term.paste(`${ANSWER}界`);
-	expect(f.text()).toMatch(/Other: ‹.*at sunrise界/);
+	expect(f.text()).toContain("Other: Use the marked trail");
+	expect(f.text()).toContain("sunrise界");
+	expect(f.text()).not.toMatch(/[‹›]/);
 	term.press("left");
 	expect(highlighted(term.rows())).toContain("界");
 	term.resize(16, 16);
-	expect(highlighted(term.rows().filter(row => row.includes("Other:")))).toEqual([" "]);
+	expect(highlighted(term.rows())).toEqual([" "]);
 	term.resize(42, 16);
 	term.press("delete");
 	term.type("!");
+	const suffix = " Follow the signs past the bridge.".repeat(12) + " FINISH";
+	term.press("end");
+	term.paste(suffix);
+	expect(f.text()).toContain("FINISH");
+	expect(f.text()).not.toContain("Use the marked trail");
 	term.press("home");
-	expect(f.text()).toMatch(/Other: Use the marked trail.*›/);
+	expect(f.text()).toContain("Other: Use the marked trail");
+	expect(f.text()).not.toContain("FINISH");
+	expect(term.rows().every(row => visibleWidth(row) <= 42)).toBe(true);
 	term.type("Please ");
 	term.press("enter");
-	const edited = `Please ${ANSWER}!`;
+	const edited = `Please ${ANSWER}!${suffix}`;
 	expect(f.onSubmit).toHaveBeenCalledWith({ route: type === "checkbox" ? ["road", edited] : edited }, []);
 });
 
-test("keeps a long ordinary input visible and editable at both ends", () => {
-	using f = formTerm(`<form><label>Route <input name="route"></label></form>`);
-	f.term.paste(ANSWER);
-	expect(f.text()).toMatch(/│ ‹.*at sunrise/);
-	f.term.type("!");
-	f.term.press("home");
-	expect(f.text()).toMatch(/│ Use the marked trail.*›/);
-	f.term.type("Please ");
-	f.term.press("enter");
-	expect(f.onSubmit).toHaveBeenCalledWith({ route: `Please ${ANSWER}!` }, []);
+test("wraps a long ordinary input and scrolls with its caret without changing submission", () => {
+	using f = formTerm(`<form><label>Route <input name="route"></label></form>`, { dark: true });
+	const { term } = f;
+	term.paste(ANSWER);
+	expect(f.text()).toContain("│ Use the marked trail");
+	expect(f.text()).toContain("at sunrise");
+	expect(f.text()).not.toMatch(/[‹›]/);
+	term.type("!");
+	const family = "👨‍👩‍👧‍👦";
+	const suffix = `${" some words 界🙂 ".repeat(35)} FINISH ${family}!`;
+	term.paste(suffix);
+	expect(f.text()).toContain(`FINISH ${family}!`);
+	expect(f.text()).not.toContain("Use the marked trail");
+	term.press("left");
+	term.press("left");
+	expect(highlighted(term.rows())).toEqual([family]);
+	term.press("home");
+	expect(f.text()).toContain("│ Use the marked trail");
+	expect(f.text()).not.toContain("FINISH");
+	expect(term.rows().every(row => visibleWidth(row) <= 42)).toBe(true);
+	term.type("Please ");
+	term.press("enter");
+	expect(f.onSubmit).toHaveBeenCalledWith({ route: `Please ${ANSWER}!${suffix}` }, []);
 });
 
 test("keeps a full-width option note caret visible with the draft warning", () => {
@@ -338,6 +361,47 @@ test("shows the caret on a pasted carriage return or tab without changing the sa
 	expect(f.model.notes()).toEqual([expect.objectContaining({ value: "keep", text: "a\rb\tc" })]);
 });
 
+test("paints a Visual selection across wrapped input rows without splitting graphemes", () => {
+	const model = new HtmlFormModel(
+		parseHtmlForm(`<form><label>Route <input name="route"></label></form>`),
+		{ onSubmit: () => {}, onCancel: () => {} },
+		{ vim: { startMode: () => "insert" } },
+	);
+	const term = createTestTerminal(() => ({ dock: <HtmlFormDialog model={model} /> }), {
+		columns: 42,
+		rows: 16,
+		theme: loadThemeSync("dark"),
+	});
+	try {
+		term.focus(term.surface.dock()[0]!);
+		const answer = `START${"界😀e\u0301".repeat(8)}END`;
+		term.paste(answer);
+		term.press("escape");
+		term.type("0v$");
+		const selected = highlighted(term.rows());
+		expect(selected.length).toBeGreaterThan(1);
+		expect(selected.join("")).toBe(answer);
+		expect(model.data()).toEqual({ route: answer });
+	} finally {
+		term.dispose();
+	}
+});
+
+test("textarea soft wrapping preserves explicit newlines and shows the last typed line", () => {
+	using f = formTerm(`<form><label>Notes <textarea name="notes"></textarea></label></form>`, {
+		columns: 40,
+		rows: 24,
+	});
+	const { term } = f;
+	const notes = `${"a".repeat(80)}\n${"b".repeat(80)} END`;
+	term.paste(notes);
+	expect(f.text()).toContain("END");
+	expect(term.screen().filter(row => row.includes("bbbb")).length).toBeGreaterThan(1);
+	expect(term.rows().every(row => visibleWidth(row) <= 40)).toBe(true);
+	term.press("enter");
+	expect(f.onSubmit).toHaveBeenCalledWith({ notes }, []);
+});
+
 test("places the masked password caret after one bullet for an emoji", () => {
 	using f = formTerm(`<form><label>Code <input type="password" name="code"></label></form>`, {
 		columns: 32,
@@ -357,8 +421,15 @@ test("places the masked password caret after one bullet for an emoji", () => {
 			.join(""),
 	).toMatch(/│ •$/);
 	term.type("x");
+	const suffix = "界😀".repeat(20);
+	term.press("end");
+	term.paste(suffix);
+	expect(term.screen().filter(row => row.includes("•")).length).toBeGreaterThan(1);
+	expect(f.text()).not.toContain("界");
+	expect(f.text()).not.toContain("😀");
+	expect(term.rows().every(row => visibleWidth(row) <= 32)).toBe(true);
 	term.press("enter");
-	expect(f.onSubmit).toHaveBeenCalledWith({ code: "😀xab" }, []);
+	expect(f.onSubmit).toHaveBeenCalledWith({ code: `😀xab${suffix}` }, []);
 });
 
 test("Up at the top of a question taller than the card scrolls up through its text before leaving it", () => {

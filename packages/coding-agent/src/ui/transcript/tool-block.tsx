@@ -300,6 +300,11 @@ export class ToolCall {
 	toggle(collapsed: boolean): void {
 		this.#fold.set(collapsed);
 	}
+	/** Toggle the full body, not the apparent open state of a streaming write/edit preview. */
+	toggleShown(): void {
+		this.toggle(untrack(this.state).expanded);
+	}
+
 
 	/** No more events will arrive (turn over, or aborted while running). */
 	seal(): void {
@@ -491,12 +496,9 @@ export class ToolCall {
 			shellTouched: this.#shellTouched,
 			activityVisible: this.#activityVisible,
 			showImages: this.#showImages,
-			presentation: () => {
-				const presentation = this.#presentation();
-				// A concise row the user unfolds (Ctrl+O, or natively) opens into its full card.
-				if (this.#expanded() || (presentation === "concise" && this.#fold() === false)) return "full";
-				return presentation;
-			},
+			// A hand fold wins over Ctrl+O until that global state changes.
+			presentation: () =>
+				(this.#fold() === undefined ? this.#expanded() : !this.#fold()) ? "full" : this.#presentation(),
 			activity: () => this.activity(),
 			running: () => !this.#sealed() && (this.#result() === undefined || this.#partial()),
 			args: this.#args,

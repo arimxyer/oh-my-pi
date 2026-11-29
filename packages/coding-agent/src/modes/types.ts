@@ -1146,6 +1146,10 @@ export interface InteractiveModeContext {
 	cycleThinkingLevel(): void;
 	cycleRoleModel(direction?: "forward" | "backward"): Promise<void>;
 	toggleToolOutputExpansion(): void;
+	/** Fold the newest card or, in grouped mode, its run. False when no card remains. */
+	toggleNewestToolCard(): boolean;
+	/** Open every tool group, or fold all if any is open. Undefined outside grouped mode. */
+	toggleToolRuns(): "opened" | "folded" | undefined;
 	setToolsExpanded(expanded: boolean): void;
 	toggleThinkingBlockVisibility(): void;
 	handlePlanModeCommand(

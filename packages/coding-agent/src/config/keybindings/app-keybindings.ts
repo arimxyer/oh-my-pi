@@ -18,6 +18,8 @@ interface AppKeybindings {
 	"app.model.select": true;
 	"app.model.selectTemporary": true;
 	"app.tools.expand": true;
+	"app.tools.toggleLatest": true;
+	"app.tools.toggleRuns": true;
 	"app.tools.toggleVisibility": true;
 	"app.ask.hide": true;
 	"app.ask.note": true;
@@ -139,9 +141,17 @@ export const KEYBINDINGS = {
 		defaultKeys: "ctrl+o",
 		description: "Expand tools",
 	},
+	"app.tools.toggleLatest": {
+		defaultKeys: "alt+e",
+		description: "Fold or unfold the newest tool card or group",
+	},
+	"app.tools.toggleRuns": {
+		defaultKeys: "alt+shift+e",
+		description: "Open every tool group, or fold all if any is open",
+	},
 	"app.tools.toggleVisibility": {
 		defaultKeys: "ctrl+shift+o",
-		description: "Cycle tool activity: detailed, concise, hidden",
+		description: "Cycle tool activity: detailed, concise, grouped, hidden",
 	},
 	"app.ask.hide": {
 		defaultKeys: "alt+h",

@@ -70,7 +70,7 @@ import type { OverlayHandle } from "../../src/ui/shell/overlays";
 import { ViewList } from "../../src/ui/shell/views";
 import type { StatusFacts, StatusLineSettings } from "@oh-my-pi/pi-coding-agent/ui/status/facts";
 import { TokenRateMeter } from "@oh-my-pi/pi-coding-agent/utils/token-rate";
-import { type JSXNode, type KeyEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
+import { type JSXNode, type KeyEvent, type Signal, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
 import { createTestTerminal, type TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 
@@ -320,6 +320,8 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		presentToolCall: vi.fn((...args: Parameters<TranscriptPresenter["presentToolCall"]>) =>
 			presenter().presentToolCall(...args),
 		),
+		toggleNewestToolCard: vi.fn(() => presenter().toggleNewestTool()),
+		toggleToolRuns: vi.fn(() => presenter().toggleToolRuns()),
 		presentReadGroup: vi.fn((...args: Parameters<TranscriptPresenter["presentReadGroup"]>) =>
 			presenter().presentReadGroup(...args),
 		),
@@ -583,7 +585,7 @@ function register<T>(list: T[], handler: T): () => void {
  */
 export function attachTerminal(
 	ctx: InteractiveModeContext,
-	options: { columns?: number; rows?: number } = {},
+	options: { columns?: number; rows?: number; fullscreen?: boolean } = {},
 ): TestTerminal {
 	const input = inputs.get(ctx);
 	if (!input) throw new Error("not a createInteractiveModeContext() context");
@@ -600,10 +602,12 @@ export function attachTerminal(
 	};
 	const term = createTestTerminal(() => ({}), {
 		columns: options.columns ?? 100,
+		...(options.fullscreen ? { screen: () => "fullscreen" as const } : {}),
 		rows: options.rows ?? 40,
 		surface: ctx.shell.surface,
 		intercept: event => intercept(event, input.interceptors.length - 1),
 		onKey: key => input.globalKeys.toReversed().some(handler => handler(key)),
+		stickyHeader: (node: UiNode, row: number) => ctx.shell.transcript.stickyHeader?.(node, row),
 	});
 	Object.assign(ctx.shell, {
 		input: (event: InputEvent, routing?: { readonly after?: InputInterceptor }) => {

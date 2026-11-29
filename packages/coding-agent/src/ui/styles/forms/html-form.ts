@@ -201,6 +201,42 @@ function caretLine(
 	return caretViewport(theme, line, width, visibleWidth(before) + caretWidth, caretWidth);
 }
 
+/** Wrap an ordinary answer, keeping its caret and Visual selection in the form viewport. */
+function appendWrappedInputRows(
+	column: Column,
+	theme: Theme,
+	line: LineState,
+	width: number,
+	layouts: TextareaLayouts,
+	head: string,
+	placeholder?: string,
+	selection?: { readonly from: number; readonly to: number } | null,
+): void {
+	// Keep display offsets aligned with the draft, including line breaks inserted by Vim.
+	const text = line.text.replace(/[\n\r\t]/g, " ");
+	const prefix = truncate(head, Math.max(0, width - 1), "");
+	const indent = visibleWidth(prefix);
+	const room = Math.max(1, width - indent);
+	const rows = textareaRows(layouts, text, Math.max(1, room - 1));
+	const caretRow = rowOf(rows, line.cursor);
+	column.focusStart = column.lines.length + caretRow;
+	column.focusEnd = column.focusStart + 1;
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i]!;
+		const part = text.slice(row.start, row.textEnd);
+		const selected = selection
+			? { from: Math.max(0, selection.from - row.start), to: Math.min(part.length, selection.to - row.start) }
+			: undefined;
+		const content =
+			i === caretRow
+				? caretLine(theme, part, line.cursor - row.start, text ? undefined : placeholder, selected, room)
+				: selected && selected.to > selected.from
+					? `${part.slice(0, selected.from)}${theme.style("inverse", part.slice(selected.from, selected.to))}${part.slice(selected.to)}`
+					: part;
+		column.lines.push((i === 0 ? prefix : spaces(indent)) + truncate(content, room, ""));
+	}
+}
+
 /** Paint the caret after wrapping so moving it cannot change word breaks. */
 function paintEditorRow(theme: Theme, text: string, row: EditorRow, caret: number | undefined): string {
 	const part = text.slice(row.start, row.textEnd);
@@ -396,19 +432,16 @@ function optionRows(
 			const label = theme.fg(selected ? "accent" : on ? "muted" : "text", "Other: ");
 			const head = `${cursor}${theme.fg(on ? "success" : "dim", glyph)} ${label}`;
 			if (editing) {
-				const room = width - visibleWidth(head);
-				if (room <= 0) lines.push(clip(head, width));
-				else {
-					const text = caretLine(
-						theme,
-						answer.other.text,
-						answer.other.cursor,
-						"type your own",
-						model.vim({ kind: "other", field: index })?.selection(),
-						room,
-					);
-					lines.push(head + text);
-				}
+				appendWrappedInputRows(
+					column,
+					theme,
+					answer.other,
+					width,
+					layouts,
+					head,
+					"type your own",
+					model.vim({ kind: "other", field: index })?.selection(),
+				);
 			} else {
 				const text = answer.other.text
 					? theme.fg(on ? "muted" : "text", answer.other.text.replaceAll("\n", " "))
@@ -434,7 +467,7 @@ function optionRows(
 				lines.push(truncate(`${head}${part}${i === wrapped.length - 1 ? marker : ""}`, width, "…"));
 			});
 		}
-		if (selected) column.focusEnd = lines.length;
+		if (selected && row !== OTHER_ROW) column.focusEnd = lines.length;
 		if (view.note && view.note.field === index && view.note.option === row) {
 			const label = flattenLine(spansText(field.options[row]!.label));
 			lines.push(clip(`    ${theme.fg("muted", `Note for ${label} · ${noteEditHint(model)}`)}`, width));
@@ -562,22 +595,25 @@ function openFieldLines(
 				if (r === caretRow) column.focusEnd = lines.length;
 			}
 		} else {
-			const head = `  ${bar} `;
-			const room = width - visibleWidth(head);
-			if (room <= 0) lines.push(clip(head, width));
-			else {
-				let { text, cursor } = answer.text;
-				let selection = model.vim({ kind: "text", field: index })?.selection();
-				if (field.type === "password") {
-					// One bullet per code point: map UTF-16 offsets onto the mask.
-					const masked = (offset: number) => Array.from(text.slice(0, offset)).length;
-					cursor = masked(cursor);
-					if (selection) selection = { from: masked(selection.from), to: masked(selection.to) };
-					text = "•".repeat(Array.from(text).length);
-				}
-				const line = caretLine(theme, text, cursor, field.placeholder || undefined, selection, room);
-				lines.push(head + line);
+			let { text, cursor } = answer.text;
+			let selection = model.vim({ kind: "text", field: index })?.selection();
+			if (field.type === "password") {
+				// One bullet per code point: map UTF-16 offsets onto the mask.
+				const masked = (offset: number) => Array.from(text.slice(0, offset)).length;
+				cursor = masked(cursor);
+				if (selection) selection = { from: masked(selection.from), to: masked(selection.to) };
+				text = "•".repeat(Array.from(text).length);
 			}
+			appendWrappedInputRows(
+				column,
+				theme,
+				{ text, cursor },
+				width,
+				layouts,
+				`  ${bar} `,
+				field.placeholder || undefined,
+				selection,
+			);
 		}
 		if (error) lines.push(clip(`    ${theme.fg("error", error)}`, width));
 	}

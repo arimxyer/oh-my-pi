@@ -41,6 +41,8 @@ export interface TestTerminalOptions {
 	readonly copyOnSelect?: TermBackendOptions["copyOnSelect"];
 	readonly wheelLines?: TermBackendOptions["wheelLines"];
 	readonly scrollbar?: TermBackendOptions["scrollbar"];
+	readonly stickyHeader?: TermBackendOptions["stickyHeader"];
+	readonly jumpToEndKey?: TermBackendOptions["jumpToEndKey"];
 	readonly spinnerInterval?: TermBackendOptions["spinnerInterval"];
 	readonly reduceMotion?: TermBackendOptions["reduceMotion"];
 	/** Drive this surface (an app shell's) instead of one built from the template. */
@@ -187,6 +189,8 @@ export function createTestTerminal(template: () => SurfaceTemplate, options: Tes
 		...(options.copyOnSelect ? { copyOnSelect: options.copyOnSelect } : {}),
 		...(options.wheelLines ? { wheelLines: options.wheelLines } : {}),
 		...(options.scrollbar ? { scrollbar: options.scrollbar } : {}),
+		...(options.stickyHeader ? { stickyHeader: options.stickyHeader } : {}),
+		...(options.jumpToEndKey ? { jumpToEndKey: options.jumpToEndKey } : {}),
 		...(options.spinnerInterval === undefined ? {} : { spinnerInterval: options.spinnerInterval }),
 		...(options.reduceMotion ? { reduceMotion: options.reduceMotion } : {}),
 	});

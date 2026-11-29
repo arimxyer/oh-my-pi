@@ -53,6 +53,8 @@ import "../../ui/styles/messages";
 import "../../ui/styles/tools";
 import "../../ui/styles/transcript/exec-run";
 import "../../ui/styles/transcript/read-group";
+import { plainText as flatText } from "../../ui/styles/panels/common";
+import { shortenPath } from "../../utils/render-utils";
 import { defaultPresenter } from "../../ui/tools/default";
 import { toolEditMode } from "../../ui/tools/edit";
 import { legacyPresenter, type LegacyToolRenderer } from "../../ui/tools/legacy";
@@ -85,6 +87,7 @@ import type {
 	ToolCallSpec,
 	TranscriptEntry,
 } from "../types";
+import { ToolRuns } from "./tool-runs";
 
 /** The view's display flags, as signals every block reads. */
 export interface DisplayFlags {
@@ -168,9 +171,25 @@ export class TranscriptPresenter {
 	#pendingRuns: PendingRun[] = [];
 	/** The last prompt drawn with no reply after it yet: the next reply's opening emoji reacts on it. */
 	#reactionTarget: Signal<string | undefined> | undefined;
+	/** The newest retained card; cleared with its mount so discarded calls stay collectable. */
+	#newestTool: { readonly call: ToolCall; readonly block: Accessor<TranscriptBlock | undefined> } | undefined;
+	readonly #toolRuns: ToolRuns;
 
 	constructor(host: PresenterHost) {
 		this.#host = host;
+		this.#toolRuns = new ToolRuns({
+			blocks: () => host.shell.transcript.blocks(),
+			entryOf: block => this.transcriptEntry(block),
+			grouped: () => host.display.toolActivity() === "grouped",
+			expandAll: () => host.display.toolOutputExpanded(),
+			redraw: blocks => {
+				if (blocks.some(block => untrack(() => host.shell.transcript.retired(block)))) this.#oweReplay();
+			},
+		});
+		host.shell.transcript.stickyHeader = (node, row) => {
+			const block = host.shell.transcript.blockOf(node);
+			return block ? this.#toolRuns.stickyHead(block, row) : undefined;
+		};
 	}
 
 	/** Install the extension transcript presenters; true when the set changed. */
@@ -481,6 +500,23 @@ export class TranscriptPresenter {
 		this.register(pending.block, { kind: "tool", tool: pending });
 		return pending;
 	}
+	/** Toggle the newest card, or its group while grouped. Opening a group also opens that card fully. */
+	toggleNewestTool(): boolean {
+		const newest = this.#newestTool;
+		if (!newest) return false;
+		const block = untrack(newest.block);
+		const run = block && this.#toolRuns.toggleRun(block);
+		if (run === "opened") {
+			if (!untrack(newest.call.state).expanded) newest.call.toggleShown();
+		} else if (run === undefined) newest.call.toggleShown();
+		return true;
+	}
+
+	/** Open every group, or fold them all if any is open. */
+	toggleToolRuns(): "opened" | "folded" | undefined {
+		return this.#toolRuns.toggleAll();
+	}
+
 
 	#presentCard(spec: ToolCallSpec, builtIn: boolean, before: TranscriptBlock | undefined): PendingTool {
 		const { display } = this.#host;
@@ -509,6 +545,9 @@ export class TranscriptPresenter {
 		const fleet = spec.name === "task" && builtIn ? this.#host.fleet : undefined;
 		if (editMode || fleet) call.setRenderContext({ ...(editMode ? { editMode } : {}), ...(fleet ? { fleet } : {}) });
 		const presentedId = signal(spec.id);
+		const self = signal<TranscriptBlock | undefined>(undefined);
+		// An inserted card is not the newest card.
+		if (!before) this.#newestTool = { call, block: self };
 		// A live `todo` result strikes the tasks it completed through on the spinner clock, which the
 		// look plays only while the block is live: the card holds its settle for the strike while it
 		// draws its look (not with tool activity hidden or a compact presentation). A replayed one
@@ -526,7 +565,7 @@ export class TranscriptPresenter {
 				untrack(() => call.setExpanded(value));
 			});
 			effect(() => {
-				const value = display.toolActivity() !== "hidden";
+				const value = display.toolActivity() !== "hidden" && !this.#toolRuns.folded(self());
 				untrack(() => call.setActivityVisible(value));
 			});
 			effect(() => {
@@ -557,9 +596,34 @@ export class TranscriptPresenter {
 				const result = call.facts.result();
 				return result && !call.facts.partial() ? this.#spotlightNotice(call.id, result) : undefined;
 			};
-			return [<ToolBlock call={call} />, notice];
+			onCleanup(() => {
+				if (this.#newestTool?.call === call) this.#newestTool = undefined;
+				this.#toolRuns.remove(untrack(self));
+			});
+			// The transcript paints one root: the run header and card share the same slot.
+			const slot = (
+				<col role="omp.tool.slot">
+					{() => this.#toolRuns.summary(self())}
+					<ToolBlock call={call} />
+				</col>
+			);
+			return [slot, notice];
 		};
 		const block = this.#mount(factory, { before, compact: () => call.facts.presentation() !== "full" });
+		self.set(block);
+		this.#toolRuns.add(block, {
+			names: () => [call.name],
+			running: () => call.facts.running(),
+			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
+			latest: () => {
+				const view = call.view();
+				const title = flatText(view?.head?.title ?? view?.label ?? call.label);
+				const head = view?.head;
+				const target = flatText(head?.target) || head?.command;
+				const shown = target && head?.targetKind === "path" ? shortenPath(target) : target;
+				return [title, shown].filter(Boolean).join(" ") || undefined;
+			},
+		});
 		const settleIfFinal = (result: ToolCallResult, partial: boolean): void => {
 			if (partial) return;
 			if (spec.name === "wait" && result.isError !== true && isWaitingPollDetails(result.details)) return;
@@ -655,13 +719,14 @@ export class TranscriptPresenter {
 				this.#oweReplay();
 			return toolPresentation(answer, display.toolActivity());
 		});
+		const self = signal<TranscriptBlock | undefined>(undefined);
 		const factory = () => {
 			effect(() => {
 				const value = display.toolOutputExpanded();
 				untrack(() => group.setExpanded(value));
 			});
 			effect(() => {
-				const value = display.toolActivity() !== "hidden";
+				const value = display.toolActivity() !== "hidden" && !this.#toolRuns.folded(self());
 				untrack(() => group.setActivityVisible(value));
 			});
 			effect(() => {
@@ -669,11 +734,29 @@ export class TranscriptPresenter {
 				this.#presenters();
 				untrack(() => group.refreshPresentation());
 			});
+			onCleanup(() => this.#toolRuns.remove(untrack(self)));
 			const notices = (): JSXNode[] =>
 				[...finals().entries()].map(([id, result]) => this.#spotlightNotice(id, result));
-			return [ReadGroupBlock({ group }), notices];
+			const slot = (
+				<col role="omp.tool.slot">
+					{() => this.#toolRuns.summary(self())}
+					{ReadGroupBlock({ group })}
+				</col>
+			);
+			return [slot, notices];
 		};
 		const block = this.#mount(factory, { before: options?.before, compact: group.compact });
+		self.set(block);
+		this.#toolRuns.add(block, {
+			names: () => group.entries().map(() => "read"),
+			running: () => group.entries().some(entry => entry.status === "pending"),
+			failed: () => group.entries().filter(entry => entry.status === "error").length,
+			latest: () => {
+				const entries = group.entries();
+				const path = (entries.findLast(entry => entry.status === "pending") ?? entries.at(-1))?.path;
+				return path ? `Read ${shortenPath(path)}` : undefined;
+			},
+		});
 		const pending: PendingTool = {
 			block,
 			group,
