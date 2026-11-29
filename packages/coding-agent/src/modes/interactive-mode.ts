@@ -22,6 +22,7 @@ import { FLEET_SENT_MESSAGE_TYPE, type FleetSentDetails } from "../ui/fleet/type
 import type { JobWidgetRegistry } from "../job-widgets/types";
 import { type TrackSegment } from "./view-model/chrome/segment-track";
 import { actionKey } from "../ui/keys/hints";
+import type { UsageRowProps } from "../ui/overlays/panels/usage-row";
 
 import { type TspText } from "@oh-my-pi/pi-wire";
 import {
@@ -6345,6 +6346,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	presentAssistant(message?: AssistantMessage, options?: PresentAssistantOptions): AssistantView {
 		return this.#presenter.presentAssistant(message, options);
+	}
+
+	presentUsage(props: UsageRowProps): TranscriptBlock {
+		return this.#presenter.presentUsage(props);
 	}
 
 	createTranscriptReplica(entries: readonly TranscriptEntryLike[], clipped: boolean): TranscriptReplica {

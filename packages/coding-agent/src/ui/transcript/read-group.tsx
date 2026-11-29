@@ -619,7 +619,7 @@ export class ReadGroup {
 		}
 		const id = key.slice(1);
 		if (key.startsWith("c")) {
-			if (!collapsed) this.#update(id, entry => ({ ...entry, expanded: true }));
+			this.#update(id, entry => ({ ...entry, expanded: !collapsed }));
 			return;
 		}
 		if (key.startsWith("p") || key.startsWith("m")) this.#update(id, entry => ({ ...entry, expanded: !collapsed }));
@@ -866,6 +866,7 @@ interface GroupNodeProps {
 	/** The (single) read's concise row. */
 	readonly activityLine?: HubRecentLine;
 	readonly onToggle: (collapsed: boolean) => void;
+	readonly nested?: boolean;
 }
 
 /**
@@ -877,9 +878,13 @@ function GroupNode(props: GroupNodeProps): JSXNode {
 	const { group, entries } = props;
 	const rows = group.rows(entries);
 	const status = group.status(entries);
-	const previews = entries.filter(entry => entry.status !== "error" && group.previews(entry));
+	const previews = entries.filter(
+		entry =>
+			entry.status !== "error" &&
+			(group.previews(entry) || (props.nested && entry.expanded && entry.contentText !== undefined)),
+	);
 	const body: JSXNode[] = [];
-	let collapsible = previews.length > 0;
+	let collapsible = props.nested === true || previews.length > 0;
 	let head: {
 		target: string;
 		targetKind: "path" | "text";
@@ -958,7 +963,10 @@ function GroupNode(props: GroupNodeProps): JSXNode {
 		}
 	}
 	const compact = props.compact;
-	const term = groupTerm(group, entries, compact, props.activityLine);
+	const term = {
+		...groupTerm(group, entries, compact, props.activityLine, props.nested === true),
+		...(props.nested ? { expanded: entries.some(entry => entry.expanded) } : {}),
+	};
 	if (compact) {
 		const compactRows = compact.rows ?? [];
 		return (
@@ -1018,6 +1026,7 @@ function groupTerm(
 	entries: readonly ReadEntry[],
 	compact: CompactRow | undefined,
 	activityLine: HubRecentLine | undefined,
+	nested: boolean,
 ): ReadGroupTerm {
 	if (compact) {
 		const entry = entries[0]!;
@@ -1033,7 +1042,9 @@ function groupTerm(
 		};
 	}
 	const rows = group.rows(entries);
-	const previewed = entries.filter(entry => group.previews(entry));
+	const previewed = entries.filter(
+		entry => group.previews(entry) || (nested && entry.expanded && entry.contentText !== undefined),
+	);
 	const previews: ReadTermPreview[] = previewed.map(entry => {
 		const split = splitTarget(entry.path);
 		const linkPath = entry.linkPath ?? (path.isAbsolute(split.path) ? split.path : undefined);
@@ -1100,7 +1111,10 @@ function readActivityLine(group: ReadGroup, entry: ReadEntry): HubRecentLine {
 }
 
 /** The group's block: one `tool` when every read draws in full, else a column of compact reads and the full group. */
-export function ReadGroupBlock(props: { readonly group: ReadGroup }): Accessor<JSXNode> {
+export function ReadGroupBlock(props: {
+	readonly group: ReadGroup;
+	readonly nested?: Accessor<boolean>;
+}): Accessor<JSXNode> {
 	const { group } = props;
 	return computed(() => {
 		group.track();
@@ -1108,6 +1122,31 @@ export function ReadGroupBlock(props: { readonly group: ReadGroup }): Accessor<J
 		const hidden = !group.activityVisible() ? true : undefined;
 		const toggle = (key: string) => (collapsed: boolean) => group.toggle(key, collapsed);
 		const shown = entries.map(entry => group.presentation(entry));
+		if (props.nested?.()) {
+			return (
+				<col role="omp.tool.read" hidden={hidden}>
+					{entries.map((entry, index) => {
+						const presentation = shown[index]!;
+						if (presentation === "hidden") return undefined;
+						return (
+							<col role="omp.tool.child" term={{ nested: true }}>
+								<GroupNode
+									group={group}
+									entries={[entry]}
+									nodeKey={`c${entry.id}`}
+									nested
+									{...(presentation !== "full"
+										? { compact: typeof presentation === "object" ? presentation.compact : {} }
+										: {})}
+									{...(presentation === "concise" ? { activityLine: readActivityLine(group, entry) } : {})}
+									onToggle={toggle(`c${entry.id}`)}
+								/>
+							</col>
+						);
+					})}
+				</col>
+			);
+		}
 		const full = entries.filter((_, i) => shown[i] === "full");
 		if (full.length === entries.length)
 			return <GroupNode group={group} entries={full} hidden={hidden} onToggle={toggle("")} />;

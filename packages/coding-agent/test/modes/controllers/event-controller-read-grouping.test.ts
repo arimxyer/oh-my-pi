@@ -14,7 +14,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { AssistantView, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { isSettled, nativeSupports } from "@oh-my-pi/pi-tui";
+import { isSettled, nativeSupports, type UiNode } from "@oh-my-pi/pi-tui";
 import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
@@ -168,16 +168,18 @@ describe("EventController read-group accretion", () => {
 		}));
 		const content = results.map(result => toolCall("read", result.toolCallId, { path: `${result.toolCallId}.bin` }));
 		const env = staticEnvironment(currentTheme());
-		const previews = (fixture: { assistants(): AssistantView[] }) =>
-			fixture
-				.assistants()[0]!
-				.block.native()
-				.flatMap(node =>
-					node
-						.children()
-						.filter(child => child.kind === "media" || child.kind === "image")
-						.map(child => describeTree(child, env)),
-				);
+		const previews = (fixture: { assistants(): AssistantView[] }) => {
+			const [view] = fixture.assistants();
+			if (!view) throw new Error("missing assistant reply");
+			const pending = [...view.block.native()].reverse();
+			const media: UiNode[] = [];
+			while (pending.length > 0) {
+				const node = pending.pop()!;
+				if (node.kind === "media" || node.kind === "image") media.push(node);
+				else pending.push(...node.children().toReversed());
+			}
+			return media.map(node => describeTree(node, env));
+		};
 
 		cfgTuiMaxInlineImageRows.override(settings, 10);
 		const stopSizing = followInlineImageLimits(() => 50);

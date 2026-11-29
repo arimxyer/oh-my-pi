@@ -79,6 +79,7 @@ import type {
 	TranscriptBlock,
 } from "../ui/shell";
 import type { StatusFacts, StatusLineSettings } from "../ui/status/facts";
+import type { UsageRowProps } from "../ui/overlays/panels/usage-row";
 import type { ExecRun } from "../ui/transcript/exec-run";
 import type { AssistantMessageModel, ToolResultMedia } from "../ui/transcript/messages/assistant-message";
 import type { ReadGroup } from "../ui/transcript/read-group";
@@ -782,6 +783,8 @@ export interface InteractiveModeContext {
 	 * placeholder. The block stays live until `view.finalized.set(true)`.
 	 */
 	presentAssistant(message?: AssistantMessage, options?: PresentAssistantOptions): AssistantView;
+	/** Mount request statistics inside their activity group, or below an ordinary reply. */
+	presentUsage(props: UsageRowProps): TranscriptBlock;
 	/**
 	 * Replay `entries` into a transcript of their own, drawn by the session's block presenters (the
 	 * rewind page's turns). `clipped`: the entries are a later part of the session, so the run they
