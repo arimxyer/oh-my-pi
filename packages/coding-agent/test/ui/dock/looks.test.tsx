@@ -45,6 +45,7 @@ import {
 	workingLabel,
 	workingMessage,
 } from "../../../src/ui/dock";
+import { keyLabel } from "../../../src/ui/keys/hints";
 
 const NOW = 1_700_000_000_000;
 const env = staticEnvironment(loadThemeSync("dark"), { now: NOW });
@@ -762,7 +763,7 @@ test("queued messages keep one line each", () => {
 		"",
 		" Steering · 1",
 		"   1. first ↵ second",
-		"   └ ⌥↑ to edit",
+		`   └ ${keyLabel(env.theme(), queue.dequeueKey())} to edit`,
 	]);
 });
 
