@@ -74,6 +74,7 @@ import {
 	hasDisplayableThinking,
 	type ThinkingHeadlines,
 	thinkingHeadlines,
+	thinkingSections,
 } from "../../../session/transcript/thinking-display";
 import {
 	assistantShowsError,
@@ -173,7 +174,7 @@ export interface AssistantMessageModel {
 	readonly actions?: Reactive<boolean>;
 	/** Live thinking speed (tok/s); shown from 0.05 up. */
 	readonly thinkingRate?: Reactive<number>;
-	/** Clock for thinking durations (ms; default `performance.now`). */
+	/** Clock for live thinking durations (epoch ms; default `Date.now`). */
 	readonly now?: () => number;
 	/** The emoji the reply opens with (undefined when it opens with none). */
 	readonly onReaction?: (emoji: string | undefined) => void;
@@ -248,13 +249,11 @@ type Part =
 			stream: boolean;
 			collapsed: boolean;
 			tokens: number;
-			/** When the thought was first seen streaming (clock ms): its live timer's origin. */
-			start?: number;
-			/**
-			 * How long the thought ran (ms): the stream's stamp on the block, which a replay keeps,
-			 * else the span it was seen streaming here; unset when neither knows.
-			 */
-			took?: number;
+			/** Measured stream timing, retained by the message across remounts and replay. */
+			durationMs?: number;
+			elapsedMs: number;
+			startedAt?: number;
+			hidden: boolean;
 			/** A live headline run in a terminal: the painter types or paces its end. */
 			headlines?: HeadlineProgress;
 			spaceAfter: boolean;
@@ -285,12 +284,6 @@ type ErrorPart =
 	  }
 	| { kind: "recovered"; attempt: number; body: string; note: string };
 
-interface ThinkingClock {
-	start: number;
-	end?: number;
-	tokens: number;
-}
-
 type ThinkingPart = Extract<Part, { kind: "thinking" }>;
 
 /** How far a live headline run has come (the `term` facet its painter paces the idle dots by). */
@@ -299,19 +292,6 @@ export interface HeadlineProgress {
 	readonly titles: number;
 	/** The last title is still being typed. */
 	readonly open: boolean;
-}
-
-/** Display-only: each provider item keeps its own timing, signature and extension context. */
-interface ThinkingRun {
-	first: number;
-	last: number;
-	text: string;
-	/** Set while every item of the run holds only headlines (terminal only). */
-	headlines?: ThinkingHeadlines;
-	took?: number;
-	start?: number;
-	tokens: number;
-	extensions?: Extract<Part, { kind: "thinkingExtension" }>[];
 }
 
 function hasVisibleText(content: AssistantMessage["content"][number]): boolean {
@@ -353,6 +333,40 @@ function headlineText({ titles }: ThinkingHeadlines, live: boolean): string {
 	const current = live ? titles.at(-1) : undefined;
 	if (current === undefined) return text;
 	return text ? `${text} **${current}` : `**${current}`;
+}
+
+/**
+ * A terminal section's body: neighbouring thoughts that hold only headlines run together as one paragraph,
+ * the rest stay as written. `headlines` is set while a live section ends in a headline run.
+ */
+function terminalThinking(
+	content: AssistantMessage["content"],
+	start: number,
+	end: number,
+	proseOnly: boolean,
+	live: boolean,
+): { text: string; headlines?: HeadlineProgress } {
+	const paragraphs: string[] = [];
+	let run: ThinkingHeadlines | undefined;
+	for (let at = start; at <= end; at++) {
+		const block = content[at]!;
+		if (block.type !== "thinking") continue;
+		const text = thinkingText(block, proseOnly);
+		if (!text) continue;
+		const headlines = blockHeadlines(block, text, proseOnly);
+		if (headlines) {
+			run = run ? { titles: [...run.titles, ...headlines.titles], open: headlines.open } : headlines;
+			continue;
+		}
+		if (run) paragraphs.push(headlineText(run, false));
+		run = undefined;
+		paragraphs.push(text);
+	}
+	if (run) paragraphs.push(headlineText(run, live));
+	return {
+		text: paragraphs.filter(Boolean).join("\n\n"),
+		headlines: run && live && run.titles.length > 0 ? { titles: run.titles.length, open: run.open } : undefined,
+	};
 }
 
 /** Index of the thinking block being produced right now, if the tail of an unsettled reply is thinking. */
@@ -411,18 +425,17 @@ export function formatTurnUsage(
 	return { text: `${text.join(" · ")} this turn`, title: `This turn: ${title}` };
 }
 
-/** "Thought for 12s" once the thought's time is known, else "Thought". */
+/** Unknown historical durations stay omitted. */
 function thoughtLabel(part: ThinkingPart | undefined): string {
-	const ms = part?.took;
-	if (ms === undefined) return "Thought";
+	if (part?.durationMs === undefined) return "Thought";
+	const ms = part.durationMs;
 	return `Thought for ${ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : formatDuration(ms)}`;
 }
 
 /** An assistant reply. */
 export function AssistantMessageBlock(props: { model: AssistantMessageModel }): JSXNode {
 	const { model } = props;
-	const now = model.now ?? (() => performance.now());
-	const clocks = new Map<number, ThinkingClock>();
+	const now = model.now ?? Date.now;
 	/** Thinking sections a native terminal folded or opened, by content index. */
 	const toggled = signal<ReadonlyMap<number, boolean>>(new Map());
 	const toggleThinking = (index: number, collapsed: boolean): void => {
@@ -519,55 +532,18 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				lastVisible = i;
 			}
 		}
-		const liveThought = live && tail !== undefined ? (hide ? tail : tailIndex) : -1;
 		const toggles = toggled();
 		const tokens = answer.usage.reasoningTokens ?? answer.usage.output;
 		const textRenderers = read(model.textRenderers) ?? [];
 		const thinkingRenderers = read(model.thinkingRenderers) ?? [];
 		const offset = model.contentOffset ?? 0;
+		const sections = new Map(thinkingSections(displayed.content, proseOnly).map(section => [section.start, section]));
 		let view: AssistantMessage | undefined;
 		let thinkingIndex = 0;
-		let run: ThinkingRun | undefined;
-		let hiddenStart: number | undefined;
-		const finishThinking = () => {
-			if (!run) return;
-			// Keep the first key (and any fold choice) as the provider opens more reasoning items.
-			const { first, last, headlines, took, start, tokens, extensions } = run;
-			const streaming = live && last === tailIndex;
-			const thinkingLive = last === liveThought;
-			const text = headlines ? headlineText(headlines, thinkingLive) : run.text;
-			run = undefined;
-			const shown = providerTextView(text, obfuscator, streaming, wireRefs);
-			// Empty only for a headline that has typed nothing past its opening `**`.
-			if (text) {
-				out.set(`k${first}`, {
-					kind: "thinking",
-					text: shown?.text ?? text,
-					marks: shown?.marks,
-					termChips: shown?.termChips,
-					live: thinkingLive,
-					stream: streaming,
-					collapsed: toggles.get(first) ?? (!thinkingLive && !expand),
-					tokens,
-					start,
-					took: thinkingLive ? undefined : took,
-					headlines:
-						headlines && thinkingLive ? { titles: headlines.titles.length, open: headlines.open } : undefined,
-					spaceAfter: lastVisible > last,
-				});
-			}
-			if (extensions) {
-				for (const extension of extensions) out.set(`x${extension.contentIndex - offset}`, extension);
-			}
-		};
 		for (let i = 0; i < displayed.content.length; i++) {
 			const content = displayed.content[i]!;
 			const streaming = live && i === tailIndex;
 			if (content.type === "text" && !canonicalizeMessage(content.text)) continue;
-			if (content.type !== "thinking") {
-				finishThinking();
-				hiddenStart = undefined;
-			}
 			if (content.type === "text") {
 				const rendered =
 					textRenderers.length > 0
@@ -671,61 +647,60 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 					} else if (figure.kind !== "chart") out.set(`${figure.kind}:${slot()}`, figure);
 				}
 			} else if (content.type === "thinking") {
-				const ordinal = thinkingIndex++;
-				const text = hide ? undefined : thinkingText(content, proseOnly);
-				if (!hide && !text) continue;
-				const thinkingLive = i === liveThought;
-				let clock = clocks.get(i);
-				if (thinkingLive) {
-					if (clock) clock.tokens = tokens || clock.tokens;
-					else clocks.set(i, (clock = { start: untrack(now), tokens }));
-				} else if (clock && clock.end === undefined) {
-					clock.end = untrack(now);
-				}
-				if (folded) continue;
-				if (!text) {
-					if (native) {
-						// Keep one live row across adjacent reasoning items without sending a body to Tern.
-						hiddenStart ??= clock?.start;
-						if (thinkingLive && hiddenStart !== undefined)
-							out.set("thinking-status", { kind: "thinkingStatus", start: hiddenStart, tokens });
-					}
-					continue;
-				}
-				const took = content.duration ?? (clock?.end === undefined ? undefined : clock.end - clock.start);
-				const count = thinkingLive ? tokens : (clock?.tokens ?? 0);
-				// Plain terminals render independent Markdown blocks, with extension output beneath each;
-				// only bare headlines join.
-				const headlines = native ? undefined : blockHeadlines(content, text, proseOnly);
-				if (!native && !(headlines && run?.headlines && thinkingRenderers.length === 0)) finishThinking();
-				if (!run) {
-					run = { first: i, last: i, text, headlines, took, start: clock?.start, tokens: count };
-				} else {
-					run.last = i;
-					run.text += `\n\n${text}`;
-					if (run.headlines && headlines) {
-						run.headlines = {
-							titles: [...run.headlines.titles, ...headlines.titles],
-							open: headlines.open,
-						};
-					}
-					run.start ??= clock?.start;
-					if (took !== undefined) run.took = (run.took ?? 0) + took;
-					run.tokens = count || run.tokens;
-				}
-				if (thinkingRenderers.length > 0) {
-					(run.extensions ??= []).push({
-						kind: "thinkingExtension",
-						contentIndex: offset + i,
-						thinkingIndex: ordinal,
-						text: providerDisplayText(content.thinking, obfuscator, streaming),
+				const section = sections.get(i);
+				if (!section) continue;
+				const thinkingLive =
+					live && section.durationMs === undefined && tail !== undefined && tail >= i && tail <= section.end;
+				const sectionStreaming = live && tailIndex >= i && tailIndex <= section.end;
+				const collapsed = toggles.get(i) ?? (hide || (!thinkingLive && !expand));
+				if (!folded && !hide) {
+					// Plain terminals run bare headlines together as one paragraph.
+					const terminal = native
+						? undefined
+						: terminalThinking(displayed.content, i, section.end, proseOnly, thinkingLive);
+					const sectionText = terminal?.text ?? section.text;
+					const shown = providerTextView(sectionText, obfuscator, sectionStreaming, wireRefs);
+					out.set(`k${i}`, {
+						kind: "thinking",
+						index: i,
+						text: shown?.text ?? sectionText,
+						marks: shown?.marks,
+						termChips: shown?.termChips,
+						live: thinkingLive,
+						stream: sectionStreaming,
+						collapsed,
+						tokens: thinkingLive ? tokens : 0,
+						durationMs: section.durationMs,
+						elapsedMs: section.elapsedMs,
+						startedAt: section.startedAt,
+						hidden: hide,
+						headlines: terminal?.headlines,
+						spaceAfter: lastVisible > section.end,
 					});
+					if (!hide && !collapsed && thinkingRenderers.length > 0) {
+						for (let at = i; at <= section.end; at++) {
+							const block = displayed.content[at]!;
+							if (block.type !== "thinking") continue;
+							const raw =
+								"rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
+							const text =
+								raw !== undefined ? block.thinking : formatThinkingForDisplay(block.thinking, proseOnly);
+							if (!hasDisplayableThinking(raw ?? block.thinking, text)) continue;
+							out.set(`x${at}`, {
+								kind: "thinkingExtension",
+								contentIndex: offset + at,
+								thinkingIndex: thinkingIndex - 1 + at - i,
+								text: providerDisplayText(block.thinking, obfuscator, sectionStreaming),
+							});
+						}
+					}
 				}
+				thinkingIndex += section.end - i;
+				i = section.end;
 			} else if (content.type === "image" && content.data && content.mimeType && showImages) {
 				out.set(`i${i}`, { kind: "image", image: content, tool: false });
 			}
 		}
-		finishThinking();
 		// What the turn's reads showed the agent: a gallery on a native host, the images inline on a terminal.
 		const toolMedia = read(model.toolResultMedia);
 		if (toolMedia?.size && showImages && flag(model.showToolResultImages, true)) {
@@ -1127,14 +1102,30 @@ function ReplyPart(props: {
 					if (part) props.onThinkingToggle(part.index, collapsed);
 				}}
 				took={() => {
-					const took = thinking()?.took;
-					return took === undefined ? undefined : Math.max(0, Math.round(took));
+					const duration = thinking()?.durationMs;
+					return duration === undefined ? undefined : Math.max(0, Math.round(duration));
 				}}
 				term={() => ({ spaceAfter: thinking()?.spaceAfter })}
 			>
 				{() =>
 					live() ? (
-						<LiveThinkingHead key="head" progress={thinking} now={props.now} rate={props.rate} />
+						<row key="head" gap="sm" title={title}>
+							<spinner style="starburst" role="omp.thinking.spin" />
+							<text spans={[{ t: "Thinking…", s: "muted" }]} />
+							<elapsed
+								age={() => {
+									const part = thinking();
+									const age =
+										part?.startedAt === undefined ? 0 : Math.max(0, untrack(props.now) - part.startedAt);
+									return (part?.elapsedMs ?? 0) + age;
+								}}
+								format="short"
+							/>
+							{() => {
+								const rate = Math.round(props.rate() * 10) / 10;
+								return rate >= 0.05 && <rate value={rate} unit="tok/s" />;
+							}}
+						</row>
 					) : (
 						<text
 							key="head"

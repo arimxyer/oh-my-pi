@@ -176,7 +176,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 		// Dots not shown yet keep their cells, so the last word never wraps back and forth as they cycle.
 		source = `${prose}${".".repeat(dots)}**${"\u00a0".repeat(HEADLINE_DOTS - dots)}`;
 	}
-	const paddingX = terminalPaddingX();
+	const paddingX = thinking ? 4 : terminalPaddingX();
 	const textStyle = thinking
 		? THINKING_TEXT_STYLE
 		: theme.has("assistantMessageText")
@@ -333,13 +333,13 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			const section = propsOf<{ collapsed?: boolean }>(child);
 			const head = child.children()[0];
 			const header = head ? cx.paint(head, cx.width).rows.join(" ").trim() : "Thought";
-			const pad = " ".repeat(terminalPaddingX());
+			const pad = "  ";
 			const row = rows.length;
 			rows.push(truncate(`${pad}${theme.fg("muted", `${section.collapsed ? "▸" : "▾"} ${header}`)}`, cx.width));
 			hits.push({
 				row,
-				col: terminalPaddingX(),
-				width: Math.max(1, cx.width - 2 * terminalPaddingX()),
+				col: 2,
+				width: Math.max(1, cx.width - 2),
 				height: 1,
 				node: child,
 				toggle: true,
