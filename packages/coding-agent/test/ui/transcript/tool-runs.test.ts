@@ -264,6 +264,38 @@ describe("grouped thinking and tools", () => {
 		});
 	}
 
+	it("counts merged sections per assistant message and aligns their arrows with tool children", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		ctx.presentAssistant({
+			...reply(""),
+			content: [
+				{ type: "thinking", thinking: "one", thinkingTiming: { startedAt: 0, durationMs: 2400 } },
+				{ type: "thinking", thinking: "two", thinkingTiming: { startedAt: 2400, durationMs: 3600 } },
+			],
+		});
+		thought(ctx, "another-message");
+		bash(ctx, "one", "first-output");
+		expect(renderTranscript(ctx).join("\n")).toContain("▸ 2 thinking blocks · 1 tool call");
+		const term = attachTerminal(ctx, { columns: 120, rows: 40 });
+		try {
+			const groupRow = term.screen().findIndex(line => line.includes("▸ 2 thinking blocks"));
+			term.mouse({ row: groupRow, col: 2, button: "left", action: "press", mods: [] });
+			const rows = term.screen();
+			const thoughtRow = rows.find(line => line.includes("Thought for 6s"))!;
+			const toolRow = rows.find(line => /^\s+▸/.test(line) && line.includes("echo one"))!;
+			expect(thoughtRow.indexOf("▸")).toBe(2);
+			expect(toolRow.indexOf("▸")).toBe(2);
+			expect(rows.filter(line => line.includes("▸ Thought"))).toHaveLength(2);
+			const row = rows.findIndex(line => line.includes("Thought for 6s"));
+			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			expect(term.screen().join("\n")).toContain("one");
+			expect(term.screen().join("\n")).toContain("two");
+		} finally {
+			term.dispose();
+		}
+	});
+
 	it("folds thinking before, between and after calls without hiding the answer or losing individual folds", () => {
 		const ctx = createInteractiveModeContext();
 		ctx.toolActivity = "grouped";
