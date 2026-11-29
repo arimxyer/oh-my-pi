@@ -49,6 +49,7 @@ import {
 	canonicalizeMessage,
 	formatThinkingForDisplay,
 	hasDisplayableThinking,
+	thinkingSections,
 } from "../../../session/transcript/thinking-display";
 import { resolveAssistantErrorPresentation } from "../../../session/transcript/transcript-render-helpers";
 import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
@@ -125,7 +126,7 @@ export interface AssistantMessageModel {
 	readonly actions?: Reactive<boolean>;
 	/** Live thinking speed (tok/s); shown from 0.05 up. */
 	readonly thinkingRate?: Reactive<number>;
-	/** Clock for thinking durations (ms; default `performance.now`). */
+	/** Clock for live thinking durations (epoch ms; default `Date.now`). */
 	readonly now?: () => number;
 	/** The emoji the reply opens with (undefined when it opens with none). */
 	readonly onReaction?: (emoji: string | undefined) => void;
@@ -193,9 +194,10 @@ type Part =
 			stream: boolean;
 			collapsed: boolean;
 			tokens: number;
-			/** When the thought was first seen streaming and when it stopped (clock ms). */
-			start?: number;
-			end?: number;
+			/** Measured stream timing, retained by the message across remounts and replay. */
+			durationMs?: number;
+			elapsedMs: number;
+			startedAt?: number;
 			hidden: boolean;
 			spaceAfter: boolean;
 	  }
@@ -224,12 +226,6 @@ type ErrorPart =
 			lines?: number;
 	  }
 	| { kind: "recovered"; attempt: number; body: string; note: string };
-
-interface ThinkingClock {
-	start: number;
-	end?: number;
-	tokens: number;
-}
 
 type ThinkingPart = Extract<Part, { kind: "thinking" }>;
 
@@ -281,18 +277,17 @@ export function formatTurnUsage(summary: TurnUsageSummary): {
 	return { text: `${text} this turn`, title: `This turn: ${title}` };
 }
 
-/** "Thought for 12s" once a thought was seen streaming, else "Thought". */
+/** Unknown historical durations stay omitted. */
 function thoughtLabel(part: ThinkingPart | undefined): string {
-	if (part?.end === undefined || part.start === undefined) return "Thought";
-	const ms = part.end - part.start;
+	if (part?.durationMs === undefined) return "Thought";
+	const ms = part.durationMs;
 	return `Thought for ${ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : formatDuration(ms)}`;
 }
 
 /** An assistant reply. */
 export function AssistantMessageBlock(props: { model: AssistantMessageModel }): JSXNode {
 	const { model } = props;
-	const now = model.now ?? (() => performance.now());
-	const clocks = new Map<number, ThinkingClock>();
+	const now = model.now ?? Date.now;
 	/** Thinking sections a native terminal folded or opened, by content index. */
 	const toggled = signal<ReadonlyMap<number, boolean>>(new Map());
 	const toggleThinking = (index: number, collapsed: boolean): void => {
@@ -395,6 +390,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		const textRenderers = read(model.textRenderers) ?? [];
 		const thinkingRenderers = read(model.thinkingRenderers) ?? [];
 		const offset = model.contentOffset ?? 0;
+		const sections = new Map(thinkingSections(displayed.content, proseOnly).map(section => [section.start, section]));
 		let view: AssistantMessage | undefined;
 		let thinkingIndex = 0;
 		for (let i = 0; i < displayed.content.length; i++) {
@@ -470,43 +466,47 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 					else if (figure.kind !== "chart") out.set(`${figure.kind}:${slot()}`, figure);
 				}
 			} else if (content.type === "thinking") {
-				// A display message's thinking (`rawThinking` set) is already formatted: formatting it again
-				// would strip its fences a second time.
-				const raw = (content as { rawThinking?: string }).rawThinking;
-				const text = raw !== undefined ? content.thinking : formatThinkingForDisplay(content.thinking, proseOnly);
-				if (!hasDisplayableThinking(raw ?? content.thinking, text)) continue;
-				const thinkingLive = streaming && tail === i;
-				let clock = clocks.get(i);
-				if (thinkingLive) {
-					if (clock) clock.tokens = tokens || clock.tokens;
-					else clocks.set(i, (clock = { start: untrack(now), tokens }));
-				} else if (clock && clock.end === undefined) {
-					clock.end = untrack(now);
-				}
-				if (folded) continue;
-				if (hide && !thinkingLive) continue;
+				const section = sections.get(i);
+				if (!section) continue;
+				const thinkingLive =
+					live && section.durationMs === undefined && tail !== undefined && tail >= i && tail <= section.end;
+				const sectionStreaming = live && tailIndex >= i && tailIndex <= section.end;
 				const collapsed = toggles.get(i) ?? (hide || (!thinkingLive && !expand));
-				out.set(`k${i}`, {
-					kind: "thinking",
-					index: i,
-					text: text.trim(),
-					live: thinkingLive,
-					stream: streaming,
-					collapsed,
-					tokens: thinkingLive ? tokens : (clock?.tokens ?? 0),
-					start: clock?.start,
-					end: clock?.end,
-					hidden: hide,
-					spaceAfter: visibleAfter(i),
-				});
-				if (!hide && !collapsed && thinkingRenderers.length > 0) {
-					out.set(`x${i}`, {
-						kind: "thinkingExtension",
-						contentIndex: offset + i,
-						thinkingIndex: thinkingIndex - 1,
-						text: content.thinking,
+				if (!folded && (!hide || thinkingLive)) {
+					out.set(`k${i}`, {
+						kind: "thinking",
+						index: i,
+						text: section.text,
+						live: thinkingLive,
+						stream: sectionStreaming,
+						collapsed,
+						tokens: thinkingLive ? tokens : 0,
+						durationMs: section.durationMs,
+						elapsedMs: section.elapsedMs,
+						startedAt: section.startedAt,
+						hidden: hide,
+						spaceAfter: visibleAfter(section.end),
 					});
+					if (!hide && !collapsed && thinkingRenderers.length > 0) {
+						for (let at = i; at <= section.end; at++) {
+							const block = displayed.content[at]!;
+							if (block.type !== "thinking") continue;
+							const raw =
+								"rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
+							const text =
+								raw !== undefined ? block.thinking : formatThinkingForDisplay(block.thinking, proseOnly);
+							if (!hasDisplayableThinking(raw ?? block.thinking, text)) continue;
+							out.set(`x${at}`, {
+								kind: "thinkingExtension",
+								contentIndex: offset + at,
+								thinkingIndex: thinkingIndex - 1 + at - i,
+								text: block.thinking,
+							});
+						}
+					}
 				}
+				thinkingIndex += section.end - i;
+				i = section.end;
 			} else if (content.type === "image" && content.data && content.mimeType && showImages) {
 				out.set(`i${i}`, { kind: "image", image: content, tool: false });
 			}
@@ -779,10 +779,8 @@ function ReplyPart(props: {
 					if (part) props.onThinkingToggle(part.index, collapsed);
 				}}
 				took={() => {
-					const part = thinking();
-					return part?.end === undefined || part.start === undefined
-						? undefined
-						: Math.max(0, Math.round(part.end - part.start));
+					const duration = thinking()?.durationMs;
+					return duration === undefined ? undefined : Math.max(0, Math.round(duration));
 				}}
 				term={() => ({
 					hidden: thinking()?.hidden,
@@ -796,8 +794,10 @@ function ReplyPart(props: {
 							<text spans={[{ t: "Thinking…", s: "muted" }]} />
 							<elapsed
 								age={() => {
-									const start = thinking()?.start;
-									return start === undefined ? 0 : Math.max(0, untrack(props.now) - start);
+									const part = thinking();
+									const age =
+										part?.startedAt === undefined ? 0 : Math.max(0, untrack(props.now) - part.startedAt);
+									return (part?.elapsedMs ?? 0) + age;
 								}}
 								format="short"
 							/>
