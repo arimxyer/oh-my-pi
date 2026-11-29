@@ -14,7 +14,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { AssistantView, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { isSettled } from "@oh-my-pi/pi-tui";
+import { isSettled, type UiNode } from "@oh-my-pi/pi-tui";
 import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
@@ -168,12 +168,18 @@ describe("EventController read-group accretion", () => {
 		}));
 		const content = results.map(result => toolCall("read", result.toolCallId, { path: `${result.toolCallId}.bin` }));
 		const env = staticEnvironment(currentTheme());
-		const gallery = (fixture: { assistants(): AssistantView[] }) =>
-			fixture
-				.assistants()[0]!
-				.block.native()
-				.flatMap(node => node.children().filter(child => child.key() === "reads"))
-				.map(child => describeTree(child, env));
+		const gallery = (fixture: { assistants(): AssistantView[] }) => {
+			const [view] = fixture.assistants();
+			if (!view) throw new Error("missing assistant reply");
+			const pending = [...view.block.native()].reverse();
+			const galleries: UiNode[] = [];
+			while (pending.length > 0) {
+				const node = pending.pop()!;
+				if (node.key() === "reads") galleries.push(node);
+				else pending.push(...node.children().toReversed());
+			}
+			return galleries.map(node => describeTree(node, env));
+		};
 		const blob = expect.any(String);
 		// One tile per file, however often it was read; a nameless image is "Image" and opens nothing.
 		const tile = (key: string, alt: string, file?: string) => ({
