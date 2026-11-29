@@ -29,6 +29,11 @@ import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } f
 import {
 	cfgSymbolPreset,
 	cfgDisplayShowTokenUsage,
+	cfgDisplayToolActivity,
+	cfgTuiScreen,
+	cfgTuiExitTranscript,
+	cfgTuiWheelLines,
+	cfgAskTimeout,
 	cfgThemeDark,
 	cfgTerminalShowProgress,
 	cfgSetupVersion,
@@ -1383,6 +1388,62 @@ describe("Settings", () => {
 	});
 
 	describe("migrations", () => {
+		it("preserves current ask timeout seconds in overrides and persisted config", async () => {
+			expect(cfgAskTimeout.get(Settings.isolated({ "ask.timeout": 2000 }))).toBe(2000);
+			await writeSettings({ ask: { timeout: 2000 } });
+			expect(cfgAskTimeout.get(await init())).toBe(2000);
+		});
+
+		it.each([
+			[{ display: { collapseToolActivity: true, hideToolActivity: false } }, "grouped"],
+			[{ display: { collapseToolActivity: true, hideToolActivity: true } }, "hidden"],
+			[{ display: { collapseToolActivity: false } }, "detailed"],
+			[{ "display.collapseToolActivity": true, display: { collapseToolActivity: false } }, "detailed"],
+			[{ display: { collapseToolActivity: true, toolActivity: "concise" } }, "concise"],
+		] as const)("migrates legacy tool grouping %p to %p without retaining boolean settings", async (raw, mode) => {
+			await writeSettings(raw);
+			const settings = await init();
+			expect(cfgDisplayToolActivity.get(settings)).toBe(mode);
+			const saved = await saveTouched(settings);
+			const display = saved.display as Record<string, unknown>;
+			expect(display.toolActivity).toBe(mode);
+			expect("collapseToolActivity" in display).toBe(false);
+			expect("display.collapseToolActivity" in saved).toBe(false);
+			expect("hideToolActivity" in display).toBe(false);
+		});
+
+		it("migrates legacy fullscreen with the fork's exit and wheel policy", async () => {
+			await writeSettings({ tui: { fullscreen: true } });
+			const settings = await init();
+			expect(cfgTuiScreen.get(settings)).toBe("fullscreen");
+			expect(cfgTuiExitTranscript.get(settings)).toBe(false);
+			expect(cfgTuiWheelLines.get(settings)).toBe(3);
+			const tui = (await saveTouched(settings)).tui as Record<string, unknown>;
+			expect("fullscreen" in tui).toBe(false);
+			expect(tui.screen).toBe("fullscreen");
+			expect(tui.exitTranscript).toBe(false);
+			expect(tui.wheelLines).toBe(3);
+		});
+
+		it("preserves an explicit fullscreen mode and policy over legacy dotted settings", async () => {
+			await writeSettings({
+				"tui.fullscreen": true,
+				tui: { screen: "inline", exitTranscript: true, wheelLines: 5 },
+			});
+			const settings = await init();
+			expect(cfgTuiScreen.get(settings)).toBe("inline");
+			expect(cfgTuiExitTranscript.get(settings)).toBe(true);
+			expect(cfgTuiWheelLines.get(settings)).toBe(5);
+		});
+
+		it("migrates a legacy dotted fullscreen opt-out without enabling fullscreen", async () => {
+			await writeSettings({ "tui.fullscreen": false });
+			const settings = await init();
+			expect(cfgTuiScreen.get(settings)).toBe("inline");
+			expect(cfgTuiExitTranscript.get(settings)).toBe(true);
+			expect(cfgTuiWheelLines.get(settings)).toBe(0);
+		});
+
 		// Rest parameters keep the arity at 0 so short rows are not mistaken for a `done` callback.
 		it.each(migrationCases)("migrates legacy config %j", async (...row) => {
 			const [config, expected, saved, unconfigured = []] = row;

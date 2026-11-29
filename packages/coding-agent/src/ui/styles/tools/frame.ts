@@ -135,7 +135,7 @@ export const EXPANDED_JSON: JsonLimits = { open: 5, rows: 200, scalar: 2000 };
 
 /** The bracketed hint to expand tool output, dim. */
 export function expandHint(theme: Theme): string {
-	return theme.fg("dim", bracketed(theme, `${expandKeyLabel(theme)}: Expand`));
+	return theme.fg("dim", bracketed(theme, expandHintText(theme)));
 }
 
 /** A hidden line count followed by the tool expansion hint, dim. */
@@ -293,6 +293,11 @@ export function tailRows(theme: Theme, lines: readonly string[], limit: number, 
 /** `⟦text⟧` with the theme's brackets. */
 export function bracketed(theme: Theme, text: string): string {
 	return `${theme.symbols.symbol("format.bracketLeft")}${text}${theme.symbols.symbol("format.bracketRight")}`;
+}
+
+/** Shared wording for a local title click and the global expansion key. */
+export function expandHintText(theme: Theme): string {
+	return `click title or ${expandKeyLabel(theme)}: Expand`;
 }
 
 /** Collapsed command/code previews show at most this many rows (the viewport tail window). */

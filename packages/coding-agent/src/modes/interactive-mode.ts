@@ -4052,6 +4052,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const viewing = this.#viewingLineage();
 		const tangent = untrack(this.#tangents.focused);
 		const pendingCompaction = this.viewSession.getPendingColdCompaction?.();
+		this.hud.subagents.viewing.set(viewing !== undefined);
 		this.composer.setState({
 			running: this.#working.kind !== undefined || this.session.isStreaming,
 			...(this.isBashMode
@@ -8071,6 +8072,14 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	toggleToolOutputExpansion(): void {
 		this.#inputController.toggleToolOutputExpansion();
+	}
+
+	toggleNewestToolCard(): boolean {
+		return this.#presenter.toggleNewestTool();
+	}
+
+	toggleToolRuns(): "opened" | "folded" | undefined {
+		return this.#presenter.toggleToolRuns();
 	}
 
 	setToolsExpanded(expanded: boolean): void {

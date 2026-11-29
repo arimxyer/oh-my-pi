@@ -44,7 +44,7 @@ function mount(
 ): { term: TestTerminal; items: Signal<readonly Item[]> } {
 	const items = signal<readonly Item[]>(initial);
 	const main = <For each={items}>{item => <rows lines={item.lines} />}</For>;
-	return { term: open({ main, layer: options.layer }, options), items };
+	return { term: open({ main, layer: options.layer }, { columns: 80, ...options }), items };
 }
 
 /** Scrolls to the top, then `rows` down, and renders. */
@@ -56,10 +56,13 @@ function scrollTo(t: TestTerminal, rows: number): void {
 
 const append = (items: Signal<readonly Item[]>, item: Item): void => items.set([...items.peek(), item]);
 
+const jumpHint = (count: number, width = 80): string =>
+	`↓ jump to end · ${count} ${count === 1 ? "line" : "lines"} below`.slice(0, width);
+
 const wheel = (t: TestTerminal, button: "wheel-up" | "wheel-down"): void =>
 	t.mouse({ row: 0, col: 0, button, action: "press", mods: [] });
 
-it("uses every row above the composer for transcript text when the scrollbar supplies position", () => {
+it("keeps the jump hint above the composer even when the scrollbar shows position", () => {
 	const t = open(
 		{
 			main: <rows lines={Array.from({ length: 12 }, (_, i) => `line ${i}`)} />,
@@ -71,9 +74,11 @@ it("uses every row above the composer for transcript text when the scrollbar sup
 	expect(
 		t
 			.screen()
-			.slice(0, 4)
+			.slice(0, 3)
 			.map(row => row.match(/^line \d+/)?.[0]),
-	).toEqual(["line 0", "line 1", "line 2", "line 3"]);
+	).toEqual(["line 0", "line 1", "line 2"]);
+	expect(t.screen()[3]).toStartWith("↓ jump to end");
+	expect(t.screen()[3]).toEndWith("│");
 	expect(t.screen()[4]).toBe("> draft");
 });
 
@@ -94,10 +99,10 @@ describe("fullscreen screen mode", () => {
 		// Window: 5 rows (a5..a9); a page is 4 rows.
 		expect(term.backend.scroll("page-up")).toBe(true);
 		term.render();
-		expect(term.screen()).toEqual(["a1", "a2", "a3", "a4", "↓ 5 lines below", "> prompt"]);
+		expect(term.screen()).toEqual(["a1", "a2", "a3", "a4", jumpHint(5), "> prompt"]);
 		append(items, block("b", 2));
 		term.render();
-		expect(term.screen()).toEqual(["a1", "a2", "a3", "a4", "↓ 7 lines below", "> prompt"]);
+		expect(term.screen()).toEqual(["a1", "a2", "a3", "a4", jumpHint(7), "> prompt"]);
 		expect(term.backend.following).toBe(false);
 	});
 
@@ -106,7 +111,7 @@ describe("fullscreen screen mode", () => {
 		const tail = ["a5", "a6", "a7", "a8", "a9", "> prompt"];
 		for (let i = 0; i < 3; i++) term.backend.scroll("page-up");
 		term.render();
-		expect(term.screen()).toEqual(["a0", "a1", "a2", "a3", "↓ 6 lines below", "> prompt"]);
+		expect(term.screen()).toEqual(["a0", "a1", "a2", "a3", jumpHint(6), "> prompt"]);
 		term.backend.scroll("page-down");
 		term.backend.scroll("page-down");
 		term.render();
@@ -122,7 +127,7 @@ describe("fullscreen screen mode", () => {
 	it("scrolls by the configured three rows per wheel tick", () => {
 		const { term } = mount([block("a", 10)]);
 		wheel(term, "wheel-up");
-		expect(term.screen()).toEqual(["a2", "a3", "a4", "a5", "↓ 4 lines below", "> prompt"]);
+		expect(term.screen()).toEqual(["a2", "a3", "a4", "a5", jumpHint(4), "> prompt"]);
 		wheel(term, "wheel-down");
 		expect(term.screen()).toEqual(["a5", "a6", "a7", "a8", "a9", "> prompt"]);
 	});
@@ -133,7 +138,7 @@ describe("fullscreen screen mode", () => {
 		expect(term.screen()).toEqual(["b2", "", "c0", "c1", "c2", "> prompt"]);
 		term.backend.scroll(-5);
 		term.render();
-		expect(term.screen()).toEqual(["a1", "a2", "", "b0", "↓ 6 lines below", "> prompt"]);
+		expect(term.screen()).toEqual(["a1", "a2", "", "b0", jumpHint(6), "> prompt"]);
 	});
 
 	it("keeps the anchored block at the top across a resize", () => {
@@ -141,7 +146,7 @@ describe("fullscreen screen mode", () => {
 		scrollTo(term, 4);
 		expect(term.screen()[0]).toBe("b0");
 		term.resize(30, 8);
-		expect(term.screen()).toEqual(["b0", "b1", "b2", "b3", "c0", "c1", "↓ 2 lines below", "> prompt"]);
+		expect(term.screen()).toEqual(["b0", "b1", "b2", "b3", "c0", "c1", jumpHint(2, 30), "> prompt"]);
 		// Taller still: everything from the anchor fits, so the window follows the tail again.
 		term.resize(30, 12);
 		expect(term.backend.following).toBe(true);
@@ -206,7 +211,7 @@ describe("fullscreen screen mode", () => {
 		expect(t.screen()[0]).toBe("a5");
 		first.set(["a0", "a1"]);
 		t.render();
-		expect(t.screen()).toEqual(["a1", "b0", "↓ 5 lines below", "> prompt"]);
+		expect(t.screen()).toEqual(["a1", "b0", jumpHint(5, 20), "> prompt"]);
 	});
 
 	it("draws sheets over the frame and returns to the scroll position after a page", () => {

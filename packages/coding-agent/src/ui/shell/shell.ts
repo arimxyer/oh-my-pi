@@ -52,6 +52,7 @@ function ensureTerminalStylesLoaded(): void {
 }
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { copyToClipboard, isClipboardTerminalLocal } from "../../utils/clipboard";
+import { actionKey } from "../keys/hints";
 import { Dock, type DockSlot, NATIVE_DOCK, NATIVE_TAIL, TERMINAL_DOCK } from "./dock";
 import { Overlays } from "./overlays";
 import { Transcript } from "./transcript";
@@ -238,6 +239,8 @@ export class Shell {
 			copySelection: text =>
 				void copyToClipboard(text, { terminalOnly: !isClipboardTerminalLocal(), passthrough: true }),
 			isPrompt: node => this.transcript.blockOf(node)?.prompt === true,
+			stickyHeader: (node, row) => this.transcript.stickyHeader?.(node, row),
+			jumpToEndKey: () => actionKey("app.transcript.bottom"),
 			...(options.copyOnSelect ? { copyOnSelect: options.copyOnSelect } : {}),
 			...(options.wheelLines ? { wheelLines: options.wheelLines } : {}),
 			...(options.scrollbar ? { scrollbar: options.scrollbar } : {}),

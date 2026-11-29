@@ -1093,6 +1093,15 @@
 - On Linux, prompts no longer hang when `systemd-logind` doesn't respond ([#20307](https://github.com/can1357/oh-my-pi/issues/20307)).
 - Extension presenters now receive TTSR notices and todo reminders, and invalid `context` hook output is dropped and reported ([#20994](https://github.com/can1357/oh-my-pi/issues/20994), [#20910](https://github.com/can1357/oh-my-pi/issues/20910)).
 - Codex auto-reset no longer uses another Team member's reset ([#20619](https://github.com/can1357/oh-my-pi/issues/20619)).
+### Added
+
+- Added grouped tool summaries alongside concise rows, with per-card title clicks, newest/all-group fold shortcuts, and pinned fullscreen group headings.
+- Added collapsible TODO and Subagents sections, an inline main-agent return link, and advisor model labels.
+
+### Changed
+
+- Wrapped ordinary ask-form answers and Other inputs across rows while keeping the caret visible.
+- Migrated legacy fork display and fullscreen settings to the upstream settings without overriding explicit new choices.
 
 ## [19.3.0] - 2026-11-28
 

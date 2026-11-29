@@ -21,7 +21,7 @@ import { splitAroundViews } from "@oh-my-pi/pi-utils/view-split";
 import { formatChangesOmitted } from "../../../tools/details/bash";
 import type { EvalStatusEvent } from "../../../tools/details/eval";
 import { formatArtifactErrorNotice, formatTruncationMetaNotice } from "../../../tools/output-meta-format";
-import { FEED_MODEL_BADGE_WIDTH, isFeedModelBadgeEnabled } from "../../../utils/render-utils";
+import { FEED_MODEL_BADGE_WIDTH, isFeedModelBadgeEnabled, shortenPath } from "../../../utils/render-utils";
 import { expandKeyLabel } from "../../keys/hints";
 import { feedModel } from "../../tools/agent-common";
 import { type EvalTerm, type EvalTermCell, highlightLanguage } from "../../tools/eval";
@@ -29,7 +29,7 @@ import { type StatusInk, statusFace } from "../../tools/eval-status";
 import { styledModelBadge } from "./agent-common";
 import { resultPictures, withoutDrawnPlaceholders } from "./file-common";
 import { codeCellRows } from "./code-cell";
-import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, frameInner, PREVIEW_WINDOW_ROWS } from "./frame";
+import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, expandHintText, frameInner, PREVIEW_WINDOW_ROWS } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 
 /** Status lines a collapsed cell shows. */
@@ -330,7 +330,7 @@ function paintEval(node: UiNode, cx: PaintContext): Block {
 			const output = cellOutputRows(theme, cell, expanded, previewLines, width);
 			const lines = [...output.rows];
 			if (!expanded && output.hidden > 0)
-				lines.push(theme.fg("dim", `… ${output.hidden} more lines (${expandKeyLabel(theme)} to expand)`));
+				lines.push(theme.fg("dim", `… ${output.hidden} more lines ${bracketed(theme, expandHintText(theme))}`));
 			if (status.length > 0) {
 				if (lines.length > 0) lines.push(theme.fg("dim", "Status"));
 				lines.push(...status);
@@ -383,7 +383,7 @@ function paintEval(node: UiNode, cx: PaintContext): Block {
 			truncate(
 				theme.fg(
 					"dim",
-					`… (${tail.skipped} earlier lines, showing ${tail.rows.length} of ${tail.skipped + tail.rows.length}) (${expandKeyLabel(theme)} to expand)`,
+					`… (${tail.skipped} earlier lines, showing ${tail.rows.length} of ${tail.skipped + tail.rows.length}) ${bracketed(theme, expandHintText(theme))}`,
 				),
 				width,
 			),

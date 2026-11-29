@@ -194,6 +194,11 @@ describe("libkitty end-to-end", () => {
 				term.press("alt+o");
 				await term.waitFor(() => mode.toolActivity === "concise");
 				term.press("alt+o");
+				await term.waitFor(
+					() => mode.toolActivity === "grouped" && buffer().some(row => row.includes("1 tool call")),
+				);
+				expect(buffer().some(row => row.includes("tool call"))).toBe(true);
+				term.press("alt+o");
 			}
 			const hidden = () => !buffer().some(row => row.includes(marker));
 			await term.waitFor(hidden);

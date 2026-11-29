@@ -21,6 +21,7 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import { anchoredRise } from "@oh-my-pi/pi-tui/driver/images/anchor";
 import { coveredCells, hasGraphics } from "@oh-my-pi/pi-tui/driver/output/ansi";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration } from "@oh-my-pi/pi-utils";
@@ -282,3 +283,52 @@ function paintLookRows(node: UiNode, cx: PaintContext): Block {
 }
 
 defineRolePainter("tool", "omp.tool", paintToolBlock, { prefix: true });
+
+// A streaming write/edit's fold prop reads open before the user opens its full body.
+defineRoleWidget(
+	"tool",
+	"omp.tool",
+	{
+		mouse(node, mouse, _at, cx, hit) {
+			if (
+				mouse.action !== "press" ||
+				mouse.button !== "left" ||
+				hit.toggle !== true ||
+				hit.item !== undefined ||
+				hit.act !== undefined
+			)
+				return false;
+			const props = toolProps(node);
+			if (!props.collapsible) return false;
+			cx.emit({ type: "toggle", key: cx.keypath, collapsed: props.term?.expanded === true });
+			return true;
+		},
+	},
+	{ prefix: true },
+);
+
+/** A group header and its card share one root, preserving the card's allocated height and hits. */
+function paintSlot(node: UiNode, cx: PaintContext): Block {
+	const children = node.children();
+	const last = children.at(-1);
+	if (!last) return EMPTY_BLOCK;
+	if (children.length === 1) return cx.paint(last, cx.width, cx.height);
+	const rows: string[] = [];
+	const hits: Hit[] = [];
+	for (const child of children.slice(0, -1)) {
+		const head = cx.paint(child, cx.width);
+		for (const hit of head.hits ?? []) hits.push({ ...hit, row: hit.row + rows.length });
+		rows.push(...head.rows);
+	}
+	const top = rows.length;
+	const body = cx.paint(last, cx.width, cx.height === undefined ? undefined : Math.max(0, cx.height - top));
+	for (const hit of body.hits ?? []) hits.push({ ...hit, row: hit.row + top });
+	rows.push(...body.rows);
+	return {
+		rows: cx.height === undefined ? rows : rows.slice(0, cx.height),
+		...(hits.length > 0 ? { hits } : {}),
+		...(body.cursor ? { cursor: { row: body.cursor.row + top, col: body.cursor.col } } : {}),
+	};
+}
+
+defineRolePainter("col", "omp.tool.slot", paintSlot);
