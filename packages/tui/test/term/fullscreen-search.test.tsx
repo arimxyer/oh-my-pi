@@ -1,6 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { afterEach, expect, it } from "bun:test";
-import { signal } from "@oh-my-pi/pi-tui";
+import { signal, type UiNode } from "@oh-my-pi/pi-tui";
 import type { ScreenMode } from "@oh-my-pi/pi-tui/term/backend";
 import { cellGrid } from "@oh-my-pi/pi-tui/testing/cells";
 import { createTestTerminal, type TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
@@ -124,4 +124,32 @@ it("accepts an offscreen match without leaking its shortcut, but never captures 
 	modal.set(false);
 	t.render();
 	expect(t.backend.following).toBe(true);
+});
+
+it("reveals and accepts a match below a pinned group title instead of hiding it under the title", () => {
+	let header: UiNode | undefined;
+	const t = (term = createTestTerminal(
+		() => ({
+			main: [
+				<rows key="head" ref={node => { header = node; }} lines={["HEAD"]} />,
+				<rows key="body" lines={Array.from({ length: 8 }, (_, i) => `b${i}`)} />,
+			],
+			dock: <rows lines={["draft"]} />,
+		}),
+		{
+			screen: () => "fullscreen",
+			columns: 40,
+			rows: 6,
+			separator: () => 0,
+			stickyHeader: node => node.key() === "body" ? header : undefined,
+		},
+	));
+	expect(t.screen()[0]).toStartWith("HEAD");
+	expect(t.backend.openSearch()).toBe(true);
+	t.paste("b3");
+	expect(t.rows().some(row => row.includes("\x1b[7mb3\x1b[27m"))).toBe(true);
+	t.press("ctrl+enter");
+	expect(t.screen()[0]).toStartWith("HEAD");
+	expect(t.screen()[1]).toStartWith("b3");
+	expect(t.screen().at(-1)).toBe("draft");
 });

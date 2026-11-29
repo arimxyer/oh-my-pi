@@ -4176,6 +4176,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#watchedSpotlightProbe = probe;
 			void probe.then(() => this.syncComposerState());
 		}
+		this.hud.subagents.viewing.set(viewing !== undefined);
 		this.composer.setState({
 			running: this.#working.kind !== undefined || this.session.isStreaming,
 			...(this.isBashMode
@@ -8303,6 +8304,14 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	toggleToolOutputExpansion(): void {
 		this.#inputController.toggleToolOutputExpansion();
+	}
+
+	toggleNewestToolCard(): boolean {
+		return this.#presenter.toggleNewestTool();
+	}
+
+	toggleToolRuns(): "opened" | "folded" | undefined {
+		return this.#presenter.toggleToolRuns();
 	}
 
 	setToolsExpanded(expanded: boolean): void {

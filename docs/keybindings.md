@@ -40,7 +40,9 @@ app.history.search: []
 | `app.history.search`         | `Ctrl+R`                                                              | Search prompt history                                                                                                                                  |
 | `tui.editor.redo`            | `Ctrl+^`, `Ctrl+Shift+6`                                               | Redo an edit to the prompt with Vim mode off                                                                                                           |
 | `app.tools.expand`           | `Ctrl+O`                                                              | Toggle tool-output expansion                                                                                                                           |
-| `app.tools.toggleVisibility` | `Ctrl+Shift+O`                                                        | Cycle tool activity: detailed, concise, hidden (`display.toolActivity`)                                                                                |
+| `app.tools.toggleVisibility` | `Ctrl+Shift+O` | Cycle tool activity: detailed, concise, grouped, hidden (`display.toolActivity`) |
+| `app.tools.toggleLatest` | `Alt+E` | Fold or unfold the newest tool card; in grouped mode, open or fold its run |
+| `app.tools.toggleRuns` | `Alt+Shift+E` | Open all tool groups, or fold them all when any group is open |
 | `app.links.hint`             | `Alt+O`                                                               | Tag each [extension link](./extensions.md#extension-link-schemes) on screen; type a tag to pick it, `Esc` cancels; again or `Page Up` browses all      |
 | `app.ask.hide`               | `Alt+H`                                                               | Hide a pending `ask` question to one line (the Hide button in Tern); the same key, `Enter`, or Show brings it back                                     |
 | `app.ask.note`               | `N`, `Alt+N`                                                          | Add or edit a note on the highlighted `ask` option; dropdowns use the first key that does not type text, since letters jump to options                 |
@@ -79,6 +81,8 @@ app.history.search: []
 | `app.tree.previousBranch`    | Unbound                                                               | Jump to the previous visible branch in `/tree` ([details](./tree.md))                                                                                  |
 | `app.tree.nextBranch`        | Unbound                                                               | Jump to the next visible branch in `/tree` ([details](./tree.md))                                                                                      |
 | `app.tree.graph`             | `Alt+B`                                                               | Swap `/tree` between its Branches graph and its entry list ([details](./tree.md))                                                                      |
+
+In the terminal, click a collapsible card's title row to fold or unfold that card alone. Links and item actions keep their own targets. In grouped tool mode, click the run's summary to open or fold it; an open run's heading stays pinned while scrolling through its cards in fullscreen.
 
 To disable push-to-talk while keeping speech-to-text available through a separate toggle binding:
 

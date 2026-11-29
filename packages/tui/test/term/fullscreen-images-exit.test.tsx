@@ -1,7 +1,7 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { describe, expect, it } from "bun:test";
 import { decodeSixelToPng } from "@oh-my-pi/pi-natives";
-import { signal } from "@oh-my-pi/pi-tui";
+import { signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { emergencyTerminalRestore } from "@oh-my-pi/pi-tui/driver/session";
 import { registerBlob, releaseBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import { KittyTerminal } from "kitty-vt-wasm";
@@ -23,6 +23,8 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 	const tail = signal<readonly string[]>([]);
 	const sheet = signal(false);
 	const repeat = signal(false);
+	const pinned = signal(false);
+	let head: UiNode | undefined;
 	const blob = registerBlob(pixels, "image/png");
 	const {
 		term: terminal,
@@ -31,6 +33,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 	} = await memoryHost(
 		() => ({
 			main: [
+				<rows ref={node => { head = node; }} lines={() => (pinned() ? ["HEAD"] : [])} />,
 				<image w={72} h={72} alt="stripes" blob={blob} />,
 				() => (repeat() ? <image w={72} h={72} alt="stripes again" blob={blob} /> : undefined),
 				<rows lines={tail} />,
@@ -50,6 +53,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 				screen: () => "fullscreen",
 				exitTranscript: () => exitTranscript,
 				separator: () => 0,
+				stickyHeader: node => (pinned() && node.kind === "image" ? head : undefined),
 				frameInterval: 0,
 			},
 		},
@@ -82,6 +86,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 		tail,
 		sheet,
 		repeat,
+		pinned,
 		resize(columns: number, rows: number) {
 			vt.resize(columns, rows);
 			terminal.resize(columns, rows);
@@ -177,13 +182,12 @@ describe("fullscreen image frames on a real terminal grid", () => {
 		});
 		const expected = `\x1bP9;1;0q"1;1;72;54${palette}${"#1!72~$-".repeat(3)}#1!72@$#2!72}$-${"#2!72~$-".repeat(5)}\x1b\\`;
 		expect(png(raster(offset)!)).toEqual(png(expected));
-		// A shorter viewport at the document head clips the last band. The original last-row drawing is outside
-		// the window altogether; the top 66 pixels must still be drawn, ending before the dock.
+		// The jump hint leaves 51 pixels above the dock; SIXEL keeps the eight complete bands.
 		const top = await s.next(() => {
 			s.resize(16, 5);
 			s.host.scroll("start");
 		});
-		expect(png(raster(top)!)).toEqual(png(stripes([...Array<number>(6).fill(1), ...Array<number>(5).fill(2)])));
+		expect(png(raster(top)!)).toEqual(png(stripes([...Array<number>(6).fill(1), 2, 2])));
 		await s.next(() => {
 			s.resize(16, 6);
 			s.tail.set([]);
@@ -191,6 +195,22 @@ describe("fullscreen image frames on a real terminal grid", () => {
 		expect(raster(await s.next(() => s.sheet.set(true)))).toBeUndefined();
 		expect(s.vt.line(0)).toContain("sheet");
 		expect(png(raster(await s.next(() => s.sheet.set(false)))!)).toEqual(pixels);
+	});
+
+	it("clips a SIXEL raster below the pinned title without hiding its remaining body rows", async () => {
+		await using s = await session("sixel");
+		const raster = (bytes: string) => /\x1bP[\d;]*q[\s\S]*?\x1b\\/.exec(bytes)?.[0];
+		await s.host.driver.images.whenEncoded();
+		const covered = await s.next(() => {
+			s.pinned.set(true);
+			s.tail.set(["one", "two", "three"]);
+		});
+		expect(s.vt.line(0)).toContain("HEAD");
+		expect(png(raster(covered)!)).toEqual(png(stripes([2, 2, 2])));
+		expect(s.vt.line(2)).toContain("one");
+		expect(s.vt.line(5)).toContain("> draft");
+		const restored = await s.next(() => s.pinned.set(false));
+		expect(png(raster(restored)!)).toEqual(png(stripes(blue)));
 	});
 
 	it("withholds an indivisible iTerm File while clipped or covered and emits it again when its cells are free", async () => {

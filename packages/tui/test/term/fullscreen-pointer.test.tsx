@@ -1,8 +1,9 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { type Signal, signal } from "@oh-my-pi/pi-tui";
+import { type Signal, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import type { MouseEvent } from "@oh-my-pi/pi-tui/driver/contract";
 import { createTestTerminal, type TestTerminal, type TestTerminalOptions } from "@oh-my-pi/pi-tui/testing/terminal";
+import { defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
 import { TranscriptWheel } from "../../src/term/transcript-wheel";
 
 let term: TestTerminal;
@@ -158,7 +159,7 @@ describe("fullscreen transcript pointer", () => {
 		term.render();
 		expect(term.screen()[0]).toStartWith("line 1 ");
 		mouse("release", 5, 8);
-		expect(copied).toEqual(["line 1\nline 2\nline 3\nline 4\nline 5"]);
+		expect(copied).toEqual(["line 1\nline 2\nline 3\nline 4"]);
 		const stopped = term.screen();
 		vi.advanceTimersByTime(200);
 		term.render();
@@ -179,7 +180,7 @@ describe("fullscreen transcript pointer", () => {
 		expect(copied).toEqual([]);
 	});
 
-	it("routes the wheel over the dock, supports Alt ×5 and a fixed live override without spending a transcript row on a redundant indicator", () => {
+	it("routes wheel overrides over the dock and makes the hint jump to the live tail with a scrollbar", () => {
 		const fixed = signal(0);
 		mount(many, { wheelLines: fixed });
 		mouse("press", 5, 0, "wheel-up");
@@ -189,9 +190,10 @@ describe("fullscreen transcript pointer", () => {
 		fixed.set(3);
 		mouse("press", 5, 0, "wheel-up");
 		expect(term.screen()[0]).toStartWith("line 6 ");
-		expect(term.screen()[4]).toStartWith("line 10 ");
+		expect(term.screen()[4]).toStartWith("↓ jump to end");
 		click(4, 1);
-		expect(term.backend.following).toBe(false);
+		expect(term.backend.following).toBe(true);
+		expect(copied).toEqual([]);
 	});
 
 	it("accelerates discrete notches (not sub-5ms bursts or the first event after reversing) and ramps OS-accelerated input", () => {
@@ -213,5 +215,129 @@ describe("fullscreen transcript pointer", () => {
 		mouse("press", 0, 2);
 		mouse("release", 0, 5);
 		expect(copied).toEqual(["HiZ"]);
+	});
+
+	it("never selects the pinned row, and clamps a release there to the first visible body row", () => {
+		let head: UiNode | undefined;
+		copied = [];
+		term = createTestTerminal(
+			() => ({
+				main: [
+					<rows key="head" ref={node => { head = node; }} lines={["HEAD"]} />,
+					<rows key="body" lines={Array.from({ length: 8 }, (_, i) => `b${i}`)} />,
+				],
+				dock: <rows lines={["draft"]} />,
+			}),
+			{
+				columns: 30,
+				rows: 6,
+				screen: () => "fullscreen",
+				separator: () => 0,
+				stickyHeader: node => node.key() === "body" ? head : undefined,
+				copySelection: text => copied.push(text),
+			},
+		);
+		expect(term.screen()[0]).toStartWith("HEAD");
+		mouse("press", 0, 0);
+		mouse("release", 2, 0);
+		expect(copied).toEqual([]);
+		mouse("press", 3, 0);
+		mouse("drag", 0, 0);
+		expect(term.rows()[0]).not.toContain("\x1b[7m");
+		mouse("release", 0, 0);
+		expect(copied).toEqual(["b4\nb5\nb"]);
+		expect(term.rows()[0]).not.toContain("\x1b[7m");
+	});
+
+	it("folds the pinned title instead of invoking the covered body action, while preserving gutter clicks", () => {
+		const collapsed = signal(false);
+		const actions: string[] = [];
+		let head: UiNode | undefined;
+		defineRolePainter("rows", "test.pinned-body-action", node => ({
+			rows: Array.from({ length: 8 }, (_, i) => `b${i}`),
+			hits: [{ node, row: 3, col: 0, width: 29, height: 1, act: "body" }],
+			cursor: { row: 3, col: 0 },
+		}));
+		term = createTestTerminal(
+			() => ({
+				main: [
+					<card
+						key="head"
+						ref={node => { head = node; }}
+						head={[{ t: "HEAD" }]}
+						variant="bare"
+						collapsible
+						collapsed={collapsed}
+						onToggle={collapsed.set}
+					/>,
+					<rows key="body" role="test.pinned-body-action" lines={[]} onAction={act => actions.push(act)} />,
+				],
+				dock: <rows lines={["draft"]} />,
+			}),
+			{
+				columns: 30,
+				rows: 6,
+				screen: () => "fullscreen",
+				separator: () => 0,
+				stickyHeader: node => node.key() === "body" ? head : undefined,
+			},
+		);
+		term.focus(term.surface.main()[1]!);
+		expect(term.cursor()).toBeNull();
+		click(0, 5);
+		expect(collapsed()).toBe(true);
+		expect(actions).toEqual([]);
+		click(0, 29);
+		expect(collapsed()).toBe(true);
+		expect(term.backend.following).toBe(false);
+	});
+
+	it("shows the bound bottom key in the accent hint and keeps covered hint clicks on the layer", () => {
+		const layer = signal(true);
+		term = createTestTerminal(
+			() => ({
+				main: <rows lines={many} />,
+				dock: <rows lines={["draft"]} />,
+				layer: () => layer() ? <rows term={{ anchor: "bottom" }} lines={["sheet", "sheet"]} /> : undefined,
+			}),
+			{ columns: 60, rows: 6, screen: () => "fullscreen", jumpToEndKey: () => "F8" },
+		);
+		term.backend.scroll("start");
+		term.render();
+		click(4, 2);
+		expect(term.backend.following).toBe(false);
+		layer.set(false);
+		term.render();
+		expect(term.screen()[4]).toContain("jump to end (F8)");
+		click(4, 2);
+		expect(term.backend.following).toBe(true);
+	});
+
+	it("gives a child action priority over the first nonblank collapsible title and never folds its body", () => {
+		const toggles: boolean[] = [];
+		const actions: string[] = [];
+		defineRolePainter("card", "test.fold-title-priority", node => ({
+			rows: ["", "open  Title", "body"],
+			hits: [{ node: node.children()[0]!, row: 1, col: 0, width: 4, height: 1, act: "open" }],
+		}));
+		term = createTestTerminal(() => ({
+			dock: (
+				<card
+					role="test.fold-title-priority"
+					collapsible
+					onToggle={next => toggles.push(next)}
+					onAction={act => actions.push(act)}
+				>
+					<button actions={{ click: "open" }} text="open" />
+				</card>
+			),
+		}), { columns: 30, rows: 6 });
+		click(0, 8);
+		click(2, 8);
+		click(1, 1);
+		expect(actions).toEqual(["open"]);
+		expect(toggles).toEqual([]);
+		click(1, 8);
+		expect(toggles).toEqual([true]);
 	});
 });

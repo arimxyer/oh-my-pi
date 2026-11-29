@@ -16,6 +16,9 @@ interface PointerWindow {
 	readonly rows: number;
 	/** Actual visible document rows, excluding padding, indicator and dock. */
 	readonly content: number;
+	/** Leading document rows covered by a pinned heading, never selectable. */
+	readonly coveredTop: number;
+	readonly indicator: boolean;
 	readonly scrollbar: boolean;
 }
 
@@ -69,8 +72,8 @@ function wordAt(text: string, offset: number): [number, number] {
 }
 
 function spanAt(view: PointerWindow, pointer: Pointer, unit: Unit): Span | undefined {
-	if (view.content === 0) return undefined;
-	const row = view.top + Math.max(0, Math.min(view.content - 1, pointer.row));
+	if (view.content <= view.coveredTop) return undefined;
+	const row = view.top + Math.max(view.coveredTop, Math.min(view.content - 1, pointer.row));
 	const entry = view.doc.at(row);
 	if (!entry) return undefined;
 	const { text, cells } = transcriptLine(view.doc.line(row));
@@ -151,7 +154,7 @@ export class TranscriptPointer {
 		const bounds = this.#bounds();
 		if (bounds) {
 			for (
-				let row = Math.max(bounds.first, view.top);
+				let row = Math.max(bounds.first, view.top + view.coveredTop);
 				row <= Math.min(bounds.last, view.top + view.content - 1);
 				row++
 			) {
@@ -286,7 +289,7 @@ export class TranscriptPointer {
 		const entry = doc.at(row)!;
 		this.#focus = { node: entry.node, row: row - entry.top - entry.lead, text: line.text, start: caret, end: caret };
 		this.#active = row !== a || anchor !== caret;
-		if (row < view.top) this.host.scrollTo(row);
+		if (row < view.top + view.coveredTop) this.host.scrollTo(Math.max(0, row - view.coveredTop));
 		else if (row >= view.top + view.content)
 			this.host.scrollTo(Math.min(doc.rows - view.rows, Math.max(0, row - view.rows + 2)));
 		return true;
@@ -307,7 +310,7 @@ export class TranscriptPointer {
 
 	#autoScroll(pointer: Pointer): void {
 		const view = this.#view!;
-		if (!view.content || (pointer.row > 0 && pointer.row < view.content - 1)) {
+		if (view.content <= view.coveredTop || (pointer.row > view.coveredTop && pointer.row < view.content - 1)) {
 			this.#stopEdge();
 			return;
 		}
@@ -319,7 +322,7 @@ export class TranscriptPointer {
 				this.blur();
 				return;
 			}
-			const next = current.top + (this.#edge.row <= 0 ? -1 : 1);
+			const next = current.top + (this.#edge.row <= current.coveredTop ? -1 : 1);
 			if (next < 0 || next > current.doc.rows - current.rows) this.#stopEdge();
 			else this.host.scrollTo(next);
 		}, 50);
@@ -385,12 +388,12 @@ export class TranscriptPointer {
 			return;
 		}
 		// The indicator is an explicit jump to the live tail, not selectable transcript text.
-		if (!view.scrollbar && view.rows > 1 && view.top + view.rows < view.doc.rows && row === view.rows - 1) {
+		if (view.indicator && row === view.rows - 1 && mouse.col >= 0 && mouse.col < view.width) {
 			this.reset();
 			this.host.scrollTo(view.doc.rows - view.rows);
 			return;
 		}
-		if (row < 0 || row >= view.content || mouse.col < 0 || mouse.col >= view.width) {
+		if (row < view.coveredTop || row >= view.content || mouse.col < 0 || mouse.col >= view.width) {
 			this.reset();
 			return;
 		}
