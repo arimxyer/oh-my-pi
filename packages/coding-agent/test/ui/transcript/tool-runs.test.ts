@@ -503,3 +503,153 @@ describe("nested activity details", () => {
 		}
 	});
 });
+
+describe("grouped background completions", () => {
+	function notice(
+		ctx: InteractiveModeContext,
+		customType: string,
+		details?: unknown,
+		content = "Service exited",
+	): void {
+		ctx.presentMessage({ role: "custom", customType, details, content, display: true, timestamp: 0 });
+	}
+
+	it("folds task, bash and service completions with surrounding tools without losing child choices", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		bash(ctx, "one", "FIRST_TOOL_OUTPUT");
+		notice(ctx, "async-result", {
+			jobs: [
+				{ jobId: "task-done", type: "task", durationMs: 1200 },
+				{ jobId: "bash-done", type: "bash", durationMs: 2000 },
+			],
+		});
+		ctx.presentUsage({ usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		notice(ctx, "launch-completion", {
+			daemons: [
+				{
+					name: "service-done",
+					id: "service-id",
+					state: "exited",
+					createdAt: 0,
+					startedAt: 0,
+					exitedAt: 1000,
+					exitCode: 0,
+					persist: false,
+					detached: false,
+				},
+			],
+		});
+		bash(ctx, "two", "SECOND_TOOL_OUTPUT");
+		ctx.presentAssistant(reply("The answer stays visible."));
+		const term = attachTerminal(ctx, { columns: 140, rows: 50, fullscreen: true });
+		try {
+			const click = (label: string) => {
+				const row = term.screen().findIndex(line => line.includes(label));
+				expect(row).toBeGreaterThanOrEqual(0);
+				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			};
+			let text = term.screen().join("\n");
+			expect(text).toContain("▸ 2 tool calls · 3 completions");
+			expect(text).not.toContain("Background job completed");
+			expect(text).not.toContain("Supervised process completed");
+			expect(text).not.toContain("12K");
+			click("▸ 2 tool calls");
+			text = term.screen().join("\n");
+			expect(text).toContain("task-done");
+			expect(text).toContain("bash-done");
+			expect(text).toContain("service-done");
+			expect(text).toContain("12K");
+			expect(text).not.toContain("FIRST_TOOL_OUTPUT");
+			expect(text).not.toContain("SECOND_TOOL_OUTPUT");
+			click("echo one");
+			expect(term.screen().join("\n")).toContain("FIRST_TOOL_OUTPUT");
+			click("▾ 2 tool calls");
+			text = term.screen().join("\n");
+			expect(text).not.toContain("task-done");
+			expect(text).not.toContain("bash-done");
+			expect(text).not.toContain("service-done");
+			expect(text).toContain("The answer stays visible.");
+			click("▸ 2 tool calls");
+			text = term.screen().join("\n");
+			expect(text).toContain("FIRST_TOOL_OUTPUT");
+			expect(text).not.toContain("SECOND_TOOL_OUTPUT");
+			expect(text).toContain("task-done");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	it("keeps completion-only groups accessible after a reply, including legacy and fallback notices", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		bash(ctx, "earlier", "earlier-output");
+		ctx.presentAssistant(reply("A visible boundary."));
+		ctx.presentAssistant(reply(""));
+		notice(ctx, "async-result", { jobId: "legacy-job", type: "bash" });
+		notice(ctx, "launch-completion");
+		let text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("▸ 1 tool call");
+		expect(text).toContain("▸ 2 completions");
+		expect(text).not.toContain("legacy-job");
+		expect(text).not.toContain("Service exited");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("▾ 2 completions");
+		expect(text).toContain("legacy-job");
+		expect(text).toContain("Service exited");
+		expect(text).toContain("▸ 1 tool call");
+		expect(text).not.toContain("earlier-output");
+		expect(ctx.toggleToolRuns()).toBe("folded");
+		expect(renderTranscript(ctx).join("\n")).not.toContain("legacy-job");
+		expect(ctx.toggleToolRuns()).toBe("opened");
+		expect(renderTranscript(ctx).join("\n")).toContain("legacy-job");
+	});
+
+	it("preserves non-grouped completion visibility and leaves unrelated notices as group boundaries", () => {
+		const ctx = createInteractiveModeContext();
+		notice(ctx, "async-result", { jobId: "visible-job", type: "task" });
+		for (const mode of ["detailed", "concise"] as const) {
+			ctx.toolActivity = mode;
+			const text = renderTranscript(ctx).join("\n");
+			expect(text).toContain("visible-job");
+			expect(text).not.toContain("▸ 1 completion");
+		}
+		ctx.toolActivity = "hidden";
+		expect(renderTranscript(ctx).join("\n")).not.toContain("visible-job");
+		ctx.toolActivity = "grouped";
+		notice(ctx, "ordinary-notice", undefined, "Keep this notice visible.");
+		notice(ctx, "async-result");
+		const text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("Keep this notice visible.");
+		expect(text.split("▸ 1 completion")).toHaveLength(3);
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		expect(renderTranscript(ctx).join("\n")).toContain("Background job completed");
+		expect(renderTranscript(ctx).join("\n")).not.toContain("visible-job");
+	});
+
+	it("folds extension-rendered completions even when global expansion opens their content", () => {
+		const ctx = createInteractiveModeContext({
+			session: {
+				extensionRunner: {
+					getMessageRenderer:
+						() =>
+						(_message, { expanded }) => ({
+							render: () => [expanded ? "CUSTOM_COMPLETION_BODY" : "CUSTOM_COMPLETION_ROW"],
+						}),
+				},
+			},
+		});
+		ctx.toolActivity = "grouped";
+		notice(ctx, "async-result", { jobId: "custom-job", type: "task" });
+		expect(renderTranscript(ctx).join("\n")).not.toContain("CUSTOM_COMPLETION");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		expect(renderTranscript(ctx).join("\n")).toContain("CUSTOM_COMPLETION_ROW");
+		ctx.toolOutputExpanded = true;
+		expect(renderTranscript(ctx).join("\n")).toContain("CUSTOM_COMPLETION_BODY");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		expect(renderTranscript(ctx).join("\n")).not.toContain("CUSTOM_COMPLETION_BODY");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		expect(renderTranscript(ctx).join("\n")).toContain("CUSTOM_COMPLETION_BODY");
+	});
+});
