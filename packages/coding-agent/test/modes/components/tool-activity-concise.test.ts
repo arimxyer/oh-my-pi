@@ -7,9 +7,10 @@ import type { ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings"
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
+import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { activityClock } from "../../../src/ui/overlays/pickers/agent-hub-model";
-import { contextDisplay, createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
+import { contextDisplay, createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { nativeShell } from "../../helpers/native-shell";
 import { useTruecolorTheme } from "../../helpers/tcodingagen30-composer";
 import { assistantMessage } from "../../helpers/ucodingagen12";
@@ -42,11 +43,28 @@ function context(toolActivity: ToolActivityMode): InteractiveModeContext {
 	return ctx;
 }
 
+const testTheme = loadThemeSync("dark");
+
+function renderTranscript(ctx: InteractiveModeContext): string[] {
+	const term = createTestTerminal(() => ({ main: ctx.shell.transcript.nodes }), {
+		columns: 120,
+		rows: 1000,
+		theme: testTheme,
+	});
+	try {
+		const rows = term.screen();
+		while (rows.length > 0 && rows.at(-1) === "") rows.pop();
+		return rows;
+	} finally {
+		term.dispose();
+	}
+}
+
 const text = (ctx: InteractiveModeContext) => renderTranscript(ctx).join("\n");
 /** The transcript rows that mention `needle`. */
 const rowsWith = (ctx: InteractiveModeContext, needle: string) =>
 	renderTranscript(ctx).filter(row => row.includes(needle));
-const glyph = (status: "running" | "success" | "error") => currentTheme().symbols.symbol(`status.${status}`);
+const glyph = (status: "running" | "success" | "error") => testTheme.symbols.symbol(`status.${status}`);
 
 async function send(controller: EventController, event: unknown): Promise<void> {
 	await controller.handleEvent(event as AgentSessionEvent);
