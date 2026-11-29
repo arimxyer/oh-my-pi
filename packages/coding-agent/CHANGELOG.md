@@ -1892,6 +1892,7 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@90c6a7ac2531](
 ### Changed
 
 - Wrapped ordinary ask-form answers and Other inputs across rows while keeping the caret visible.
+- Grouped activity now folds thinking and tools together between assistant replies, with clickable individual thinking headers.
 - Migrated legacy fork display and fullscreen settings to the upstream settings without overriding explicit new choices.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@b5de5f338a1f](https://github.com/can1357/oh-my-pi/blob/b5de5f338a1f0b261b92a53b45209b4167a94a8d/packages/coding-agent/CHANGELOG.md).

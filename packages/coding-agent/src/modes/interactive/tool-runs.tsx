@@ -1,19 +1,21 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * Grouped tool activity: consecutive tool blocks share one summary row at the first block.
- * Visible reply text, prompts and other blocks end a run; thinking-only replies do not.
- * Opening a run keeps its summary as a clickable header above its cards.
+ * Grouped activity: thinking and consecutive tool blocks share one summary at the first block.
+ * Visible reply text, prompts and other blocks end a run; a reply's leading thinking joins it.
+ * Opening a run keeps its summary as a clickable header above its thinking and cards.
  */
 import { type Accessor, computed, type JSXNode, type Signal, signal, type UiNode, untrack } from "@oh-my-pi/pi-tui";
 import type { TranscriptBlock } from "../../ui/shell";
 import type { TranscriptEntry } from "../types";
 
-/** A tool block's contribution to its run's summary. */
+/** A tool or assistant block's contribution to its activity summary. */
 export interface ToolRunMember {
 	readonly names: Accessor<readonly string[]>;
 	readonly running: Accessor<boolean>;
 	readonly failed: Accessor<number>;
 	readonly latest: Accessor<string | undefined>;
+	readonly thinking?: Accessor<number>;
+	readonly endsRun?: Accessor<boolean>;
 }
 
 export interface ToolRunsHost {
@@ -67,8 +69,10 @@ export class ToolRuns {
 				run = [];
 			};
 			for (const block of host.blocks()) {
-				if (members.has(block)) {
-					run.push(block);
+				const member = members.get(block);
+				if (member) {
+					if (!member.thinking || member.thinking() > 0) run.push(block);
+					if (member.endsRun?.()) close();
 					continue;
 				}
 				const entry = host.entryOf(block);
@@ -125,6 +129,17 @@ export class ToolRuns {
 		return run !== undefined && !this.#open(run[0]!);
 	}
 
+	/** The newest activity run, including runs containing only thinking. */
+	toggleNewest(): { readonly state: "opened" | "folded"; readonly blocks: readonly TranscriptBlock[] } | undefined {
+		if (!untrack(this.#host.grouped)) return undefined;
+		const runs = untrack(this.#runs);
+		const block = untrack(this.#host.blocks).findLast(block => runs.has(block));
+		if (!block) return undefined;
+		const blocks = runs.get(block)!;
+		const state = this.toggleRun(block)!;
+		return { state, blocks };
+	}
+
 	toggleRun(block: TranscriptBlock): "opened" | "folded" | undefined {
 		if (!untrack(this.#host.grouped)) return undefined;
 		const run = untrack(this.#runs).get(block);
@@ -164,12 +179,14 @@ export class ToolRuns {
 		const members = this.#members();
 		const counts = new Map<string, number>();
 		let running = false;
+		let thoughts = 0;
 		let failed = 0;
 		let latest: string | undefined;
 		let latestRunning: string | undefined;
 		for (const member of run) {
 			const info = members.get(member);
 			if (!info) continue;
+			thoughts += info.thinking?.() ?? 0;
 			for (const name of info.names()) counts.set(name, (counts.get(name) ?? 0) + 1);
 			const live = info.running();
 			if (live) running = true;
@@ -180,9 +197,15 @@ export class ToolRuns {
 		}
 		let calls = 0;
 		for (const count of counts.values()) calls += count;
-		if (calls === 0) return undefined;
+		if (calls === 0 && thoughts === 0) return undefined;
 		const shown = this.#open(block);
-		const label = `${shown ? "▾" : "▸"} ${calls} tool call${calls === 1 ? "" : "s"}`;
+		const countsLabel = [
+			thoughts > 0 ? `${thoughts} thinking block${thoughts === 1 ? "" : "s"}` : undefined,
+			calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : undefined,
+		]
+			.filter(Boolean)
+			.join(" · ");
+		const label = `${shown ? "▾" : "▸"} ${countsLabel}`;
 		const names = [...counts].map(([name, count]) => (count === 1 ? name : `${name} ×${count}`)).join(", ");
 		const newest = latestRunning ?? latest;
 		const detail = [names, failed > 0 ? `${failed} failed` : undefined, newest].filter(Boolean).join(" · ");
