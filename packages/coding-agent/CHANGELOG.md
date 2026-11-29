@@ -592,7 +592,7 @@
 ### Changed
 
 - Wrapped ordinary ask-form answers and Other inputs across rows while keeping the caret visible.
-- Grouped activity folds thinking, tools, and generation statistics together between replies; expand individual tool entries without opening the rest.
+- Grouped activity folds thinking, tools, background completion notices, and generation statistics together between replies; expand individual tool entries without opening the rest.
 - Aligned thought and tool fold arrows, merged adjacent thoughts, and kept measured thought durations when reopening sessions.
 - Migrated legacy fork display and fullscreen settings to the upstream settings without overriding explicit new choices.
 
