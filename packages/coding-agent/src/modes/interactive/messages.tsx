@@ -38,6 +38,7 @@ import { AdvisorMessage } from "../../ui/transcript/messages/advisor-message";
 import {
 	AsyncNotify,
 	AsyncResult,
+	type AsyncResultDetails,
 	IrcMessageBlock,
 	isIrcMessageType,
 	LaunchCompletion,
@@ -113,6 +114,8 @@ export interface MessageFace {
 	readonly compact?: Accessor<boolean>;
 	/** Verify the mount-time inputs not carried by the message itself. */
 	readonly matches?: (options?: MessageFaceOptions) => boolean;
+	/** Finished background jobs or services counted by the outer activity fold. */
+	readonly completions?: number;
 	/** A prompt bubble's reaction: the next reply's opening emoji lands here. */
 	readonly reaction?: Signal<string | undefined>;
 }
@@ -158,6 +161,7 @@ function customFace(
 ): MessageFace | undefined {
 	const customType = message.customType;
 	if (customType === "async-result") {
+		const details = (message as CustomMessage<AsyncResultDetails>).details;
 		const renderer = env.renderer(customType);
 		const output = signal<unknown>(undefined);
 		const frameRenderer = renderer ? extensionFace(message, renderer, env, output) : undefined;
@@ -172,6 +176,7 @@ function customFace(
 			),
 			matches: () => env.renderer(customType) === renderer,
 			presented: message,
+			completions: Math.max(1, details?.jobs?.length ?? 0),
 			...(renderer ? { compact: () => isCompactOutput(output()) } : {}),
 		};
 	}
@@ -192,6 +197,7 @@ function customFace(
 		return {
 			face: () => <LaunchCompletion details={details} content={message.content} visible={env.activityVisible} />,
 			presented: message,
+			completions: Math.max(1, details?.daemons?.length ?? 0),
 		};
 	}
 	if (customType === ASYNC_NOTIFY_MESSAGE_TYPE) {

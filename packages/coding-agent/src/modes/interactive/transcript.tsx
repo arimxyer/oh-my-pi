@@ -675,7 +675,8 @@ export class TranscriptPresenter {
 		const { display } = this.#host;
 		const presented = face.presented;
 		const packed = signal(false);
-		const factory = presented
+		const self = face.completions !== undefined ? signal<TranscriptBlock | undefined>(undefined) : undefined;
+		const contentFactory = presented
 			? () => {
 					const fold = cardExpansion(display.toolOutputExpanded);
 					const presentation = computed(() => this.presentationOf(messageBlock(presented)));
@@ -694,13 +695,35 @@ export class TranscriptPresenter {
 					);
 				}
 			: face.face;
+		const factory = self
+			? () => {
+					onCleanup(() => this.#toolRuns.remove(untrack(self)));
+					return (
+						<col role="omp.tool.slot">
+							{() => this.#toolRuns.summary(self())}
+							<col hidden={() => this.#toolRuns.folded(self())}>{contentFactory()}</col>
+						</col>
+					);
+				}
+			: contentFactory;
 		const own = face.compact;
-		const compact = presented ? (own ? () => packed() || own() : packed) : own;
+		const contentCompact = presented ? (own ? () => packed() || own() : packed) : own;
+		const compact = self ? () => display.toolActivity() === "grouped" || contentCompact?.() === true : contentCompact;
 		const block = this.#mount(factory, {
 			before: options?.before,
 			prompt: message.role === "user" && !message.synthetic && !message.parentIrc,
 			...(compact ? { compact } : {}),
 		});
+		if (self) {
+			self.set(block);
+			this.#toolRuns.add(block, {
+				names: () => [],
+				running: () => false,
+				failed: () => 0,
+				latest: () => undefined,
+				completions: face.completions,
+			});
+		}
 		this.register(block, { kind: "message", message });
 		if (face.reaction) this.#trackPrompt(block, face.reaction);
 		if (!options?.live) {
