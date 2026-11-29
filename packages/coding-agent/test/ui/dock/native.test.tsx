@@ -38,6 +38,7 @@ import {
 	WorkingRow,
 	type WorkingSpec,
 } from "../../../src/ui/dock";
+import { formatTooltipKey } from "../../../src/ui/keys/hints";
 import fixtures from "./native-fixtures.json";
 
 const NOW = 1_700_000_000_000;
@@ -137,22 +138,39 @@ describe("working row", () => {
 	test.each(cases)("%s", (fixture, factory) => expectTree(fixtures[fixture], described(factory)));
 });
 
-test.each([
-	[
-		"queue",
-		[
+describe("queued messages", () => {
+	// Keep the captured structure and actions, but format tooltip keys for this platform.
+	const queueFixture = (fixture: DescribedNode, key: string): DescribedNode => ({
+		...fixture,
+		c: fixture.c?.map(item => ({
+			...item,
+			c: item.c?.map(child =>
+				child.key === "edit"
+					? { ...child, p: { ...child.p, title: `Edit  ${formatTooltipKey(key)}` } }
+					: child,
+			),
+		})),
+	});
+
+	test("two groups", () => {
+		const model = new QueueModel();
+		model.groups.set([
 			{ kind: "steering", messages: ["also update the README"] },
 			{ kind: "follow-up", messages: ["then summarize\nthe diff"] },
-		],
-	],
-	["queueOne", [{ kind: "steering", messages: ["one"] }]],
-] as const)("queued messages: %s", (fixture, groups) => {
-	const model = new QueueModel();
-	model.groups.set(groups.map(group => ({ ...group, messages: [...group.messages] })));
-	expectTree(
-		fixtures[fixture],
-		described(() => <QueuedMessages model={model} />),
-	);
+		]);
+		expectTree(
+			queueFixture(fixtures.queue, model.dequeueKey()),
+			described(() => <QueuedMessages model={model} />),
+		);
+	});
+	test("one message", () => {
+		const model = new QueueModel();
+		model.groups.set([{ kind: "steering", messages: ["one"] }]);
+		expectTree(
+			queueFixture(fixtures.queueOne, model.dequeueKey()),
+			described(() => <QueuedMessages model={model} />),
+		);
+	});
 });
 
 test("queued secret atoms render as styled chips without exposing their reference token", () => {
