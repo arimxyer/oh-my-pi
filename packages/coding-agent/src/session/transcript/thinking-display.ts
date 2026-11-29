@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { isDotPlaceholder, isReasoningPlaceholder } from "@oh-my-pi/pi-ai/utils/reasoning-source";
+import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { closesFence, openingFence } from "../../utils/render-utils";
 
 // Small per-mode MRU memo for formatThinkingForDisplay. During a streaming
@@ -338,6 +339,57 @@ export function hasDisplayableThinking(
 	// comment noise (`<!-- -->\n`) formats to whitespace and stays hidden. The
 	// raw check distinguishes a placeholder from code folded to an ellipsis.
 	return formattedText.trim().length > 0 && !isReasoningPlaceholder(text);
+}
+
+/** One visible section from an uninterrupted run of thinking content items. */
+export interface ThinkingSection {
+	readonly start: number;
+	readonly end: number;
+	readonly text: string;
+	readonly durationMs?: number;
+	/** Completed measured time, plus the open block's epoch start for live display. */
+	readonly elapsedMs: number;
+	readonly startedAt?: number;
+}
+
+/** Merge adjacent thoughts only; even an empty text or tool item ends the run. */
+export function thinkingSections(content: AssistantMessage["content"], proseOnly: boolean): ThinkingSection[] {
+	const sections: ThinkingSection[] = [];
+	for (let i = 0; i < content.length; i++) {
+		const first = content[i]!;
+		if (first.type !== "thinking" || first.narration) continue;
+		const start = i;
+		const texts: string[] = [];
+		let elapsedMs = 0;
+		let startedAt: number | undefined;
+		let measured = true;
+		for (; i < content.length; i++) {
+			const block = content[i]!;
+			if (block.type !== "thinking" || block.narration) break;
+			// Display messages already carry formatted text alongside the original.
+			const raw = "rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
+			const text = raw !== undefined ? block.thinking : formatThinkingForDisplay(block.thinking, proseOnly);
+			if (hasDisplayableThinking(raw ?? block.thinking, text)) texts.push(text.trim());
+			const timing = block.thinkingTiming;
+			if (timing?.durationMs !== undefined) elapsedMs += timing.durationMs;
+			else {
+				measured = false;
+				startedAt = timing?.startedAt;
+			}
+		}
+		const end = --i;
+		if (texts.length > 0) {
+			sections.push({
+				start,
+				end,
+				text: texts.join("\n\n"),
+				durationMs: measured ? elapsedMs : undefined,
+				elapsedMs,
+				startedAt,
+			});
+		}
+	}
+	return sections;
 }
 
 /** Whether an assistant message contains thinking content the TUI can reveal. */

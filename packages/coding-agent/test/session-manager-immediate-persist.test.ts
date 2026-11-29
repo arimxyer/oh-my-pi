@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import {
@@ -79,6 +80,29 @@ function createFileSession(storage?: FileSessionStorage) {
 }
 
 describe("SessionManager JSONL software-crash durability", () => {
+	it("retains measured thought timing when the persisted session reopens", async () => {
+		const { manager } = createFileSession();
+		const message: AssistantMessage = {
+			...assistant(""),
+			content: [
+				{
+					type: "thinking",
+					thinking: "measured",
+					thinkingTiming: { startedAt: 1_700_000_000_000, durationMs: 2400 },
+				},
+				{ type: "thinking", thinking: "historical" },
+			],
+		};
+		manager.appendMessage(message);
+		const file = manager.getSessionFile();
+		if (!file) throw new Error("Expected a persisted session file");
+		const reopened = await SessionManager.open(file);
+		const entry = reopened.getEntries().find(entry => entry.type === "message");
+		expect(entry?.type === "message" && entry.message).toEqual(message);
+		await reopened.close();
+		await manager.close();
+	});
+
 	it("puts completed entries on disk before append returns, so a crash snapshot reopens them", async () => {
 		const { cwd, manager, sessionFile } = createFileSession();
 
