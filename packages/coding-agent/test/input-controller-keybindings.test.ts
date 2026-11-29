@@ -38,10 +38,20 @@ const KEYS: KeybindingsConfig = {
 	"app.clipboard.pasteImage": "ctrl+v",
 	"app.tools.toggleVisibility": "ctrl+shift+o",
 	"app.tools.expand": "ctrl+o",
+	"app.tools.toggleLatest": "alt+e",
+	"app.tools.toggleRuns": "alt+shift+e",
 };
 
 function createContext(options: InputContextOptions = {}) {
-	return createInputContext({ keys: KEYS, ...options });
+	return createInputContext({
+		keys: KEYS,
+		...options,
+		ctx: {
+			toggleNewestToolCard: vi.fn(() => true),
+			toggleToolRuns: vi.fn<() => "opened" | "folded" | undefined>(() => "opened"),
+			...options.ctx,
+		},
+	});
 }
 
 /** A context with the controller's key handlers installed. */
@@ -836,10 +846,30 @@ describe("InputController global editor actions", () => {
 		expect(openExternalEditor).toHaveBeenCalledTimes(1);
 		expect(t.press("ctrl+shift+o")).toBe("global");
 		expect(t.ctx.toolActivity).toBe("concise");
+		expect(t.press("ctrl+shift+o")).toBe("global");
+		expect(t.ctx.toolActivity).toBe("grouped");
+		expect(t.press("ctrl+shift+o")).toBe("global");
+		expect(t.ctx.toolActivity).toBe("hidden");
+		expect(t.press("ctrl+shift+o")).toBe("global");
+		expect(t.ctx.toolActivity).toBe("detailed");
 		expect(t.press("alt+l")).toBe("global");
 		expect(t.ctx.resetDisplayAfterAppearanceRefresh).toHaveBeenCalledTimes(1);
 		expect(t.press("ctrl+shift+d")).toBe("global");
 		expect(t.ctx.showDebugSelector).toHaveBeenCalledTimes(1);
+	});
+
+	it("routes the newest-card and all-groups fold keys from a dialog", () => {
+		const context = createContext();
+		new InputController(context.ctx).setupKeyHandlers();
+		context.setFocused(fakeNode("list", () => false));
+		expect(context.press("alt+e")).toBe("global");
+		expect(context.ctx.toggleNewestToolCard).toHaveBeenCalledTimes(1);
+		expect(context.press("alt+shift+e")).toBe("global");
+		expect(context.ctx.toggleToolRuns).toHaveBeenCalledTimes(1);
+		context.ctx.toolActivity = "hidden";
+		expect(context.press("alt+e")).toBe("global");
+		expect(context.ctx.toggleNewestToolCard).toHaveBeenCalledTimes(1);
+		expect(context.ctx.toolOutputExpanded).toBe(false);
 	});
 
 	it("defers while an overlay owns the active surface", () => {

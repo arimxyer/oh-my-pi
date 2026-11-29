@@ -159,6 +159,11 @@ export class Transcript {
 	 * a fleet button's `tray.stop`), with the value Tern split off it (`act=value` arrives as both).
 	 */
 	onAction: ((act: string, value: string | undefined) => void) | undefined;
+	/**
+	 * Fullscreen: pin this node's first row over the window's top row.
+	 * `row` is block-relative, negative inside its leading separator.
+	 */
+	stickyHeader: ((node: UiNode, row: number) => UiNode | undefined) | undefined;
 
 	/** Blocks in order (reactive); while {@link stage}d, the staged ones. */
 	readonly blocks: Accessor<readonly TranscriptBlock[]> = () => this.#target().entries();

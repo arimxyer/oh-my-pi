@@ -63,6 +63,8 @@ The tool returns a single-shot `AgentToolResult`:
 
 The TUI renderer (`todoToolRenderer`) merges call and result into one transcript block and renders phases as a tree. Collapsed transcript previews cap tree items at `PREVIEW_LIMITS.COLLAPSED_ITEMS` (`8`).
 
+In the terminal dock, click the **TODO** heading to fold or unfold the section. The folded heading keeps the completed/total count. Section folding is separate from `/todo expand` and automatic short-terminal compaction.
+
 ## Flow
 
 1. `TodoTool.execute(...)` clones the current cached phases from `session.getTodoPhases?.() ?? []` (`packages/coding-agent/src/tools/todo.ts`).
