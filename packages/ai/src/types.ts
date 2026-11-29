@@ -1023,6 +1023,13 @@ export interface ThinkingContent {
 	thinking: string;
 	thinkingSignature?: string; // e.g., for OpenAI responses, the reasoning item ID
 	itemId?: string; // item.id from output_item.added, used to match output_item.done
+	/** Local stream timing, persisted for display but excluded from provider requests. */
+	thinkingTiming?: {
+		/** Epoch milliseconds when this block first streamed. */
+		startedAt: number;
+		/** Measured stream duration; absent while the block is still open. */
+		durationMs?: number;
+	};
 	/**
 	 * `true`: `thinking` is a provider-written summary of the model's reasoning
 	 * (OpenAI Responses `summary_text`, Gemini thought summaries). `false`: the

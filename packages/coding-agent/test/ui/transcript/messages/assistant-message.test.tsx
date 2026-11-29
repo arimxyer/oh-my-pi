@@ -9,6 +9,7 @@ import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { SecretObfuscator } from "../../../../src/secrets/obfuscator";
 import { SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "../../../../src/session/messages";
+import type { AssistantThinkingRenderer } from "../../../../src/extensibility/extensions/render-types";
 import type { TurnUsageSummary } from "../../../../src/modes/view-model/overlays/usage-row";
 import type { CacheInvalidation } from "../../../../src/session/transcript/cache-invalidation-marker";
 import type { ServedModelMismatch } from "../../../../src/session/transcript/served-model-marker";
@@ -415,4 +416,141 @@ test("a leading assistant image keeps all its rows while encoding and after draw
 	const { rows } = view.frame();
 	expect(rows).toHaveLength(3);
 	expect(rows[2]).toMatch(/\x1b7\x1b\[2A\x1bP[\d;]*q/);
+});
+
+describe("merged thinking sections", () => {
+	const timed = (thinking: string, durationMs: number): Content => ({
+		type: "thinking",
+		thinking,
+		thinkingTiming: { startedAt: TS, durationMs },
+	});
+	const sections = (node: UiNode): readonly UiNode[] => node.children().filter(child => child.kind === "section");
+	const paint = (node: UiNode): string[] =>
+		paintNode(staticEnvironment(loadThemeSync("dark")), node, 80).rows.map(row => stripEscapes(row).trimEnd());
+
+	test("merges adjacent thoughts but preserves text, tool and assistant-message boundaries", () => {
+		const content: Content[] = [
+			timed("first", 2400),
+			timed("second", 3600),
+			{ type: "text", text: "" },
+			timed("after-empty-text", 1000),
+			{ type: "toolCall", id: "read-1", name: "read", arguments: {} },
+			timed("after-tool", 2000),
+			{ type: "text", text: "Answer boundary." },
+			timed("after-answer", 3000),
+		];
+		const node = single(
+			<AssistantMessageBlock model={{ message: assistant(content, 0), finalized: true, expandThinking: true }} />,
+		);
+		const thoughtSections = sections(node);
+		expect(thoughtSections).toHaveLength(4);
+		expect(thoughtSections.map(section => section.key())).toEqual(["k0", "k3", "k5", "k7"]);
+		expect(thoughtSections[0]!.props()).toMatchObject({ took: 6000 });
+		const rows = paint(node);
+		expect(rows.filter(row => row.includes("Thought for"))).toEqual([
+			"  ▾ Thought for 6s",
+			"  ▾ Thought for 1s",
+			"  ▾ Thought for 2s",
+			"  ▾ Thought for 3s",
+		]);
+		expect(rows.find(row => row.includes("first"))).toBe("    first");
+		expect(rows.find(row => row.includes("second"))).toBe("    second");
+		const other = single(
+			<AssistantMessageBlock
+				model={{ message: assistant([timed("separate-message", 4000)], 0), finalized: true }}
+			/>,
+		);
+		expect(sections(other)).toHaveLength(1);
+		expect(paint(other)).toContain("  ▸ Thought for 4s");
+	});
+
+	test("retains original extension content and thinking indices after merging", () => {
+		const contexts: Array<{ contentIndex: number; thinkingIndex: number; text: string }> = [];
+		const renderer: AssistantThinkingRenderer = context => {
+			contexts.push({
+				contentIndex: context.contentIndex,
+				thinkingIndex: context.thinkingIndex,
+				text: context.text,
+			});
+			return undefined;
+		};
+		const node = single(
+			<AssistantMessageBlock
+				model={{
+					message: assistant(
+						[
+							{ type: "text", text: "Before." },
+							timed("one", 1000),
+							{ type: "thinking", thinking: "" },
+							timed("two", 2000),
+							{ type: "toolCall", id: "read-1", name: "read", arguments: {} },
+							timed("three", 3000),
+						],
+						0,
+					),
+					finalized: true,
+					expandThinking: true,
+					contentOffset: 8,
+					thinkingRenderers: [renderer],
+				}}
+			/>,
+		);
+		paint(node);
+		expect(contexts).toEqual([
+			{ contentIndex: 9, thinkingIndex: 0, text: "one" },
+			{ contentIndex: 11, thinkingIndex: 2, text: "two" },
+			{ contentIndex: 13, thinkingIndex: 3, text: "three" },
+		]);
+	});
+
+	test("uses persisted measurements after remount, never request time or a partly measured run", () => {
+		const restored = JSON.parse(JSON.stringify(assistant([timed("one", 2400), timed("two", 3600)], 0)));
+		for (let mount = 0; mount < 2; mount++) {
+			const node = single(
+				<AssistantMessageBlock
+					model={{
+						message: restored,
+						finalized: true,
+						now: () => TS + 999_000,
+						turnUsage: { elapsedMs: 999_000, input: 0, output: 0, cost: 0 },
+					}}
+				/>,
+			);
+			expect(paint(node)).toContain("  ▸ Thought for 6s");
+		}
+		for (const content of [
+			[{ type: "thinking" as const, thinking: "historical" }],
+			[timed("measured", 2400), { type: "thinking" as const, thinking: "unknown" }],
+		]) {
+			const node = single(
+				<AssistantMessageBlock
+					model={{ message: assistant(content, 0), finalized: true, now: () => TS + 999_000 }}
+				/>,
+			);
+			expect(paint(node)).toContain("  ▸ Thought");
+			expect(paint(node).join("\n")).not.toContain("Thought for");
+			const props = sections(node)[0]!.props();
+			expect("took" in props ? props.took : undefined).toBeUndefined();
+		}
+	});
+
+	test("keeps the merged live elapsed time across remount and finalizes without a view clock", () => {
+		const message = signal(
+			assistant(
+				[timed("done", 2400), { type: "thinking", thinking: "open", thinkingTiming: { startedAt: TS + 2400 } }],
+				0,
+			),
+		);
+		const build = () => single(<AssistantMessageBlock model={{ message, transient: true, now: () => TS + 6000 }} />);
+		for (let mount = 0; mount < 2; mount++) {
+			const node = build();
+			const elapsed = sections(node)[0]!
+				.children()[0]!
+				.children()
+				.find(child => child.kind === "elapsed")!;
+			expect(elapsed.props()).toMatchObject({ age: 6000 });
+		}
+		message.set(assistant([timed("done", 2400), timed("finished", 3600)], 0));
+		expect(paint(build())).toContain("  ▸ Thought for 6s");
+	});
 });
