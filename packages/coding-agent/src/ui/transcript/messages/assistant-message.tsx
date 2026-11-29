@@ -69,6 +69,7 @@ import {
 	canonicalizeMessage,
 	formatThinkingForDisplay,
 	hasDisplayableThinking,
+	thinkingSections,
 } from "../../../session/transcript/thinking-display";
 import {
 	assistantShowsError,
@@ -166,7 +167,7 @@ export interface AssistantMessageModel {
 	readonly actions?: Reactive<boolean>;
 	/** Live thinking speed (tok/s); shown from 0.05 up. */
 	readonly thinkingRate?: Reactive<number>;
-	/** Clock for thinking durations (ms; default `performance.now`). */
+	/** Clock for live thinking durations (epoch ms; default `Date.now`). */
 	readonly now?: () => number;
 	/** The emoji the reply opens with (undefined when it opens with none). */
 	readonly onReaction?: (emoji: string | undefined) => void;
@@ -241,13 +242,11 @@ type Part =
 			stream: boolean;
 			collapsed: boolean;
 			tokens: number;
-			/** When the thought was first seen streaming (clock ms): its live timer's origin. */
-			start?: number;
-			/**
-			 * How long the thought ran (ms): the stream's stamp on the block, which a replay keeps,
-			 * else the span it was seen streaming here; unset when neither knows.
-			 */
-			took?: number;
+			/** Measured stream timing, retained by the message across remounts and replay. */
+			durationMs?: number;
+			elapsedMs: number;
+			startedAt?: number;
+			hidden: boolean;
 			spaceAfter: boolean;
 	  }
 	| {
@@ -275,12 +274,6 @@ type ErrorPart =
 			lines?: number;
 	  }
 	| { kind: "recovered"; attempt: number; body: string; note: string };
-
-interface ThinkingClock {
-	start: number;
-	end?: number;
-	tokens: number;
-}
 
 type ThinkingPart = Extract<Part, { kind: "thinking" }>;
 
@@ -362,18 +355,17 @@ export function formatTurnUsage(
 	return { text: `${text.join(" · ")} this turn`, title: `This turn: ${title}` };
 }
 
-/** "Thought for 12s" once the thought's time is known, else "Thought". */
+/** Unknown historical durations stay omitted. */
 function thoughtLabel(part: ThinkingPart | undefined): string {
-	const ms = part?.took;
-	if (ms === undefined) return "Thought";
+	if (part?.durationMs === undefined) return "Thought";
+	const ms = part.durationMs;
 	return `Thought for ${ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : formatDuration(ms)}`;
 }
 
 /** An assistant reply. */
 export function AssistantMessageBlock(props: { model: AssistantMessageModel }): JSXNode {
 	const { model } = props;
-	const now = model.now ?? (() => performance.now());
-	const clocks = new Map<number, ThinkingClock>();
+	const now = model.now ?? Date.now;
 	/** Thinking sections a native terminal folded or opened, by content index. */
 	const toggled = signal<ReadonlyMap<number, boolean>>(new Map());
 	const toggleThinking = (index: number, collapsed: boolean): void => {
@@ -476,6 +468,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		const textRenderers = read(model.textRenderers) ?? [];
 		const thinkingRenderers = read(model.thinkingRenderers) ?? [];
 		const offset = model.contentOffset ?? 0;
+		const sections = new Map(thinkingSections(displayed.content, proseOnly).map(section => [section.start, section]));
 		let view: AssistantMessage | undefined;
 		let thinkingIndex = 0;
 		let run: ThinkingRun | undefined;
@@ -616,48 +609,50 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 					} else if (figure.kind !== "chart") out.set(`${figure.kind}:${slot()}`, figure);
 				}
 			} else if (content.type === "thinking") {
-				const ordinal = thinkingIndex++;
-				const text = hide ? undefined : thinkingText(content, proseOnly);
-				if (!hide && !text) continue;
-				const thinkingLive = i === liveThought;
-				let clock = clocks.get(i);
-				if (thinkingLive) {
-					if (clock) clock.tokens = tokens || clock.tokens;
-					else clocks.set(i, (clock = { start: untrack(now), tokens }));
-				} else if (clock && clock.end === undefined) {
-					clock.end = untrack(now);
-				}
-				if (folded) continue;
-				if (!text) {
-					if (native) {
-						// Keep one live row across adjacent reasoning items without sending a body to Tern.
-						hiddenStart ??= clock?.start;
-						if (thinkingLive && hiddenStart !== undefined)
-							out.set("thinking-status", { kind: "thinkingStatus", start: hiddenStart, tokens });
-					}
-					continue;
-				}
-				const took = content.duration ?? (clock?.end === undefined ? undefined : clock.end - clock.start);
-				const count = thinkingLive ? tokens : (clock?.tokens ?? 0);
-				if (!run) {
-					run = { first: i, last: i, text, took, start: clock?.start, tokens: count };
-				} else {
-					run.last = i;
-					run.text += `\n\n${text}`;
-					run.start ??= clock?.start;
-					if (took !== undefined) run.took = (run.took ?? 0) + took;
-					run.tokens = count || run.tokens;
-				}
-				if (thinkingRenderers.length > 0) {
-					(run.extensions ??= []).push({
-						kind: "thinkingExtension",
-						contentIndex: offset + i,
-						thinkingIndex: ordinal,
-						text: providerDisplayText(content.thinking, obfuscator, streaming),
+				const section = sections.get(i);
+				if (!section) continue;
+				const thinkingLive =
+					live && section.durationMs === undefined && tail !== undefined && tail >= i && tail <= section.end;
+				const sectionStreaming = live && tailIndex >= i && tailIndex <= section.end;
+				const collapsed = toggles.get(i) ?? (hide || (!thinkingLive && !expand));
+				if (!folded && !hide) {
+					const shown = providerTextView(section.text, obfuscator, sectionStreaming, wireRefs);
+					out.set(`k${i}`, {
+						kind: "thinking",
+						index: i,
+						text: shown?.text ?? section.text,
+						marks: shown?.marks,
+						termChips: shown?.termChips,
+						live: thinkingLive,
+						stream: sectionStreaming,
+						collapsed,
+						tokens: thinkingLive ? tokens : 0,
+						durationMs: section.durationMs,
+						elapsedMs: section.elapsedMs,
+						startedAt: section.startedAt,
+						hidden: hide,
+						spaceAfter: visibleAfter(section.end),
 					});
+					if (!hide && !collapsed && thinkingRenderers.length > 0) {
+						for (let at = i; at <= section.end; at++) {
+							const block = displayed.content[at]!;
+							if (block.type !== "thinking") continue;
+							const raw =
+								"rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
+							const text =
+								raw !== undefined ? block.thinking : formatThinkingForDisplay(block.thinking, proseOnly);
+							if (!hasDisplayableThinking(raw ?? block.thinking, text)) continue;
+							out.set(`x${at}`, {
+								kind: "thinkingExtension",
+								contentIndex: offset + at,
+								thinkingIndex: thinkingIndex - 1 + at - i,
+								text: providerDisplayText(block.thinking, obfuscator, sectionStreaming),
+							});
+						}
+					}
 				}
-				// Plain terminals render independent Markdown blocks, with extension output beneath each.
-				if (!native) finishThinking();
+				thinkingIndex += section.end - i;
+				i = section.end;
 			} else if (content.type === "image" && content.data && content.mimeType && showImages) {
 				out.set(`i${i}`, { kind: "image", image: content, tool: false });
 			}
@@ -1063,14 +1058,30 @@ function ReplyPart(props: {
 					if (part) props.onThinkingToggle(part.index, collapsed);
 				}}
 				took={() => {
-					const took = thinking()?.took;
-					return took === undefined ? undefined : Math.max(0, Math.round(took));
+					const duration = thinking()?.durationMs;
+					return duration === undefined ? undefined : Math.max(0, Math.round(duration));
 				}}
 				term={() => ({ spaceAfter: thinking()?.spaceAfter })}
 			>
 				{() =>
 					live() ? (
-						<LiveThinkingHead key="head" progress={thinking} now={props.now} rate={props.rate} />
+						<row key="head" gap="sm" title={title}>
+							<spinner style="starburst" role="omp.thinking.spin" />
+							<text spans={[{ t: "Thinking…", s: "muted" }]} />
+							<elapsed
+								age={() => {
+									const part = thinking();
+									const age =
+										part?.startedAt === undefined ? 0 : Math.max(0, untrack(props.now) - part.startedAt);
+									return (part?.elapsedMs ?? 0) + age;
+								}}
+								format="short"
+							/>
+							{() => {
+								const rate = Math.round(props.rate() * 10) / 10;
+								return rate >= 0.05 && <rate value={rate} unit="tok/s" />;
+							}}
+						</row>
 					) : (
 						<text
 							key="head"

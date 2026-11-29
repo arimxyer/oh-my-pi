@@ -45,7 +45,7 @@ import { type AgentViewSession, isLocalAgentSession, localObfuscator } from "../
 import type { RequestTrace } from "../../session/request-trace";
 import type { BashExecutionMessage, PythonExecutionMessage } from "../../session/transcript/messages";
 import type { ToolActivityMode } from "../settings";
-import { formatThinkingForDisplay, hasDisplayableThinking } from "../../session/transcript/thinking-display";
+import { thinkingSections } from "../../session/transcript/thinking-display";
 import { messageBlock, readTranscriptPresentation } from "../../session/transcript/transcript-presentation";
 import { capturePage } from "../../tools/browser/page-shot";
 import { type SpotlightDetails, spotlightDetails } from "../../tools/details/spotlight";
@@ -621,20 +621,9 @@ export class TranscriptPresenter {
 		});
 		this.#toolRuns.add(block, {
 			names: () => [],
-			thinking: computed(() => {
-				let count = 0;
-				for (const part of signals.message()?.content ?? []) {
-					if (
-						part.type === "thinking" &&
-						hasDisplayableThinking(
-							part.thinking,
-							formatThinkingForDisplay(part.thinking, display.proseOnlyThinking()),
-						)
-					)
-						count++;
-				}
-				return count;
-			}),
+			thinking: computed(
+				() => thinkingSections(signals.message()?.content ?? [], display.proseOnlyThinking()).length,
+			),
 			endsRun: () => {
 				const message = signals.message();
 				return (
