@@ -112,6 +112,7 @@ export type ReplayTarget = Pick<
 	| "presentFileChanges"
 	| "presentReadGroup"
 	| "presentExecRun"
+	| "presentUsage"
 > & {
 	readonly shell: Pick<Shell, "transcript" | "native">;
 	/** Takes over the live state a mid-turn rebuild leaves; a replica has none. */
@@ -628,6 +629,7 @@ export class UiHelpers {
 			if (!pendingUsage) return;
 			const usage = pendingUsage;
 			const usageAttached =
+				ctx.toolActivity !== "grouped" &&
 				pendingReadUsageCallIds !== undefined &&
 				(readGroup?.group?.attachUsage(
 					pendingReadUsageCallIds,
@@ -647,7 +649,7 @@ export class UiHelpers {
 				const timestamp = pendingUsageTimestamp;
 				const turnElapsed = pendingUsageTurnElapsed;
 				const summary = timestamp === undefined ? undefined : stepSummaries?.get(timestamp);
-				presentUsageRow(ctx, { usage, durationMs, ttftMs, timestamp, turnElapsedMs: turnElapsed, summary });
+				ctx.presentUsage({ usage, durationMs, ttftMs, timestamp, turnElapsedMs: turnElapsed, summary });
 			}
 			pendingUsage = undefined;
 			pendingUsageDuration = undefined;

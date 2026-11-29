@@ -888,6 +888,8 @@ describe("live Cursor focus recovery without another delta", () => {
 
 		await main.emit(toolEnd("paused-grep", result.content));
 		await main.emit({ type: "message_end", message: continued });
+		// Inspect the retained reasoning explicitly; finished thoughts stay folded.
+		ctx.expandThinkingBlocks = true;
 		const final = rendered(ctx);
 		for (const needle of ["AFTER_FOCUS", "SETTLED_DURING_SWITCH", "COMPLETED_MATCH"])
 			expect(count(ctx, needle)).toBe(1);
@@ -906,6 +908,7 @@ describe("live Cursor focus recovery without another delta", () => {
 		const main = makeSession([], true);
 		main.setLiveAssistant(paused, [result]);
 		const { ctx } = await roundTrip(main);
+		ctx.expandThinkingBlocks = true;
 		expect(rendered(ctx)).toContain("PAUSED_REASONING");
 		expect(rendered(ctx)).toContain("COMPLETED_MATCH");
 		expect(ctx.pendingTools.size).toBe(0);

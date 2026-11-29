@@ -113,6 +113,11 @@ export class TranscriptReplica {
 				if (!own) head.push(block);
 				return block;
 			},
+			presentUsage: props => {
+				const block = presenter.presentUsage(props);
+				if (!own) head.push(block);
+				return block;
+			},
 			presentAssistant: (message, options) => drawn(presenter.presentAssistant(message, options)),
 			presentMessage: (message, options) => drawn(presenter.presentMessage(message, options)),
 			presentToolCall: (spec, options) => drawn(presenter.presentToolCall(spec, options)),

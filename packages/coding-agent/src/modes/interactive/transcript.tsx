@@ -66,6 +66,7 @@ import { toolEditMode } from "../../ui/tools/edit";
 import { legacyPresenter, type LegacyToolRenderer } from "../../ui/tools/legacy";
 import { toolPresenter } from "../../ui/tools/registry";
 import type { ToolCommandMounted } from "../../ui/tools/tool-command";
+import { UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import type { BlockOptions, Shell, TranscriptBlock, ViewList } from "../../ui/shell";
 import { holdSettle, mountNode } from "../../ui/shell";
 import { type ExecRun, ExecRunBlock } from "../../ui/transcript/exec-run";
@@ -756,6 +757,32 @@ export class TranscriptPresenter {
 		return block;
 	}
 
+	/** Request statistics stay with the activity they measure and never split its group. */
+	presentUsage(props: UsageRowProps): TranscriptBlock {
+		const self = signal<TranscriptBlock | undefined>(undefined);
+		const block = this.#mount(
+			() => {
+				onCleanup(() => this.#toolRuns.remove(untrack(self)));
+				return (
+					<col hidden={() => this.#toolRuns.folded(self())}>
+						<UsageRow {...props} />
+					</col>
+				);
+			},
+			{ compact: () => this.#host.display.toolActivity() === "grouped" },
+		);
+		self.set(block);
+		this.#toolRuns.add(block, {
+			names: () => [],
+			running: () => false,
+			failed: () => 0,
+			latest: () => undefined,
+			usage: true,
+		});
+		this.#settle(block);
+		return block;
+	}
+
 	// ─── Tool calls ─────────────────────────────────────────────────────────
 
 	presentToolCall(spec: ToolCallSpec, options?: { readonly before?: TranscriptBlock }): PendingTool {
@@ -903,21 +930,8 @@ export class TranscriptPresenter {
 	}
 	/** Toggle the newest activity group while grouped, otherwise the newest tool card. */
 	toggleNewestTool(): boolean {
+		if (untrack(this.#host.display.toolActivity) === "grouped") return this.#toolRuns.toggleNewest() !== undefined;
 		const newest = this.#newestTool;
-		if (untrack(this.#host.display.toolActivity) === "grouped") {
-			const run = this.#toolRuns.toggleNewest();
-			if (!run) return false;
-			const block = newest && untrack(newest.block);
-			if (
-				run.state === "opened" &&
-				newest &&
-				block &&
-				run.blocks.includes(block) &&
-				!untrack(newest.call.state).expanded
-			)
-				newest.call.toggleShown();
-			return true;
-		}
 		if (!newest) return false;
 		newest.call.toggleShown();
 		return true;
@@ -1017,7 +1031,9 @@ export class TranscriptPresenter {
 			const slot = (
 				<col role="omp.tool.slot">
 					{() => this.#toolRuns.summary(self())}
-					<ToolBlock call={call} />
+					<col role="omp.tool.child" term={() => ({ nested: display.toolActivity() === "grouped" })}>
+						<ToolBlock call={call} />
+					</col>
 				</col>
 			);
 			return [slot, notice];
@@ -1274,7 +1290,7 @@ export class TranscriptPresenter {
 			const slot = (
 				<col role="omp.tool.slot">
 					{() => this.#toolRuns.summary(self())}
-					{ReadGroupBlock({ group })}
+					{ReadGroupBlock({ group, nested: () => display.toolActivity() === "grouped" })}
 				</col>
 			);
 			return [slot, notices];
@@ -1529,7 +1545,7 @@ function eventFace(
  * sequences); without an answer the call draws as `display.toolActivity` says.
  */
 function toolPresentation(answer: TranscriptPresentation, mode: ToolActivityMode): ToolPresentation {
-	if (answer === undefined) return mode === "concise" ? "concise" : "full";
+	if (answer === undefined) return mode === "concise" || mode === "grouped" ? "concise" : "full";
 	if (answer === "full") return "full";
 	if (answer === "hidden" || answer === "compact") return answer;
 	const { label, rows } = answer.compact;

@@ -16,6 +16,8 @@ export interface ToolRunMember {
 	readonly latest: Accessor<string | undefined>;
 	readonly thinking?: Accessor<number>;
 	readonly endsRun?: Accessor<boolean>;
+	/** Request statistics join existing work without starting a group of their own. */
+	readonly usage?: boolean;
 }
 
 export interface ToolRunsHost {
@@ -71,7 +73,7 @@ export class ToolRuns {
 			for (const block of host.blocks()) {
 				const member = members.get(block);
 				if (member) {
-					if (!member.thinking || member.thinking() > 0) run.push(block);
+					if (member.usage ? run.length > 0 : !member.thinking || member.thinking() > 0) run.push(block);
 					if (member.endsRun?.()) close();
 					continue;
 				}

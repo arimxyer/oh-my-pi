@@ -2877,6 +2877,7 @@ export class EventController {
 					? turnElapsedMs(this.#turnStartedAt, event.message)
 					: undefined;
 				const usageAttached =
+					this.ctx.toolActivity !== "grouped" &&
 					readCallIds !== undefined &&
 					(this.#lastReadGroup?.group?.attachUsage(
 						readCallIds,
@@ -2893,7 +2894,7 @@ export class EventController {
 					this.#resolveDisplaceablePoll();
 					const { usage, duration, ttft, timestamp } = event.message;
 					const summary = signal<string | undefined>(undefined);
-					presentUsageRow(this.ctx, {
+					this.ctx.presentUsage({
 						usage,
 						durationMs: duration,
 						ttftMs: ttft,

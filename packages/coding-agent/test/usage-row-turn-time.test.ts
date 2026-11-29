@@ -9,7 +9,7 @@ import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/eve
 import { cfgDisplayShowTokenUsage, cfgDisplayShowTurnTime } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
-import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
 import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
@@ -178,6 +178,67 @@ describe("focus-attach mid-turn keeps the prompt→yield delta", () => {
 		await controller.handleEvent({ type: "message_start", message });
 		await controller.handleEvent({ type: "message_end", message });
 	}
+
+	it("keeps live and rebuilt request rates inside the same activity fold", async () => {
+		const { ctx, controller } = createFixture();
+		ctx.toolActivity = "grouped";
+		const messages: AgentMessage[] = [];
+		for (const id of ["one", "two"]) {
+			const call = { type: "toolCall" as const, id, name: "bash", arguments: { command: `echo ${id}` } };
+			const message = assistantMessage({ content: [call], stopReason: "toolUse" });
+			await controller.handleEvent({
+				type: "message_start",
+				message: assistantMessage({ content: [] }),
+			} as Extract<AgentSessionEvent, { type: "message_start" }>);
+			await controller.handleEvent({
+				type: "message_update",
+				message,
+				assistantMessageEvent: { type: "toolcall_end", contentIndex: 0, toolCall: call, partial: message },
+			} as Extract<AgentSessionEvent, { type: "message_update" }>);
+			await controller.handleEvent({ type: "message_end", message } as Extract<
+				AgentSessionEvent,
+				{ type: "message_end" }
+			>);
+			await controller.handleEvent({
+				type: "tool_execution_start",
+				toolCallId: id,
+				toolName: "bash",
+				args: { command: `echo ${id}` },
+			} as Extract<AgentSessionEvent, { type: "tool_execution_start" }>);
+			await controller.handleEvent({
+				type: "tool_execution_end",
+				toolCallId: id,
+				toolName: "bash",
+				result: { content: [{ type: "text", text: `OUTPUT-${id}` }] },
+				isError: false,
+			} as Extract<AgentSessionEvent, { type: "tool_execution_end" }>);
+			messages.push(message, {
+				role: "toolResult",
+				toolCallId: id,
+				toolName: "bash",
+				content: [{ type: "text", text: `OUTPUT-${id}` }],
+				isError: false,
+				timestamp: RESPONSE_CREATED_AT,
+			});
+		}
+		const replayed = createInteractiveModeContext();
+		replayed.toolActivity = "grouped";
+		const helpers = new UiHelpers(replayed);
+		replayed.addMessageToChat = message => helpers.addMessageToChat(message);
+		helpers.renderSessionContext({ messages } as SessionContext);
+		for (const target of [ctx, replayed]) {
+			let text = transcriptText(target);
+			expect(text).toContain("▸ 2 tool calls");
+			expect(text).not.toContain(USAGE_LABEL);
+			expect(target.toggleToolRuns()).toBe("opened");
+			text = transcriptText(target);
+			expect(text.match(/4\.2K/g)).toHaveLength(2);
+			expect(text).not.toContain("OUTPUT-one");
+			expect(text).not.toContain("OUTPUT-two");
+			expect(target.toggleToolRuns()).toBe("folded");
+			expect(transcriptText(target)).not.toContain(USAGE_LABEL);
+		}
+	});
 
 	it("hands the replayed user timestamp to the controller during a streaming attach", async () => {
 		const { ctx, controller, helpers, streamState } = createFixture();
