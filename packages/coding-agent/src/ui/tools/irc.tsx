@@ -14,6 +14,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { providerMarkdown } from "../transcript/provider-text";
+import { cardExpansion } from "../transcript/expansion";
 import { cleanText } from "./agent-common";
 
 export interface IrcMessage {
@@ -45,8 +46,8 @@ export function ircTitle(card: IrcMessage, theme: Theme): string {
 }
 
 /**
- * One IRC message as a card. `expanded` is the transcript's expand state. A note on the work around it:
- * standing in Tern's transcript, it folds into the work run before it instead of splitting it.
+ * One IRC message as a card. Its title toggles its local fold; global expansion resets it.
+ * In Tern, it folds into the surrounding work run instead of splitting it.
  */
 export function IrcMessageCard(props: {
 	readonly message: IrcMessage;
@@ -59,16 +60,19 @@ export function IrcMessageCard(props: {
 	if (card.kind === "autoreply") tail.push({ s: "muted", t: " auto" });
 	if (card.kind === "workpool" && card.mode) tail.push({ s: "muted", t: ` ${cleanText(card.mode)}` });
 	if (card.replyTo) tail.push({ s: "muted", t: " reply" });
-	const expanded = props.expanded;
+	const collapsible = body.trim().length > 0;
+	const { expanded, toggle } = cardExpansion(props.expanded ?? false);
 	return (
 		<card
 			role={`omp.irc.${card.kind}`}
 			chatPart="note"
 			tone="info"
 			head={() => [{ s: "toolTitle strong", t: ircTitle(card, currentTheme()) }, ...tail]}
-			collapsible={body.trim().length > 0}
+			collapsible={collapsible}
+			collapsed={() => (collapsible ? !expanded() : undefined)}
 			preview={{ lines: 3 }}
-			term={() => ({ message: card, expanded: expanded?.() === true })}
+			term={() => ({ message: card, expanded: expanded() })}
+			onToggle={toggle}
 		>
 			{card.timestamp ? (
 				<row gap="xs">

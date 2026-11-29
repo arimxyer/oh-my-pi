@@ -1,10 +1,10 @@
-/** Advisor notes (`card` `omp.advisor`): a header, then each note on a severity-tinted rail, capped while collapsed. */
+/** Advisor notes (`card` `omp.advisor`): an author/model header, then each note on a severity-tinted rail, capped while collapsed. */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { AdvisorNote } from "../../../session/transcript/messages";
-import { COLLAPSED_ADVISOR_NOTES, noteSource } from "../../transcript/messages/advisor-message";
+import { COLLAPSED_ADVISOR_NOTES, noteAuthor } from "../../transcript/messages/advisor-message";
 import { termOf } from "./fill";
 
 /** Widest a note's text runs. */
@@ -24,14 +24,13 @@ function wrapVarying(text: string, first: number, rest: number): string[] {
 	return [line, ...wrap(text.slice(at + line.length).trimStart(), rest)];
 }
 
-function noteRows(theme: Theme, note: AdvisorNote, width: number): string[] {
+function noteRows(theme: Theme, note: AdvisorNote, width: number, author: string | undefined): string[] {
 	const symbols = theme.symbols;
 	const color = severityColor(note.severity);
 	const badge = note.severity
 		? `${theme.fg(color, `${symbols.symbol("format.bracketLeft")}${note.severity}${symbols.symbol("format.bracketRight")}`)} `
 		: "";
-	const source = noteSource(note);
-	const who = source ? `${theme.fg("dim", `[${replaceTabs(source)}]`)} ` : "";
+	const who = author ? `${theme.fg("dim", `[${replaceTabs(author)}]`)} ` : "";
 	const age = note.turnsAgo !== undefined ? `${theme.fg("dim", `T-${note.turnsAgo}`)} ` : "";
 	const railGlyph = symbols.symbol("advisor.rail");
 	const rail = theme.fg(color, railGlyph);
@@ -59,12 +58,17 @@ function paintAdvisor(node: UiNode, cx: PaintContext): Block {
 	const inner = Math.max(1, cx.width - 2);
 	const blockers = notes.filter(note => note.severity === "blocker").length;
 	const meta = [`${notes.length} ${notes.length === 1 ? "note" : "notes"}`];
+	const authors = new Set(notes.map(noteAuthor));
+	const [sole] = authors;
+	if (authors.size === 1 && sole) meta.unshift(replaceTabs(sole));
 	if (blockers > 0) meta.push(theme.fg("error", `${blockers} blocker${blockers === 1 ? "" : "s"}`));
 	const tag = theme.fg("customMessageLabel", `\x1b[1m${theme.symbols.symbol("status.info")} Advisor\x1b[22m`);
 	const rows = [truncate(`${tag} ${theme.fg("dim", meta.join(" · "))}`, inner)];
 	const shown = term.expanded ? notes : notes.slice(0, COLLAPSED_ADVISOR_NOTES);
 	const body: string[] = [];
-	for (const note of shown) body.push(...noteRows(theme, note, inner));
+	for (const note of shown) {
+		body.push(...noteRows(theme, note, inner, authors.size > 1 ? noteAuthor(note) : undefined));
+	}
 	const hidden = notes.length - shown.length;
 	if (hidden > 0) {
 		const rail = theme.fg("dim", theme.symbols.symbol("advisor.rail"));
