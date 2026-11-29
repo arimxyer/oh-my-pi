@@ -39,6 +39,7 @@ function settledLines(value: AssistantMessage, hideThinking = false): string[] {
 		message: signal(value),
 		finalized: signal(true),
 		hideThinking: signal(hideThinking),
+		expandThinking: true,
 	};
 	return printRows(() => AssistantMessageBlock({ model }), WIDTH).map(line => Bun.stripANSI(line).trimEnd());
 }
@@ -72,14 +73,41 @@ describe("assistant message block error rendering", () => {
 	});
 });
 
-it.each([
-	[true, false],
-	[false, true],
-])("settled thinking with hideThinking=%p shows the reasoning: %p, never a placeholder", (hide, shown) => {
-	const text = settledLines(message([THINKING, ANSWER]), hide).join("\n");
-	expect(text.includes("private reasoning")).toBe(shown);
-	expect(text).not.toContain("Thinking...");
-	expect(text).toContain("Visible answer");
+describe("assistant message block hidden thinking rendering", () => {
+	it.each([
+		[true, false],
+		[false, true],
+	])("settled thinking with hideThinking=%p shows the reasoning: %p, never a placeholder", (hide, shown) => {
+		const text = settledLines(message([THINKING, ANSWER]), hide).join("\n");
+		expect(text.includes("private reasoning")).toBe(shown);
+		expect(text).not.toContain("Thinking...");
+		expect(text).toContain("Visible answer");
+	});
+
+	it("folds an individual thought on its header without hiding or making the answer clickable", () => {
+		const term = createTestTerminal(
+			() => ({ main: AssistantMessageBlock({ model: { message: message([THINKING, ANSWER]), finalized: true } }) }),
+			{ columns: WIDTH, rows: 20 },
+		);
+		try {
+			let lines = term.screen();
+			expect(lines.join("\n")).not.toContain("private reasoning");
+			expect(lines.join("\n")).toContain("Visible answer");
+			const row = lines.findIndex(line => line.includes("▸ Thought"));
+			expect(row).toBeGreaterThanOrEqual(0);
+			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			lines = term.screen();
+			expect(lines.join("\n")).toContain("private reasoning");
+			const answer = lines.findIndex(line => line.includes("Visible answer"));
+			term.mouse({ row: answer, col: 2, button: "left", action: "press", mods: [] });
+			expect(term.screen().join("\n")).toContain("private reasoning");
+			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			expect(term.screen().join("\n")).not.toContain("private reasoning");
+			expect(term.screen().join("\n")).toContain("Visible answer");
+		} finally {
+			term.dispose();
+		}
+	});
 });
 
 describe("assistant message block streaming thinking pulse", () => {
