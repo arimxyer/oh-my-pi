@@ -330,6 +330,9 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		presentAssistant: vi.fn((...args: Parameters<TranscriptPresenter["presentAssistant"]>) =>
 			presenter().presentAssistant(...args),
 		),
+		presentUsage: vi.fn((...args: Parameters<TranscriptPresenter["presentUsage"]>) =>
+			presenter().presentUsage(...args),
+		),
 		presentToolCall: vi.fn((...args: Parameters<TranscriptPresenter["presentToolCall"]>) =>
 			presenter().presentToolCall(...args),
 		),

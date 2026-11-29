@@ -2808,13 +2808,15 @@ export class EventController {
 			if (request && usageMetrics(request).length > 0) {
 				const readCallIds = groupedReadUsageCallIds(event.message);
 				const usageAttached =
-					readCallIds !== undefined && (this.#lastReadGroup?.group?.attachUsage(readCallIds, request) ?? false);
+					this.ctx.toolActivity !== "grouped" &&
+					readCallIds !== undefined &&
+					(this.#lastReadGroup?.group?.attachUsage(readCallIds, request) ?? false);
 				if (!usageAttached) {
 					this.#resetReadGroup();
 					// A usage row below a waiting poll closes its displacement window: the poll stays as history.
 					this.#resolveDisplaceablePoll();
 					const summary = signal<string | undefined>(undefined);
-					presentUsageRow(this.ctx, { ...request, summary });
+					this.ctx.presentUsage({ ...request, summary });
 					this.#stepCaption = { timestamp: event.message.timestamp, summary };
 				}
 			}

@@ -47,7 +47,7 @@ function reply(text: string): AssistantMessage {
 }
 
 describe("grouped tool activity", () => {
-	it("draws each run of calls as one summary row, split by reply text, and shows a run on a click", () => {
+	it("shows folded child tools when a run opens, then opens only the clicked child", () => {
 		const ctx = createInteractiveModeContext();
 		contextDisplay(ctx).toolActivity.set("grouped");
 		bash(ctx, "one", "first-output");
@@ -70,8 +70,14 @@ describe("grouped tool activity", () => {
 		term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 		const shown = term.screen().join("\n");
 		expect(shown).toContain("▾ 2 tool calls");
-		expect(shown).toContain("first-output");
-		expect(shown).toContain("second-output");
+		expect(shown).toContain("echo one");
+		expect(shown).toContain("echo two");
+		expect(shown).not.toContain("first-output");
+		expect(shown).not.toContain("second-output");
+		const child = term.screen().findIndex(line => line.includes("echo one"));
+		term.mouse({ row: child, col: 2, button: "left", action: "press", mods: [] });
+		expect(term.screen().join("\n")).toContain("first-output");
+		expect(term.screen().join("\n")).not.toContain("second-output");
 		expect(shown).not.toContain("third-output");
 		term.dispose();
 	});
@@ -141,7 +147,7 @@ describe("grouped tool activity", () => {
 		term.dispose();
 	});
 
-	it("opens the newest card's run when the newest-card key unfolds it", () => {
+	it("opens the newest run with its children still folded, then folds that run on the next press", () => {
 		const ctx = createInteractiveModeContext();
 		contextDisplay(ctx).toolActivity.set("grouped");
 		bash(ctx, "one", "first-output");
@@ -149,8 +155,9 @@ describe("grouped tool activity", () => {
 		expect(ctx.toggleNewestToolCard()).toBe(true);
 		const text = renderTranscript(ctx).join("\n");
 		expect(text).toContain("▾ 2 tool calls");
-		expect(text).toContain("second 0");
-		expect(text).toContain("second 29");
+		expect(text).toContain("echo two");
+		expect(text).not.toContain("second 0");
+		expect(text).not.toContain("second 29");
 
 		// The next press folds the run back into its summary row.
 		expect(ctx.toggleNewestToolCard()).toBe(true);
@@ -164,7 +171,7 @@ describe("grouped tool activity", () => {
 		contextDisplay(ctx).toolActivity.set("grouped");
 		for (const id of ["one", "two", "three"])
 			bash(ctx, id, Array.from({ length: 8 }, (_, i) => `${id} line ${i}`).join("\n"));
-		ctx.toggleNewestToolCard();
+		ctx.toolOutputExpanded = true;
 		const term = attachTerminal(ctx, { columns: 100, rows: 16, fullscreen: true });
 		// The window follows the tail: the group's own row is far above, its pinned copy on top.
 		expect(term.screen()[0]).toContain("▾ 3 tool calls");
@@ -187,8 +194,10 @@ describe("grouped tool activity", () => {
 		// Everything folded: the key opens every group.
 		expect(ctx.toggleToolRuns()).toBe("opened");
 		let text = renderTranscript(ctx).join("\n");
-		expect(text).toContain("first-output");
-		expect(text).toContain("second-output");
+		expect(text).toContain("echo one");
+		expect(text).toContain("echo two");
+		expect(text).not.toContain("first-output");
+		expect(text).not.toContain("second-output");
 
 		// Any open: the key folds them all.
 		expect(ctx.toggleToolRuns()).toBe("folded");
@@ -270,7 +279,12 @@ describe("grouped thinking and tools", () => {
 		try {
 			const screen = () => term.screen().join("\n");
 			const click = (label: string) => {
-				const row = term.screen().findIndex(line => line.includes(label));
+				const row = term
+					.screen()
+					.findIndex(
+						line =>
+							line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^\s+[▸▾]/.test(line)),
+					);
 				expect(row).toBeGreaterThanOrEqual(0);
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 			};
@@ -280,6 +294,12 @@ describe("grouped thinking and tools", () => {
 			expect(screen()).not.toContain("first-thought");
 			expect(screen()).not.toContain("first-output");
 			click("▸ 3 thinking blocks");
+			expect(screen()).not.toContain("first-output");
+			expect(screen()).not.toContain("second-output");
+			click("echo one");
+			expect(screen()).toContain("first-output");
+			expect(screen()).not.toContain("second-output");
+			click("echo two");
 			expect(screen()).toMatch(
 				/first-thought[\s\S]*first-output[\s\S]*second-thought[\s\S]*second-output[\s\S]*final-thought/,
 			);
@@ -354,5 +374,100 @@ describe("grouped thinking and tools", () => {
 		expect(text).not.toContain("next-thought");
 		expect(text).not.toContain("after-error");
 		expect(text.match(/▸ 1 thinking block/g)).toHaveLength(3);
+	});
+});
+
+describe("nested activity details", () => {
+	it("keeps request statistics in one outer fold and preserves individually opened tools", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		bash(ctx, "one", "first-output");
+		ctx.presentUsage({ usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		bash(ctx, "two", "second-output");
+		ctx.presentUsage({ usage: { input: 23456, output: 350, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		ctx.presentAssistant(reply("The answer remains visible."));
+		const term = attachTerminal(ctx, { columns: 140, rows: 50, fullscreen: true });
+		try {
+			const click = (label: string) => {
+				const row = term
+					.screen()
+					.findIndex(
+						line =>
+							line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^\s+[▸▾]/.test(line)),
+					);
+				expect(row).toBeGreaterThanOrEqual(0);
+				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			};
+			let text = term.screen().join("\n");
+			expect(text).toContain("▸ 2 tool calls");
+			expect(text).not.toContain("12K");
+			expect(text).not.toContain("23K");
+			click("▸ 2 tool calls");
+			text = term.screen().join("\n");
+			expect(text).toContain("12K");
+			expect(text).toContain("23K");
+			expect(text).toContain("200.0/s");
+			expect(text).toContain("350.0/s");
+			expect(text).not.toContain("first-output");
+			expect(text).not.toContain("second-output");
+			click("echo one");
+			text = term.screen().join("\n");
+			expect(text).toContain("first-output");
+			expect(text).not.toContain("second-output");
+			click("▾ 2 tool calls");
+			text = term.screen().join("\n");
+			expect(text).not.toContain("first-output");
+			expect(text).not.toContain("12K");
+			expect(text).not.toContain("23K");
+			expect(text).toContain("The answer remains visible.");
+			click("▸ 2 tool calls");
+			text = term.screen().join("\n");
+			expect(text).toContain("first-output");
+			expect(text).not.toContain("second-output");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	it("opens and folds read results independently without merging opened siblings", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		const reads = ctx.presentReadGroup();
+		reads.updateArgs({ path: "/one.ts" }, "one", 0);
+		reads.updateArgs({ path: "/two.ts" }, "two", 0);
+		reads.updateResult({ content: [{ type: "text", text: "FIRST_FILE_BODY" }] }, false, "one");
+		reads.updateResult({ content: [{ type: "text", text: "SECOND_FILE_BODY" }] }, false, "two");
+		reads.seal();
+		const term = attachTerminal(ctx, { columns: 120, rows: 50, fullscreen: true });
+		try {
+			const click = (label: string) => {
+				const row = term
+					.screen()
+					.findIndex(
+						line =>
+							line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^\s+[▸▾]/.test(line)),
+					);
+				expect(row).toBeGreaterThanOrEqual(0);
+				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+			};
+			click("▸ 2 tool calls");
+			expect(term.screen().join("\n")).not.toContain("FIRST_FILE_BODY");
+			expect(term.screen().join("\n")).not.toContain("SECOND_FILE_BODY");
+			click("one.ts");
+			expect(term.screen().join("\n")).toContain("FIRST_FILE_BODY");
+			expect(term.screen().join("\n")).not.toContain("SECOND_FILE_BODY");
+			click("two.ts");
+			expect(term.screen().join("\n")).toContain("FIRST_FILE_BODY");
+			expect(term.screen().join("\n")).toContain("SECOND_FILE_BODY");
+			click("one.ts");
+			expect(term.screen().join("\n")).not.toContain("FIRST_FILE_BODY");
+			expect(term.screen().join("\n")).toContain("SECOND_FILE_BODY");
+			click("▾ 2 tool calls");
+			expect(term.screen().join("\n")).not.toContain("SECOND_FILE_BODY");
+			click("▸ 2 tool calls");
+			expect(term.screen().join("\n")).toContain("SECOND_FILE_BODY");
+		} finally {
+			term.dispose();
+		}
 	});
 });
