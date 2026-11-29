@@ -2,7 +2,7 @@
 # omp-update: move the patched omp onto a newer upstream, test, rebuild and reinstall it.
 #
 # Usage: omp-update [--check] [--main] [--force] [--no-push]
-#   --check    show the installed base and the update target, change nothing
+#   --check    report upstream and installation status without building or installing
 #   --main     update to upstream/main instead of the newest release
 #   --force    rebuild and reinstall even when the base is current
 #   --no-push  do not force-push the rebased branch to origin
@@ -101,23 +101,39 @@ push_branch() {
 state="$(git rev-parse --git-path omp-update-installed)"
 installed="$(cat "$state" 2>/dev/null || true)"
 head="$(git rev-parse "$branch")"
-echo "patched omp base: $(label "$base")"
-echo "update target:    $(label "$target")"
-if [ "$target" = "$base" ] && [ "$installed" = "$head" ] && [ "$force" = 0 ]; then
-	if [ "$track" = release ]; then
-		echo "Up to date: no release is newer than the base (--main updates to upstream/main)."
-	else
-		echo "Up to date."
+echo "patched omp base: $(label "$base") ($(git rev-parse --short "$base"))"
+echo "update target:    $(label "$target") ($(git rev-parse --short "$target"))"
+if [ "$target" != "$base" ]; then
+	echo "Upstream update available."
+elif [ "$track" = release ]; then
+	echo "Upstream is current: no newer release target."
+else
+	echo "Upstream is current."
+fi
+if [ -z "$installed" ]; then
+	echo "Installation record: missing; cannot confirm the installed branch commit."
+elif [ "$installed" != "$head" ]; then
+	echo "Installation record: differs from the current branch commit."
+else
+	echo "Installation record: matches the current branch commit."
+fi
+if [ "$force" = 1 ]; then echo "Rebuild requested (--force)."; fi
+if [ "$check" = 1 ]; then
+	update_command="omp-update"
+	if [ "$track" = main ]; then update_command+=" --main"; fi
+	if [ "$force" = 1 ]; then update_command+=" --force"; fi
+	if [ "$target" != "$base" ]; then
+		echo "To update, run $update_command."
+	elif [ "$force" = 1 ]; then
+		echo "To rebuild and reinstall, run $update_command."
+	elif [ "$installed" != "$head" ]; then
+		echo "To rebuild and record this branch, run $update_command."
 	fi
-	# A run whose push failed (offline, rejected) installed fine: push what origin still lacks.
-	if [ "$push" = 1 ] && [ "$check" = 0 ]; then push_branch; fi
 	exit 0
 fi
-if [ "$target" = "$base" ] && [ "$installed" != "$head" ]; then
-	echo "The branch ($(git rev-parse --short "$head")) is not installed yet: it will be built and installed."
-fi
-if [ "$check" = 1 ]; then
-	if [ "$track" = main ]; then echo "An update is available: run omp-update --main."; else echo "An update is available: run omp-update."; fi
+if [ "$target" = "$base" ] && [ "$installed" = "$head" ] && [ "$force" = 0 ]; then
+	# A run whose push failed (offline, rejected) installed fine: push what origin still lacks.
+	if [ "$push" = 1 ]; then push_branch; fi
 	exit 0
 fi
 
