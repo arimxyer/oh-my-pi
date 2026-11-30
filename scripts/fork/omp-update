@@ -11,7 +11,7 @@
 # (until then the base stays where it is: use --main for unreleased upstream code).
 #
 # Environment:
-#   OMP_PATCH_BRANCH   branch holding the patches (default: patches/19.3-interactions)
+#   OMP_PATCH_BRANCH   branch holding the patches (default: patches/development)
 #   OMP_INSTALL_PATH   where to install the binary (default: the omp on PATH)
 #
 # A rebase conflict stops the command: resolve it, run `git rebase --continue`, then run it again.
@@ -42,7 +42,7 @@ for arg in "$@"; do
 done
 
 repo="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
-branch="${OMP_PATCH_BRANCH:-patches/19.3-interactions}"
+branch="${OMP_PATCH_BRANCH:-patches/development}"
 cd "$repo"
 
 if [ -d "$(git rev-parse --git-path rebase-merge)" ] || [ -d "$(git rev-parse --git-path rebase-apply)" ]; then
