@@ -313,7 +313,7 @@ import type {
 } from "./types";
 import type { ConversationPosition } from "./utils/conversation-position";
 import { DEFAULT_FIGURE_CELL, type FigureCell, figureMaxRows } from "../ui/transcript/figures/svg";
-import { setImageBlobWriter } from "../ui/transcript/image-links";
+import { activateImageSelect, setImageBlobWriter } from "../ui/transcript/image-links";
 import { followInlineImageLimits } from "../ui/transcript/messages/image";
 import type { SentPrompt } from "../ui/transcript/messages/user-message";
 import { imageLinksForMessage, UiHelpers } from "./utils/ui-helpers";
@@ -3920,6 +3920,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	#onTranscriptSelect(href: string): void {
+		if (activateImageSelect(href)) return;
 		const colon = href.indexOf(":");
 		if (colon <= 0 || !this.#linkSchemes.includes(href.slice(0, colon).toLowerCase())) return;
 		this.#activateLink(href, this.viewSession.extensionRunner);
