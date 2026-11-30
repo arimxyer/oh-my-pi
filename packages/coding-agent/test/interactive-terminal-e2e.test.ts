@@ -151,6 +151,7 @@ describe("libkitty end-to-end", () => {
 
 			const marker = "RETIRED_CONTENT_MARKER";
 			if (kind === "thinking") {
+				mode.expandThinkingBlocks = true;
 				const first = assistant([
 					{ type: "thinking", thinking: marker },
 					{ type: "text", text: "First visible answer." },
