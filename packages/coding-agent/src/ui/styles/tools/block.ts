@@ -26,8 +26,9 @@ import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration } from "@oh-my-pi/pi-utils";
 import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
-import { imageLabel, paintImage } from "@oh-my-pi/pi-tui/term/painters/image";
+import { imageLabel } from "@oh-my-pi/pi-tui/term/painters/image";
 import { terminalPaddingX } from "../terminal-padding";
+import { paintTranscriptImage } from "../image";
 import { tint, tintRow } from "./default";
 import { imageLink, resultPictures } from "./file-common";
 import { bodySpans, paintPresenterRows } from "../figures/presented";
@@ -64,12 +65,16 @@ function withPictures(node: UiNode, cx: PaintContext, block: Block): Block {
 	if (pictures.length === 0) return block;
 	const links = toolProps(node).term?.imageLinks;
 	const rows = [...block.rows];
+	const hits = [...(block.hits ?? [])];
 	pictures.forEach((picture, i) => {
 		const text = links?.[i]?.text;
 		const label = text ? cx.theme.fg("toolOutput", text) : imageLabel(picture, cx);
-		rows.push("", ...paintImage(picture, cx, label).rows);
+		const drawn = paintTranscriptImage(picture, cx, label);
+		rows.push("");
+		for (const hit of drawn.hits ?? []) hits.push({ ...hit, row: hit.row + rows.length });
+		rows.push(...drawn.rows);
 	});
-	return { ...block, rows };
+	return { ...block, rows, ...(hits.length > 0 ? { hits } : {}) };
 }
 
 /** The compact summary text: bold label, muted ` · detail`, dim live seconds while running. */

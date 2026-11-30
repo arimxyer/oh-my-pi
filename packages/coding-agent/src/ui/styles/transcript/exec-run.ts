@@ -10,8 +10,7 @@
  * Reads the node's status, exit, collapsed and {@link ExecRunTerm}.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
-import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { imageRows } from "@oh-my-pi/pi-tui/term/painters/image";
+import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
 import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
@@ -21,6 +20,7 @@ import { terminalPaddingX } from "../terminal-padding";
 import { expandKeyLabel, keyLabel } from "../../keys/hints";
 import type { ExecRunTerm } from "../../transcript/exec-run";
 import { imageLink } from "../tools/file-common";
+import { paintTranscriptImage } from "../image";
 import { toolProps } from "../tools/look";
 
 /** Output rows a collapsed run shows. */
@@ -49,6 +49,7 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	const expanded = props.collapsed === false;
 	const running = props.status === "running";
 	const rows = [rule(theme, color, width)];
+	const hits: Hit[] = [];
 	const source = props.command ?? "";
 	if (term.kind === "bash") rows.push(...padded(theme.fg(color, `\x1b[1m$ ${source}\x1b[22m`)));
 	else {
@@ -70,9 +71,11 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	term.images.forEach((image, index) => {
 		const label = theme.fg("muted", image);
 		const picture = pictures[index];
-		const drawn = picture && imageRows(picture, cx, label);
-		if (drawn && drawn.state !== "fallback") rows.push(...drawn.rows);
-		else rows.push(...padded(imageLink(cx, label, term.imageBlobs?.[index])));
+		const drawn = picture && paintTranscriptImage(picture, cx, label);
+		if (drawn?.hits?.length) {
+			for (const hit of drawn.hits) hits.push({ ...hit, row: hit.row + rows.length });
+			rows.push(...drawn.rows);
+		} else rows.push(...padded(imageLink(cx, label, term.imageBlobs?.[index])));
 	});
 	if (!running) {
 		const parts: string[] = [];
@@ -90,7 +93,7 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	} else if (props.status === "cancelled") label = theme.fg("warning", "cancelled");
 	else if (props.status === "error") label = theme.fg("error", `exit ${props.exit}`);
 	rows.push(rule(theme, color, width, label));
-	return { rows };
+	return { rows, ...(hits.length > 0 ? { hits } : {}) };
 }
 
 defineRolePainter("tool", "omp.bash", paintExecRun);

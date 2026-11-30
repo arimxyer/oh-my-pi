@@ -152,7 +152,7 @@ export class Transcript {
 	#host: TranscriptHost | undefined;
 	#insertionPoint: TranscriptBlock | undefined;
 
-	/** A `select` no handler inside its block took: an extension link label clicked in Markdown (its href). */
+	/** A `select` no handler inside its block took: an inline image or an extension Markdown link. */
 	onSelect: ((item: string) => void) | undefined;
 	/**
 	 * An action no node inside a block handled (`subagents.focus=<id>` from a task card's agent row,
