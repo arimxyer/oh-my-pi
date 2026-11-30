@@ -1,15 +1,15 @@
 /**
  * Link targets of transcript images: the file an image opens when its
- * `[Image: …]` placeholder (or its undrawable fallback) is a link. An image
- * read from a file opens that file; any other (pasted, tool-produced) opens a
- * blob copy of its bytes the host writes once, the store that backs composer
- * chips. Looks ask only when the terminal draws links, so a terminal without
- * them never writes blobs.
+ * placeholder or inline picture is opened. An image read from a file opens
+ * that file through its text link; other targets use a blob copy written once
+ * by the host's store, which also backs composer chips. Painting a picture
+ * never writes a blob copy.
  */
 import { getBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { blobExtensionForImageMimeType } from "../../utils/image-format";
+import { openPath } from "../../utils/open";
 
 /**
  * Terminal role (`term.role`) of the result images a tool block appends under its view's body
@@ -31,6 +31,23 @@ export function attachmentLinks(
 		const link = links[part.n - 1];
 		return link && link !== part.link ? { ...part, link } : part;
 	});
+}
+
+/** Internal select items carry a registered blob id, never a file path or an external URL. */
+const IMAGE_SELECT_PREFIX = "omp:transcript-image:";
+
+export function imageSelectItem(blob: string): string {
+	return `${IMAGE_SELECT_PREFIX}${blob}`;
+}
+
+/** Consume image selections before extension links; only known image blobs can reach the system opener. */
+export function activateImageSelect(item: string): boolean {
+	if (!item.startsWith(IMAGE_SELECT_PREFIX)) return false;
+	const blob = item.slice(IMAGE_SELECT_PREFIX.length);
+	if (!getBlob(blob)?.mime.startsWith("image/")) return true;
+	const target = imageLinkTarget(blob);
+	if (target) openPath(target);
+	return true;
 }
 
 /** Writes `data` to the host's blob store; `hash` is its SHA-256 hex when known. */

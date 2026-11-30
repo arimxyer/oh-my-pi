@@ -27,7 +27,6 @@
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { paintImage } from "@oh-my-pi/pi-tui/term/painters/image";
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { spinnerFrame } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import { routedLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
@@ -47,6 +46,7 @@ import { terminalPaddingX } from "../terminal-padding";
 import { expandKeyLabel } from "../../keys/hints";
 import { hexFg, paddedText, propsOf, termOf } from "./fill";
 import { paintRichTextChips } from "./user";
+import { paintTranscriptImage } from "../image";
 import { imageLink } from "../tools/file-common";
 import type { RequestRow, RequestTerm } from "../../transcript/messages/request-line";
 
@@ -218,14 +218,21 @@ function mixHex(from: string, to: string, share: number): string {
 	return `#${out.toString(16).padStart(6, "0")}`;
 }
 
-function imageRows(cx: PaintContext, image: UiNode): readonly string[] {
+function imageRows(cx: PaintContext, image: UiNode): Block {
 	const mime = termOf<{ mime: string }>(image).mime ?? propsOf<{ alt: string }>(image).alt ?? "image";
 	const label = cx.theme.fg("toolOutput", `[Image: ${mime}]`);
 	// The placeholder links to the image's file (a blob copy of its bytes).
 	if (!cx.images)
-		return [`${" ".repeat(terminalPaddingX())}${imageLink(cx, label, propsOf<{ blob?: string }>(image).blob)}`];
+		return {
+			rows: [`${" ".repeat(terminalPaddingX())}${imageLink(cx, label, propsOf<{ blob?: string }>(image).blob)}`],
+		};
 	const inner = Object.create(cx, { width: { value: Math.max(1, cx.width - 1), enumerable: true } }) as PaintContext;
-	return paintImage(image, inner, label).rows.map(row => ` ${row}`);
+	const block = paintTranscriptImage(image, inner, label);
+	return {
+		...block,
+		rows: block.rows.map(row => ` ${row}`),
+		...(block.hits ? { hits: block.hits.map(hit => ({ ...hit, col: hit.col + 1 })) } : {}),
+	};
 }
 
 function paintAssistant(node: UiNode, cx: PaintContext): Block {
@@ -245,6 +252,10 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 		if (!dots) return;
 		if (rows.length > 0) rows.push("");
 		rows.push(pulseRow(cx, dots));
+	};
+	const append = (block: Block): void => {
+		for (const hit of block.hits ?? []) hits.push({ ...hit, row: rows.length + hit.row });
+		rows.push(...block.rows);
 	};
 	const streamed = (frame: { rows: readonly string[]; stable: number }, streaming: boolean): void => {
 		if (streaming) stable = rows.length + frame.stable;
@@ -269,7 +280,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			const figure = cx.paint(child, cx.width);
 			if (figure.rows.length > 0) {
 				if (rendered) rows.push("");
-				rows.push(...figure.rows);
+				append(figure);
 				rendered = true;
 				afterFigure = true;
 			} else if (role === "omp.figure.chart") {
@@ -317,13 +328,13 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			rendered ||= extension.length > 0;
 		} else if (child.kind === "image" && key.startsWith("i")) {
 			if (rendered) rows.push("");
-			rows.push(...imageRows(cx, child));
+			append(imageRows(cx, child));
 			rendered = true;
 		} else if (child.kind === "image") {
 			pulse();
 			if (!toolImages) rows.push("");
 			toolImages = true;
-			rows.push(...imageRows(cx, child));
+			append(imageRows(cx, child));
 		} else if (role === "omp.assistant.abort") {
 			pulse();
 			const text =

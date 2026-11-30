@@ -17,7 +17,7 @@
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { paintImage, paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
+import { paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
 import { stack, styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
@@ -28,6 +28,7 @@ import type { EmbedTerm } from "../../transcript/figures/embed";
 import type { FigureTerm } from "../../transcript/figures/svg-figure";
 import type { ChartTerm } from "../../transcript/figures/table-chart";
 import { propsOf, termOf } from "../messages/fill";
+import { paintTranscriptImage } from "../image";
 import { fileLink, uriLink } from "../tools/file-common";
 
 /** `cx` at `width` cells and at most `rows` rows (its getters keep reading the paint environment). */
@@ -57,18 +58,24 @@ function drawable(node: UiNode, cx: PaintContext): boolean {
 	return cx.images !== undefined && propsOf<{ blob: string }>(node).blob !== undefined;
 }
 
-defineRolePainter("image", "omp.figure", (node, cx) => paintImage(node, figureRoom(cx)));
+defineRolePainter("image", "omp.figure", (node, cx) => paintTranscriptImage(node, figureRoom(cx)));
 
 defineRolePainter("image", "omp.figure.svg", (node, cx): Block => {
-	if (drawable(node, cx)) return paintImage(node, figureRoom(cx));
+	if (drawable(node, cx)) return paintTranscriptImage(node, figureRoom(cx));
 	const code = termOf<FigureTerm>(node).code;
 	return code ? { rows: paddedMarkdown(cx, code) } : EMPTY_BLOCK;
 });
 
 defineRolePainter("image", "omp.figure.chart", (node, cx): Block => {
 	const inline = termOf<ChartTerm>(node).inline === true;
-	if (inline) return drawable(node, cx) ? paintImage(node, figureRoom(cx)) : EMPTY_BLOCK;
-	return { rows: ["", ...paintImage(node, figureRoom(cx)).rows] };
+	if (inline && !drawable(node, cx)) return EMPTY_BLOCK;
+	const block = paintTranscriptImage(node, figureRoom(cx));
+	if (inline) return block;
+	return {
+		...block,
+		rows: ["", ...block.rows],
+		...(block.hits ? { hits: block.hits.map(hit => ({ ...hit, row: hit.row + 1 })) } : {}),
+	};
 });
 
 defineRolePainter("md", "omp.figure.code", (node, cx) => {
@@ -95,9 +102,12 @@ function paintEmbed(node: UiNode, cx: PaintContext): Block {
 		return ` ${cx.theme.fg("dim", truncate(text, room))} ${uriLink(cx, cx.theme.fg("accent", VISIT), visit)}`;
 	};
 	if (cx.images && picture?.blob) {
-		const drawn = paintPicture(picture, figureRoom(cx, term.maxRows), cx.theme.fg("dim", `▣ ${label}`));
-		const room = cx.height === undefined || drawn.rows.length < cx.height;
-		return visit && room ? { rows: [...drawn.rows, visitRow(`▣ ${label}`)] } : drawn;
+		const room = figureRoom(cx, term.maxRows);
+		const note = cx.theme.fg("dim", `▣ ${label}`);
+		// A captured page remains a webpage, not an image-viewer target.
+		const drawn = page ? paintPicture(picture, room, note) : paintTranscriptImage(node, room, note, picture);
+		const fits = cx.height === undefined || drawn.rows.length < cx.height;
+		return visit && fits ? { ...drawn, rows: [...drawn.rows, visitRow(`▣ ${label}`)] } : drawn;
 	}
 	const why = cx.images && term.error ? ` — ${sanitizeText(term.error).replace(/\s+/g, " ")}` : "";
 	if (visit) return { rows: [visitRow(`▣ ${label}${why}`)] };
