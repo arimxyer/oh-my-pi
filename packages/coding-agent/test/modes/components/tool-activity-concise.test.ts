@@ -208,9 +208,12 @@ describe("concise tool activity", () => {
 		expect(text(grouped)).not.toContain(LIST_OUTPUT);
 		expect(text(grouped)).not.toContain(FILE_CONTENT);
 		expect(grouped.toggleNewestToolCard()).toBe(true);
-		expect(text(grouped)).toContain(LIST_OUTPUT);
+		expect(rowsWith(grouped, "Listing files")).toHaveLength(1);
+		expect(text(grouped)).not.toContain(LIST_OUTPUT);
+		expect(text(grouped)).not.toContain(FILE_CONTENT);
 		expect(grouped.toggleNewestToolCard()).toBe(true);
 		expect(text(grouped)).not.toContain(LIST_OUTPUT);
+		expect(rowsWith(grouped, "Listing files")).toHaveLength(0);
 
 		// Detailed draws the full cards, as before the mode existed.
 		const detailed = text(render("detailed"));
