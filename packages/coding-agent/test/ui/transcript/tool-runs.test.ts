@@ -74,9 +74,17 @@ describe("grouped tool activity", () => {
 		expect(shown).toContain("echo two");
 		expect(shown).not.toContain("first-output");
 		expect(shown).not.toContain("second-output");
+		expect(term.screen().find(line => line.includes("echo one") && line.startsWith("├"))).toBeDefined();
+		expect(term.screen().find(line => line.includes("echo two") && line.startsWith("└"))).toBeDefined();
 		const child = term.screen().findIndex(line => line.includes("echo one"));
 		term.mouse({ row: child, col: 2, button: "left", action: "press", mods: [] });
 		expect(term.screen().join("\n")).toContain("first-output");
+		expect(
+			term
+				.screen()
+				.find(line => line.includes("first-output"))
+				?.startsWith("│"),
+		).toBe(true);
 		expect(term.screen().join("\n")).not.toContain("second-output");
 		expect(shown).not.toContain("third-output");
 		term.dispose();
@@ -283,9 +291,9 @@ describe("grouped thinking and tools", () => {
 			term.mouse({ row: groupRow, col: 2, button: "left", action: "press", mods: [] });
 			const rows = term.screen();
 			const thoughtRow = rows.find(line => line.includes("Thought for 6s"))!;
-			const toolRow = rows.find(line => /^\s+▸/.test(line) && line.includes("echo one"))!;
-			expect(thoughtRow.indexOf("▸")).toBe(2);
-			expect(toolRow.indexOf("▸")).toBe(2);
+			const toolRow = rows.find(line => /^[├└]─\s+▸/.test(line) && line.includes("echo one"))!;
+			expect(thoughtRow.indexOf("▸")).toBe(5);
+			expect(toolRow.indexOf("▸")).toBe(5);
 			expect(rows.filter(line => line.includes("▸ Thought"))).toHaveLength(2);
 			const row = rows.findIndex(line => line.includes("Thought for 6s"));
 			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
@@ -305,6 +313,7 @@ describe("grouped thinking and tools", () => {
 		bash(ctx, "one", "first-output");
 		thought(ctx, "second-thought");
 		bash(ctx, "two", "second-output");
+		ctx.presentUsage({ usage: { input: 500, output: 25, cacheRead: 0, cacheWrite: 0 }, durationMs: 500 });
 		thought(ctx, "final-thought", "The answer stays visible.");
 		bash(ctx, "three", "separate-output");
 		const term = attachTerminal(ctx, { columns: 140, rows: 60, fullscreen: true });
@@ -315,7 +324,8 @@ describe("grouped thinking and tools", () => {
 					.screen()
 					.findIndex(
 						line =>
-							line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^\s+[▸▾]/.test(line)),
+							line.includes(label) &&
+							(label.startsWith("▸") || label.startsWith("▾") || /^\s*(?:[├└]─\s*)?[▸▾]/.test(line)),
 					);
 				expect(row).toBeGreaterThanOrEqual(0);
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
@@ -323,6 +333,11 @@ describe("grouped thinking and tools", () => {
 			expect(screen()).toContain("▸ 3 thinking blocks · 2 tool calls");
 			expect(screen()).toContain("Before the work.");
 			expect(screen()).toContain("The answer stays visible.");
+			const rows = term.screen();
+			expect(rows.findIndex(line => line.includes("1 request"))).toBeLessThan(
+				rows.findIndex(line => line.includes("The answer stays visible.")),
+			);
+			expect(rows.filter(line => line.includes("1 request"))).toHaveLength(1);
 			expect(screen()).not.toContain("first-thought");
 			expect(screen()).not.toContain("first-output");
 			click("▸ 3 thinking blocks");
@@ -410,13 +425,21 @@ describe("grouped thinking and tools", () => {
 });
 
 describe("nested activity details", () => {
-	it("keeps request statistics in one outer fold and preserves individually opened tools", () => {
+	it("keeps one visible usage total below the group and preserves individually opened tools", () => {
 		const ctx = createInteractiveModeContext();
 		ctx.toolActivity = "grouped";
 		bash(ctx, "one", "first-output");
-		ctx.presentUsage({ usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		ctx.presentUsage({
+			usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } },
+			durationMs: 1000,
+			turnElapsedMs: 1000,
+		});
 		bash(ctx, "two", "second-output");
-		ctx.presentUsage({ usage: { input: 23456, output: 350, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		ctx.presentUsage({
+			usage: { input: 23456, output: 350, cacheRead: 0, cacheWrite: 0, cost: { total: 0.2 } },
+			durationMs: 3000,
+			turnElapsedMs: 4000,
+		});
 		ctx.presentAssistant(reply("The answer remains visible."));
 		const term = attachTerminal(ctx, { columns: 140, rows: 50, fullscreen: true });
 		try {
@@ -425,7 +448,8 @@ describe("nested activity details", () => {
 					.screen()
 					.findIndex(
 						line =>
-							line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^\s+[▸▾]/.test(line)),
+							line.includes(label) &&
+							(label.startsWith("▸") || label.startsWith("▾") || /^\s*(?:[├└]─\s*)?[▸▾]/.test(line)),
 					);
 				expect(row).toBeGreaterThanOrEqual(0);
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
@@ -434,12 +458,20 @@ describe("nested activity details", () => {
 			expect(text).toContain("▸ 2 tool calls");
 			expect(text).not.toContain("12K");
 			expect(text).not.toContain("23K");
+			expect(term.screen().filter(line => line.includes("2 requests"))).toHaveLength(1);
+			expect(text).toContain("550");
+			expect(text).toContain("$0.30");
+			expect(text).toMatch(/Δ 4(?:\.0)?s/);
+			expect(text).toContain("137.5/s");
 			click("▸ 2 tool calls");
 			text = term.screen().join("\n");
-			expect(text).toContain("12K");
-			expect(text).toContain("23K");
-			expect(text).toContain("200.0/s");
-			expect(text).toContain("350.0/s");
+			expect(text).not.toContain("12K");
+			expect(text).not.toContain("23K");
+			expect(text).toContain("137.5/s");
+			const screen = term.screen();
+			expect(screen.findIndex(line => line.includes("2 requests"))).toBeGreaterThan(
+				screen.findIndex(line => line.startsWith("└") && line.includes("echo two")),
+			);
 			expect(text).not.toContain("first-output");
 			expect(text).not.toContain("second-output");
 			click("echo one");
@@ -451,6 +483,9 @@ describe("nested activity details", () => {
 			expect(text).not.toContain("first-output");
 			expect(text).not.toContain("12K");
 			expect(text).not.toContain("23K");
+			expect(term.screen().filter(line => line.includes("2 requests"))).toHaveLength(1);
+			expect(text).toContain("550");
+			expect(text).toContain("$0.30");
 			expect(text).toContain("The answer remains visible.");
 			click("▸ 2 tool calls");
 			text = term.screen().join("\n");
@@ -477,7 +512,8 @@ describe("nested activity details", () => {
 					.screen()
 					.findIndex(
 						line =>
-							line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^\s+[▸▾]/.test(line)),
+							line.includes(label) &&
+							(label.startsWith("▸") || label.startsWith("▾") || /^\s*(?:[├└]─\s*)?[▸▾]/.test(line)),
 					);
 				expect(row).toBeGreaterThanOrEqual(0);
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
@@ -553,13 +589,17 @@ describe("grouped background completions", () => {
 			expect(text).toContain("▸ 2 tool calls · 3 completions");
 			expect(text).not.toContain("Background job completed");
 			expect(text).not.toContain("Supervised process completed");
-			expect(text).not.toContain("12K");
+			expect(text).toContain("12K");
 			click("▸ 2 tool calls");
 			text = term.screen().join("\n");
 			expect(text).toContain("task-done");
 			expect(text).toContain("bash-done");
 			expect(text).toContain("service-done");
 			expect(text).toContain("12K");
+			expect(term.screen().filter(line => line.includes("1 request"))).toHaveLength(1);
+			expect(term.screen().findIndex(line => line.includes("1 request"))).toBeGreaterThan(
+				term.screen().findIndex(line => line.startsWith("└") && line.includes("echo two")),
+			);
 			expect(text).not.toContain("FIRST_TOOL_OUTPUT");
 			expect(text).not.toContain("SECOND_TOOL_OUTPUT");
 			click("echo one");
