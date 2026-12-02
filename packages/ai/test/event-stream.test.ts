@@ -35,7 +35,7 @@ describe("AssistantMessageEventStream", () => {
 		expect(stream.queue[1]).toMatchObject({ type: "text_delta", delta: "b" });
 	});
 
-	it("stamps each ended thinking block's duration, on the final message's fresh blocks too", async () => {
+	it("stamps completed and interrupted thoughts on the final message's fresh blocks", async () => {
 		let now = 1_000;
 		const clock = spyOn(performance, "now").mockImplementation(() => now);
 		try {
@@ -49,7 +49,7 @@ describe("AssistantMessageEventStream", () => {
 			now = 3_500;
 			stream.push({ type: "thinking_end", contentIndex: 0, content: "plan", partial });
 			expect(partial.content[0]).toMatchObject({ duration: 2_500 });
-			// The second is cut off before it ends: no time.
+			// The second has no end event: the final result closes it.
 			stream.push({ type: "thinking_start", contentIndex: 1, partial });
 			now = 9_000;
 			// A provider that builds its final message from fresh blocks still gets the stamps.
@@ -63,8 +63,7 @@ describe("AssistantMessageEventStream", () => {
 			stream.push({ type: "done", reason: "stop", message: final });
 			const result = await stream.result();
 			expect(result.content.map(block => (block.type === "thinking" ? block.duration : null))).toEqual([
-				2_500,
-				undefined,
+				2_500, 5_500,
 			]);
 		} finally {
 			clock.mockRestore();
