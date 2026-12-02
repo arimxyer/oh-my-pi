@@ -58,6 +58,12 @@ const three = path.resolve("/tmp/three.ts");
 
 const sym = (key: string) => currentTheme().symbols.symbol(key);
 
+function expectChildRow(plain: string, target: string, edge: "tree.branch" | "tree.last"): void {
+	const row = plain.split("\n").find(line => line.includes(target));
+	expect(row?.trimStart()).toStartWith(sym(edge));
+	expect(row).toContain(sym("activity.execution"));
+}
+
 describe("read group", () => {
 	beforeAll(async () => {
 		resetSettingsForTest();
@@ -77,13 +83,14 @@ describe("read group", () => {
 		const group = new ReadGroup();
 		addRead(group, example, { text: "line 1\nline 2\nline 3\nline 4" });
 		const { rendered, plain } = paint(group);
-		expect(plain).toContain(`${sym("status.success")} Read ${example}`);
+		expect(plain).toContain(`Read ${example}`);
+		expect(plain).toContain(sym("activity.execution"));
 		expect(plain).not.toContain("line 1");
 		expect(plain.toLowerCase()).not.toContain("ctrl+o");
-		expect(rendered).toContain(currentTheme().fg("success", sym("status.success")));
+		expect(rendered).toContain(currentTheme().fgSgr("success"));
 	});
 
-	it("omits successful child glyphs and places each turn's usage under its last path", () => {
+	it("marks successful child reads and places each turn's usage under its last path", () => {
 		const group = new ReadGroup();
 		addRead(group, one, { id: "one" });
 		addRead(group, `${two}:1-2,${three}:1-2`, { id: "two" });
@@ -93,8 +100,8 @@ describe("read group", () => {
 
 		const { plain } = paint(group);
 		expect(plain).toContain("Read (3)");
-		expect(plain).toContain(`${sym("tree.branch")} ${one}`);
-		expect(plain).toContain(`${sym("tree.last")} ${three}`);
+		expectChildRow(plain, one, "tree.branch");
+		expectChildRow(plain, three, "tree.last");
 		const lines = plain.split("\n");
 		const row = (text: string) => lines.findIndex(line => line.includes(text));
 		expect(row("2026-01-02 03:04:05")).toBe(row(one) + 1);
@@ -109,9 +116,9 @@ describe("read group", () => {
 		addRead(group, `${one}:1-2,${two}:3-4;${three}:5-6`);
 		const { plain } = paint(group);
 		expect(plain).toContain("Read (3)");
-		expect(plain).toContain(`${sym("tree.branch")} ${one}:1-2`);
-		expect(plain).toContain(`${sym("tree.branch")} ${two}:3-4`);
-		expect(plain).toContain(`${sym("tree.last")} ${three}:5-6`);
+		expectChildRow(plain, `${one}:1-2`, "tree.branch");
+		expectChildRow(plain, `${two}:3-4`, "tree.branch");
+		expectChildRow(plain, `${three}:5-6`, "tree.last");
 	});
 
 	it.each([
@@ -147,8 +154,8 @@ describe("read group", () => {
 		});
 		const { plain, rendered } = paint(group);
 		expect(plain).toContain("Read (2)");
-		expect(plain).toContain(`${sym("tree.branch")} src/one.ts:1-5`);
-		expect(plain).toContain(`${sym("tree.last")} src/two.ts:9-12`);
+		expectChildRow(plain, "src/one.ts:1-5", "tree.branch");
+		expectChildRow(plain, "src/two.ts:9-12", "tree.last");
 		expect(extractLinkUris(rendered)).toEqual(
 			expect.arrayContaining([url.pathToFileURL(one).href, url.pathToFileURL(two).href]),
 		);
@@ -159,9 +166,9 @@ describe("read group", () => {
 		const group = new ReadGroup({ showContentPreview });
 		const from = path.resolve("/tmp/exampl.ts");
 		addRead(group, from, { details: { suffixResolution: { from, to: example } } });
-		const { plain } = paint(group);
-		expect(plain).toContain(sym("status.warning"));
-		expect(plain).not.toContain(sym("status.success"));
+		const { plain, rendered } = paint(group);
+		expect(plain).toContain(sym("activity.execution"));
+		expect(rendered).toContain(currentTheme().fgSgr("warning"));
 		expect(plain).toContain("corrected from");
 	});
 

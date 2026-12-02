@@ -25,7 +25,8 @@ import { formatDuration } from "@oh-my-pi/pi-utils";
 import type { TspElapsedProps, TspSpan } from "@oh-my-pi/pi-wire";
 import { oneLine } from "../../tools/agent-common";
 import { nodePlain, nodeStyle, plainText, spansOf } from "./agent-common";
-import { bracketed, isActive, spinnerGlyph } from "./frame";
+import { bracketed, isActive } from "./frame";
+import { activityLead, activityState, toolActivityState } from "../activity-marker";
 import { defineToolLook, isExpanded, type ToolProps, toolProps } from "./look";
 
 /** Longest composer line. */
@@ -69,13 +70,7 @@ function cutRows(rows: readonly string[], width: number): string[] {
 function paintLine(node: UiNode, props: ToolProps, term: VibeTerm, cx: PaintContext): string[] {
 	const theme = cx.theme;
 	const warn = props.tone === "warning";
-	const mark = warn
-		? theme.fg("warning", theme.symbols.symbol("status.warning"))
-		: term.call
-			? theme.fg("muted", theme.symbols.symbol("status.pending"))
-			: props.tone === "error"
-				? theme.fg("error", theme.symbols.symbol("status.error"))
-				: theme.fg("success", theme.symbols.symbol("status.success"));
+	const mark = activityLead(cx, "execution", toolActivityState(props));
 	let head = `${mark} ${theme.fg("accent", term.line ?? "")}`;
 	if (warn && term.gist !== undefined) {
 		const meta = [theme.fg("dim", oneLine(term.gist, 60))];
@@ -139,25 +134,6 @@ function paintComposer(node: UiNode, props: ToolProps, term: VibeTerm, cx: Paint
 	return cutRows(railRows(theme, head, body, foot), cx.width);
 }
 
-/** The status glyph of a wall card; only a `live` card (one whose id sweeps) spins. */
-function cardMark(cx: PaintContext, status: string | undefined, live: boolean): string {
-	const theme = cx.theme;
-	switch (status) {
-		case "running":
-			return live && cx.spinnerInterval !== 0
-				? spinnerGlyph(cx)
-				: theme.fg("accent", theme.symbols.symbol("status.running"));
-		case "pending":
-			return theme.fg("muted", theme.symbols.symbol("status.pending"));
-		case "error":
-			return theme.fg("error", theme.symbols.symbol("status.error"));
-		case "cancelled":
-			return theme.fg("error", theme.symbols.symbol("status.aborted"));
-		default:
-			return theme.fg("success", theme.symbols.symbol("status.success"));
-	}
-}
-
 interface CardProps {
 	readonly head?: readonly TspSpan[];
 	readonly status?: string;
@@ -169,7 +145,7 @@ function paintCard(card: UiNode, cx: PaintContext, expanded: boolean): string[] 
 	const head = props.head ?? [];
 	const idSpan = head[0];
 	const live = idSpan?.fx === "shimmer";
-	const parts = [cardMark(cx, props.status, live)];
+	const parts = [activityLead(cx, "execution", activityState(props.status), live)];
 	const children = card.children();
 	const meta = children[0];
 	const badge = meta?.children().find(child => child.kind === "badge");
@@ -243,12 +219,7 @@ function paintCard(card: UiNode, cx: PaintContext, expanded: boolean): string[] 
 function paintWall(node: UiNode, props: ToolProps, term: VibeTerm, cx: PaintContext): string[] {
 	const theme = cx.theme;
 	const spans = spansOf(props.title);
-	const mark =
-		props.tone === "warning"
-			? theme.fg("warning", theme.symbols.symbol("status.warning"))
-			: (term.running ?? 0) > 0
-				? theme.fg("accent", theme.symbols.symbol("status.info"))
-				: theme.fg("success", theme.symbols.symbol("status.success"));
+	const mark = activityLead(cx, "execution", toolActivityState(props));
 	let head = `${mark} ${theme.fg("accent", term.line ?? "")}`;
 	const meta = spans.slice(3).map(span => theme.style(span.s, span.t.replace(/^ · /, "")));
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(theme.fg("dim", " · ")))}`;

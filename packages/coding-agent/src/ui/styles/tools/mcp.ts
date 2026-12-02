@@ -11,7 +11,7 @@ import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { argsSummaryCells } from "../../tools/args";
 import type { McpTerm } from "../../tools/mcp";
-import { expandHint, hangingWrap, moreLinesHint, spinnerGlyph } from "./frame";
+import { expandHint, hangingWrap, moreLinesHint, statusGlyph } from "./frame";
 import { COLLAPSED_TREE, EXPANDED_TREE, jsonTreeRows } from "./json-tree";
 import { defineToolLook, toolProps } from "./look";
 import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
@@ -31,7 +31,7 @@ function paintMcp(node: UiNode, cx: PaintContext): Block {
 	const callRows: string[] = [];
 	if (term.call || !term.result) {
 		const callTitle = term.callTitle === undefined ? title : theme.fg("accent", term.callTitle);
-		callRows.push(...wrap(`${theme.fg("muted", theme.symbols.symbol("status.pending"))} ${callTitle}`, cx.width));
+		callRows.push(...wrap(`${statusGlyph(node, cx)} ${callTitle}`, cx.width));
 		// The summary gets at least SUMMARY_MIN cells; a narrower row wraps it under the branch.
 		if (term.args) {
 			const summary = argsSummaryCells(term.args, Math.max(SUMMARY_MIN, cx.width - 4));
@@ -46,14 +46,7 @@ function paintMcp(node: UiNode, cx: PaintContext): Block {
 		}
 	}
 	if (!term.result) return { rows: callRows, heading: callRows.length };
-	const glyph =
-		props.status === "running"
-			? spinnerGlyph(cx)
-			: props.status === "cancelled"
-				? theme.fg("muted", theme.symbols.symbol("status.pending"))
-				: term.error !== undefined
-					? theme.fg("error", theme.symbols.symbol("status.error"))
-					: theme.fg("accent", theme.symbols.symbol("tool.mcp"));
+	const glyph = statusGlyph(node, cx);
 	const rows = [...callRows, ...wrap(`${glyph} ${title}`, cx.width)];
 	const heading = rows.length;
 	const expanded = props.collapsed === false;

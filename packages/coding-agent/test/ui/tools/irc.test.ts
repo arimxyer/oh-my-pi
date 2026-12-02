@@ -33,7 +33,9 @@ test("IRC message cards use the active preset's directional glyphs in native and
 				p: { role: "omp.irc.relay", head: [{ s: "toolTitle strong", t: "IRC Anna  Ben" }] },
 			});
 			const ascii = staticEnvironment(loadThemeSync("dark", { symbolPreset: "ascii" }));
-			expect(paintNode(ascii, node, 100).rows.map(row => Bun.stripANSI(row))).toEqual(["# IRC Anna -> Ben"]);
+			expect(paintNode(ascii, node, 100).rows.map(row => Bun.stripANSI(row))).toEqual([
+				expect.stringContaining("IRC Anna -> Ben"),
+			]);
 		} finally {
 			dispose();
 		}

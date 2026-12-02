@@ -23,7 +23,6 @@
  */
 import { type JSXNode, nativeRendering, type Reactive, read } from "@oh-my-pi/pi-tui";
 import { replaceTabs, truncate } from "@oh-my-pi/pi-tui/text/width";
-import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatCount, formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
 import { type TspSpan, toolIntentLabel } from "@oh-my-pi/pi-wire";
 import type { PersistedSnapshot } from "../../../daemon/daemon-types";
@@ -86,7 +85,16 @@ export interface AsyncResultDetails extends Omit<AsyncResultJob, "meta"> {
 /** The jobs of an `async-result` message: its batch, or the one job older sessions wrote inline. */
 function asyncResultJobs(details: AsyncResultDetails | undefined): readonly AsyncResultJob[] {
 	if (details?.jobs?.length) return details.jobs;
-	return [{ jobId: details?.jobId, type: details?.type, label: details?.label, durationMs: details?.durationMs }];
+	return [
+		{
+			jobId: details?.jobId,
+			type: details?.type,
+			label: details?.label,
+			durationMs: details?.durationMs,
+			status: details?.status,
+			exitCode: details?.exitCode,
+		},
+	];
 }
 
 /** A note row under a finished job (or the whole delivery), `indent` cells in. */
@@ -116,38 +124,33 @@ function deliveryNote(details: AsyncResultDetails | undefined, indent: number | 
 	return error ? noteRow(formatArtifactErrorNotice(error), "warning", indent) : undefined;
 }
 
-interface JobOutcome {
-	readonly tone: "success" | "warning" | "error";
-	readonly symbol: string;
-	readonly label: string;
-}
-/** How a finished job's row reads; any other status (or none, from older sessions) reads as completed. */
-const JOB_COMPLETED: JobOutcome = { tone: "success", symbol: "status.success", label: "Background job completed" };
-const JOB_OUTCOMES: Readonly<Record<string, JobOutcome>> = {
-	failed: { tone: "error", symbol: "status.error", label: "Background job failed" },
-	cancelled: { tone: "warning", symbol: "status.warning", label: "Background job cancelled" },
-};
-
 /** Rows of an `async-result` message; `indent` pads them (default 1). */
 export function asyncResultRows(details: AsyncResultDetails | undefined, indent?: number): StatusRow[] {
-	const symbols = currentTheme().symbols;
 	const rows: StatusRow[] = [];
 	for (const job of asyncResultJobs(details)) {
 		const jobId = job.jobId ?? "unknown";
 		const type = job.type ?? "job";
 		const duration = typeof job.durationMs === "number" ? formatDuration(job.durationMs) : undefined;
-		const outcome = job.status && Object.hasOwn(JOB_OUTCOMES, job.status) ? JOB_OUTCOMES[job.status] : JOB_COMPLETED;
+		const failed = job.status === "failed" || (job.exitCode !== undefined && job.exitCode !== 0);
+		const cancelled = job.status === "cancelled" || job.status === "aborted";
+		const state = cancelled ? "cancelled" : failed ? "error" : "success";
+		const label = cancelled
+			? "Background job cancelled"
+			: failed
+				? "Background job failed"
+				: "Background job completed";
 		rows.push({
+			activity: { category: "completion", state },
 			parts: [
-				{ text: `${symbols.symbol(outcome.symbol)} ${outcome.label}`, color: outcome.tone },
+				{ text: label, color: cancelled ? "muted" : failed ? "error" : "success" },
 				{ text: `[${type}]`, color: "dim" },
 				{ text: jobId, color: "accent" },
 				duration ? { text: `(${duration})`, color: "dim" } : undefined,
 			],
 			indent,
 			native: {
-				tone: outcome.tone,
-				message: [{ t: outcome.label }, ...statusFacts([type, jobId, duration])],
+				tone: cancelled ? "warning" : failed ? "error" : "success",
+				message: [{ t: label }, ...statusFacts([type, jobId, duration])],
 			},
 		});
 		rows.push(...jobNotes(job, indent));
@@ -254,14 +257,14 @@ export interface LaunchCompletionDetails {
 
 /** Rows of a `launch-completion` message: one per exited service, else the message text. */
 export function launchCompletionRows(details: LaunchCompletionDetails | undefined, content: unknown): StatusRow[] {
-	const symbols = currentTheme().symbols;
 	const rows: StatusRow[] = [];
 	const daemons = details?.daemons ?? [];
 	if (daemons.length === 0 && typeof content === "string") {
 		rows.push({
+			activity: { category: "completion", state: "success" },
 			parts: [
 				{
-					text: `${symbols.symbol("status.success")} ${content}`,
+					text: content,
 					color: "dim",
 				},
 			],
@@ -277,16 +280,9 @@ export function launchCompletionRows(details: LaunchCompletionDetails | undefine
 		const duration =
 			exitedAt !== undefined && startedAt !== undefined ? formatDuration(exitedAt - startedAt) : undefined;
 		rows.push({
+			activity: { category: "completion", state: failed ? "error" : "success" },
 			parts: [
-				failed
-					? {
-							text: `${symbols.symbol("status.error")} ${label}`,
-							color: "error",
-						}
-					: {
-							text: `${symbols.symbol("status.success")} ${label}`,
-							color: "success",
-						},
+				{ text: label, color: failed ? "error" : "success" },
 				{ text: name, color: "accent" },
 				exit ? { text: `(${exit})`, color: "dim" } : undefined,
 				duration ? { text: `(${duration})`, color: "dim" } : undefined,
@@ -314,7 +310,6 @@ export function LaunchCompletion(props: {
 
 /** Rows of an `async-notify` message: a head per source, its first lines beneath (natively the head's body). */
 export function asyncNotifyRows(details: AsyncNotifyDetails | undefined): StatusRow[] {
-	const info = currentTheme().symbols.symbol("status.info");
 	const rows: StatusRow[] = [];
 	const detail = (text: string, tone: "info" | "warning"): StatusRow => ({
 		parts: [{ text, color: tone === "warning" ? "warning" : "dim" }],
@@ -329,8 +324,9 @@ export function asyncNotifyRows(details: AsyncNotifyDetails | undefined): Status
 		const total = report.lines.length + report.omitted;
 		const tally = formatCount("line", total);
 		rows.push({
+			activity: { category: "notice", state: "info" },
 			parts: [
-				{ text: `${info} ${label}`, color: "accent" },
+				{ text: label, color: "accent" },
 				{ text: report.id, color: "accent" },
 				{ text: `(${tally})`, color: "dim" },
 			],

@@ -25,7 +25,7 @@ import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration } from "@oh-my-pi/pi-utils";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
+import { activityLead, toolActivityState } from "../activity-marker";
 import { imageLabel } from "@oh-my-pi/pi-tui/term/painters/image";
 import { terminalPaddingX } from "../terminal-padding";
 import { paintTranscriptImage } from "../image";
@@ -90,17 +90,13 @@ function compactText(props: ToolProps, cx: PaintContext): string {
 	return truncate(text, Math.max(1, cx.width - 4));
 }
 
-/** The compact row's lead glyph: the muted spinner while running, else a dim bullet. */
-function compactGlyph(node: UiNode, props: ToolProps, cx: PaintContext, allocated = false): string {
-	const theme = cx.theme;
-	// A viewport allocation's row spins while the call runs. A presenter's compact row: a view that
-	// says whether it spins decides, else running animated looks spin.
-	const spins = allocated
-		? props.term?.running === true
-		: (props.term?.spinning ?? (props.term?.running === true && lookFor(node).animated === true));
-	if (!spins || cx.spinnerInterval === 0) return theme.fg("dim", "•");
-	const frames = theme.symbols.spinnerFrames;
-	return theme.fg("muted", frames[spinnerIndex(cx, frames.length)] ?? "•");
+/** Compact and full tool rows use the same state-aware execution identity. */
+function compactGlyph(_node: UiNode, props: ToolProps, cx: PaintContext, _allocated = false): string {
+	return activityLead(
+		cx,
+		props.term?.activityCategory ?? "execution",
+		props.term?.activityState ?? toolActivityState(props),
+	);
 }
 
 function oneLine(text: string): string {
@@ -140,8 +136,17 @@ function paintConcise(props: ToolProps, line: HubRecentLine, cx: PaintContext): 
 				? formatDuration(props.took)
 				: undefined;
 	const tail = elapsed ? cx.theme.fg("dim", ` ${elapsed}`) : "";
-	const row = recentActivityRow(cx.theme, line, Math.max(1, cx.width - visibleWidth(tail)));
-	return { rows: cx.height === 0 ? [] : [truncate(`${row}${tail}`, cx.width)] };
+	const row = recentActivityRow(
+		cx.theme,
+		{ ...line, glyph: undefined },
+		Math.max(1, cx.width - visibleWidth(tail) - 4),
+	);
+	return {
+		rows:
+			cx.height === 0
+				? []
+				: [truncate(`${activityLead(cx, "execution", toolActivityState(props))} ${row}${tail}`, cx.width)],
+	};
 }
 
 /**

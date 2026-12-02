@@ -13,7 +13,7 @@ import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { GithubState, GithubTerm, GithubTermFailedLog, GithubTermJob } from "../../tools/github";
-import { expandHint, type FrameSection, frameInner, frameRows, isActive, moreLinesHint, spinnerGlyph } from "./frame";
+import { expandHint, type FrameSection, frameInner, frameRows, moreLinesHint, statusGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 
 /** Subject characters a call shows. */
@@ -103,7 +103,7 @@ function paintGithub(node: UiNode, cx: PaintContext): Block {
 	const failed = term.error !== undefined;
 	const title = theme.fg(failed && !running ? "error" : "accent", term.title);
 	if (!term.result) {
-		const glyph = isActive(props) ? spinnerGlyph(cx) : theme.fg("muted", theme.symbols.symbol("status.pending"));
+		const glyph = statusGlyph(node, cx);
 		let head = `${glyph} ${title}`;
 		if (term.subject)
 			head += term.watch
@@ -113,14 +113,7 @@ function paintGithub(node: UiNode, cx: PaintContext): Block {
 		if (term.watch) rows.push(...wrap(theme.fg("dim", term.waitText ?? "waiting for workflow data..."), cx.width));
 		return { rows };
 	}
-	const glyph =
-		running && term.runs
-			? spinnerGlyph(cx)
-			: failed
-				? theme.fg("error", theme.symbols.symbol("status.error"))
-				: props.tone === "warning"
-					? theme.fg("warning", theme.symbols.symbol("status.warning"))
-					: theme.fg("accent", theme.symbols.symbol(term.icon ?? "tool.gh"));
+	const glyph = statusGlyph(node, cx);
 	const inner = frameInner(cx.width);
 	const border = failed ? "error" : "borderMuted";
 	const head = `${glyph} ${title}${term.subject ? ` ${theme.fg("dim", replaceTabs(term.subject))}` : ""}`;
