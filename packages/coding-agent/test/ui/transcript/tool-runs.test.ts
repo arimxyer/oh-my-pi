@@ -5,6 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+import type { CoordinationDetails, JobSnapshot } from "../../../src/tools/details/wait";
 import {
 	attachTerminal,
 	contextDisplay,
@@ -101,6 +102,89 @@ describe("grouped tool activity", () => {
 
 		const runs = renderTranscript(ctx).filter(row => row.includes("tool call"));
 		expect(runs).toEqual([expect.stringContaining("2 failed"), expect.not.stringContaining("failed")]);
+	});
+
+	it("keeps failed jobs visible in folded waits and groups without losing a child's local fold", () => {
+		const ctx = createInteractiveModeContext();
+		const display = contextDisplay(ctx);
+		display.toolActivity.set("grouped");
+		const pending = ctx.presentToolCall({ id: "wait", name: "wait", args: {}, tool: undefined, cwd: "/" });
+		const failed: JobSnapshot = {
+			id: "bad",
+			type: "bash",
+			status: "failed",
+			label: "build",
+			durationMs: 1,
+			errorText: "build error",
+		};
+		const running: JobSnapshot = { id: "live", type: "bash", status: "running", label: "check", durationMs: 2 };
+		pending.setExecutionStarted("wait");
+		pending.updateResult(
+			{
+				content: [],
+				details: { op: "wait", jobs: [running, failed] } satisfies CoordinationDetails,
+			},
+			true,
+			"wait",
+		);
+		const term = attachTerminal(ctx, { columns: 160, rows: 60 });
+		try {
+			const screen = () => term.screen().join("\n");
+			const clickGroup = () =>
+				term.mouse({
+					row: term.screen().findIndex(line => line.includes("tool call")),
+					col: 8,
+					button: "left",
+					action: "press",
+					mods: [],
+				});
+			const clickWait = () =>
+				term.mouse({
+					row: term.screen().findIndex(line => line.includes("1 failed") && !line.includes("tool call")),
+					col: 10,
+					button: "left",
+					action: "press",
+					mods: [],
+				});
+			expect(screen()).toContain("Failed");
+			expect(screen()).toContain("1 failed");
+			expect(screen()).toContain("1 job failed");
+			clickGroup();
+			expect(screen()).toContain("waiting on 1 of 2 jobs");
+			clickWait();
+			expect(screen()).toContain("build error");
+			clickGroup();
+			expect(screen()).not.toContain("build error");
+			clickGroup();
+			expect(screen()).toContain("build error");
+			clickWait();
+			expect(screen()).not.toContain("build error");
+			clickGroup();
+			clickGroup();
+			expect(screen()).not.toContain("build error");
+			pending.updateResult(
+				{
+					content: [],
+					details: { op: "wait", jobs: [failed] } satisfies CoordinationDetails,
+				},
+				false,
+				"wait",
+			);
+			term.render();
+			expect(screen()).toContain("1 job settled");
+			expect(screen()).toContain("1 failed");
+			expect(pending.call?.status()).toBe("done");
+			display.toolOutputExpanded.set(true);
+			term.render();
+			expect(screen()).toContain("build error");
+			display.toolOutputExpanded.set(false);
+			term.render();
+			expect(screen()).toContain("▸ 1 tool call");
+			expect(screen()).toContain("Failed");
+			expect(screen()).toContain("1 failed");
+		} finally {
+			term.dispose();
+		}
 	});
 
 	it("ends a run's row with its newest call's title and target", () => {

@@ -1633,6 +1633,9 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@3df74c1c914b](
 - Open activity groups connect thoughts, tool calls and completion notices with tree branches and tighter spacing.
 - Activity groups show one combined usage summary at the end, including when collapsed.
 - Terminal activity uses fixed-width category markers with state colors and explicit failure, waiting and cancellation labels.
+- Todo headings align with sibling tool markers inside activity trees.
+- Wait rows can be expanded and collapsed repeatedly, including interrupted waits.
+- Collapsed waits and activity groups keep failed background jobs visible.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@a9d7650434f5](https://github.com/can1357/oh-my-pi/blob/a9d7650434f582146e5007983ec96c8a520c35be/packages/coding-agent/CHANGELOG.md).
 ## [19.4.1] - 2026-12-01
