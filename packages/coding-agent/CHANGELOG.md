@@ -1629,6 +1629,7 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@3df74c1c914b](
 ### Added
 
 - Press Ctrl+B to background a manual `!` command without restarting it. Escape still cancels foreground commands.
+- `/modelpreset status` shows the matching preset or custom configuration, current role assignments, and thinking levels; `/modelpreset list` marks the current match.
 
 ### Fixed
 
