@@ -843,6 +843,7 @@
 - Expanded tool arguments wrap to the terminal width instead of cutting off long values.
 - Open activity groups connect thoughts, tool calls and completion notices with tree branches and tighter spacing.
 - Activity groups show one combined usage summary at the end, including when collapsed.
+- Terminal activity uses fixed-width category markers with state colors and explicit failure, waiting and cancellation labels.
 
 ## [19.4.1] - 2026-12-01
 

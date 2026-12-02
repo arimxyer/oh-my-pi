@@ -332,7 +332,16 @@ export class ToolRuns {
 				collapsible
 				collapsed={!shown}
 				role="omp.tool.run"
-				term={{ compact: "bare", activity: { label, detail }, running, spinning: running, expanded: shown }}
+				term={{
+					compact: "bare",
+					activity: { label, detail },
+					activityCategory: calls > 0 ? "execution" : thoughts > 0 ? "thinking" : "completion",
+					activityState:
+						failed > 0 ? "error" : running ? "running" : calls === 0 && thoughts > 0 ? "muted" : "success",
+					running,
+					spinning: running,
+					expanded: shown,
+				}}
 				onToggle={collapsed => this.#setOpen(run, !collapsed)}
 			/>
 		);

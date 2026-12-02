@@ -14,6 +14,7 @@ import { formatDuration } from "@oh-my-pi/pi-utils";
 import { jobLabel, type ProcJob, type ProcReadTerm, safeText } from "../../tools/proc-read";
 import { styleReplayedRow } from "../../transcript/pty-replay";
 import { bracketed, expandHint, statusIcon } from "./frame";
+import { activityLead, activityState } from "../activity-marker";
 import { errorDetail } from "./grouped-output";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { treeRows } from "./search";
@@ -79,7 +80,7 @@ function header(
 ): string {
 	const theme = cx.theme;
 	const title = term.id ? `Proc ${safeText(term.id)}` : "Proc jobs & services";
-	let out = `${statusIcon(cx, glyph)} ${theme.fg("accent", title)}`;
+	let out = `${activityLead(cx, "execution", glyph === "info" ? "success" : activityState(glyph))} ${theme.fg("accent", title)}`;
 	if (meta.length > 0) out += ` ${meta.join(theme.fg("dim", theme.symbols.symbol("sep.dot")))}`;
 	return out;
 }

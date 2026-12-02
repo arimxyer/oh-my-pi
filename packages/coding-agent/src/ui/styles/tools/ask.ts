@@ -25,7 +25,6 @@ import {
 	outcomeBg,
 	PREVIEW_WINDOW_ROWS,
 	statusGlyph,
-	statusIcon,
 	statusLine,
 } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
@@ -256,7 +255,7 @@ function paintAsk(node: UiNode, cx: PaintContext): Block {
 		};
 	}
 	if (term?.fallback !== undefined) {
-		const head = statusLine(theme, { glyph: statusIcon(cx, "warning"), title: "Ask" });
+		const head = statusLine(theme, { glyph: statusGlyph(node, cx), title: "Ask" });
 		const text = term.fallback ? `${head}\n${theme.fg("dim", term.fallback)}` : head;
 		return { rows: wrap(text, cx.width) };
 	}
@@ -267,7 +266,7 @@ function paintAsk(node: UiNode, cx: PaintContext): Block {
 	const content = term.answers.flatMap(answer => answerRows(theme, answer, inner, expanded));
 	if (term.timedOut)
 		content.push(...hangingWrap(" ", " ", theme.fg("dim", "auto-selected after timeout — not a user choice"), inner));
-	const glyph = term.timedOut ? statusIcon(cx, "warning") : theme.fg("accent", theme.symbols.symbol("tool.ask"));
+	const glyph = statusGlyph(node, cx);
 	return {
 		rows: frameRows(theme, width, {
 			head: statusLine(theme, { glyph, title: "Ask" }),

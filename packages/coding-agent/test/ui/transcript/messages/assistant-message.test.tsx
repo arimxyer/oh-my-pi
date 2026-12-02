@@ -483,10 +483,10 @@ describe("merged thinking sections", () => {
 		expect(thoughtSections[0]!.props()).toMatchObject({ took: 6000 });
 		const rows = paint(node);
 		expect(rows.filter(row => row.includes("Thought for"))).toEqual([
-			"  ▾ Thought for 6s",
-			"  ▾ Thought for 1s",
-			"  ▾ Thought for 2s",
-			"  ▾ Thought for 3s",
+			expect.stringMatching(/▾.*Thought for 6s/),
+			expect.stringMatching(/▾.*Thought for 1s/),
+			expect.stringMatching(/▾.*Thought for 2s/),
+			expect.stringMatching(/▾.*Thought for 3s/),
 		]);
 		expect(rows.find(row => row.includes("first"))).toBe("    first");
 		expect(rows.find(row => row.includes("second"))).toBe("    second");
@@ -496,7 +496,7 @@ describe("merged thinking sections", () => {
 			/>,
 		);
 		expect(sections(other)).toHaveLength(1);
-		expect(paint(other)).toContain("  ▸ Thought for 4s");
+		expect(paint(other)).toContainEqual(expect.stringMatching(/▸.*Thought for 4s/));
 	});
 
 	test("retains original extension content and thinking indices after merging", () => {
@@ -561,7 +561,7 @@ describe("merged thinking sections", () => {
 						}}
 					/>,
 				);
-				expect(paint(node)).toContain("  ▸ Thought for 6s");
+				expect(paint(node)).toContainEqual(expect.stringMatching(/▸.*Thought for 6s/));
 			}
 			for (const content of [
 				[{ type: "thinking" as const, thinking: "historical" }],
@@ -572,7 +572,7 @@ describe("merged thinking sections", () => {
 						model={{ message: assistant(content, 0), finalized: true, now: () => TS + 999_000 }}
 					/>,
 				);
-				expect(paint(node)).toContain("  ▸ Thought");
+				expect(paint(node)).toContainEqual(expect.stringMatching(/▸.*Thought/));
 				expect(paint(node).join("\n")).not.toContain("Thought for");
 				const props = sections(node)[0]!.props();
 				expect("took" in props ? props.took : undefined).toBeUndefined();
@@ -597,6 +597,6 @@ describe("merged thinking sections", () => {
 			expect(elapsed.props()).toMatchObject({ age: 6000 });
 		}
 		message.set(assistant([timed("done", 2400), timed("finished", 3600)], 0));
-		expect(paint(build())).toContain("  ▸ Thought for 6s");
+		expect(paint(build())).toContainEqual(expect.stringMatching(/▸.*Thought for 6s/));
 	});
 });

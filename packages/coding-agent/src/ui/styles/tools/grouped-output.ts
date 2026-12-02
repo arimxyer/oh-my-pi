@@ -18,7 +18,7 @@ import {
 	PARSE_ERRORS_LIMIT,
 } from "../../tools/grouped-output";
 import { fileLink, uriLink } from "./file-common";
-import { statusIcon } from "./frame";
+import { activityLead, activityState } from "../activity-marker";
 import { pathText } from "./search";
 
 /** `… 3 more matches`. */
@@ -172,8 +172,7 @@ export function scopedHead(
 	},
 ): string {
 	const theme = cx.theme;
-	const glyph =
-		head.glyph === "search" ? theme.fg("accent", theme.symbols.symbol("icon.search")) : statusIcon(cx, head.glyph);
+	const glyph = activityLead(cx, "execution", head.glyph === "search" ? "success" : activityState(head.glyph));
 	let out = `${glyph} ${theme.fg("accent", head.title)}`;
 	const subject = head.subject?.replace(/\r\n?|\n/g, " ");
 	if (subject || head.scope) {

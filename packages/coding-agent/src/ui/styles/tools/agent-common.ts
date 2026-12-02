@@ -11,7 +11,8 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { TspSpan, TspText } from "@oh-my-pi/pi-wire";
 import { type FeedModel, feedModelBadge } from "../../tools/agent-common";
 import { tintRow } from "./default";
-import { isActive, spinnerGlyph } from "./frame";
+import { isActive } from "./frame";
+import { activityLead, toolActivityState } from "../activity-marker";
 import type { ToolProps } from "./look";
 
 /** The characters of a text, without styles. */
@@ -41,19 +42,9 @@ export function splitLabel(text: TspText | undefined): {
 	return { title, rest };
 }
 
-/** The still status mark of an inline head: `⏳` while working, `✔`/`✘` once settled. */
-export function stillMark(theme: Theme, props: ToolProps): string {
-	if (isActive(props) || props.status === "cancelled")
-		return theme.fg("muted", theme.symbols.symbol("status.pending"));
-	if (props.status === "error" || props.tone === "error")
-		return theme.fg("error", theme.symbols.symbol("status.error"));
-	return theme.fg("success", theme.symbols.symbol("status.success"));
-}
-
-/** The animated status mark: spinner frame while working (uncolored), else `stillMark`; stopped spinners draw a muted `⏳`. */
+/** Live and settled agent-tool heads keep their category shape. */
 export function liveMark(cx: PaintContext, props: ToolProps): string {
-	if (!isActive(props)) return stillMark(cx.theme, props);
-	return cx.spinnerInterval === 0 ? cx.theme.fg("muted", spinnerGlyph(cx)) : spinnerGlyph(cx);
+	return activityLead(cx, "execution", toolActivityState(props));
 }
 
 /** Background key of a status box. */

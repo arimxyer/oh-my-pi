@@ -75,9 +75,10 @@ test("find failures use one error prefix", () => {
 	const call = new ToolCall({ id: "find-1", name: "find", presenter: findPresenter, args: { query: "network" } });
 	call.setExecutionStarted();
 	call.updateResult({ content: [{ type: "text", text: "Error: index unavailable" }], isError: true }, false);
-	expect(
-		plainToolRows(call, env)
-			.map(row => row.trimStart())
-			.filter(Boolean),
-	).toEqual(["[-] Error: index unavailable"]);
+	const rows = plainToolRows(call, env)
+		.map(row => row.trimStart())
+		.filter(Boolean);
+	expect(rows).toEqual([expect.stringContaining("Error: index unavailable")]);
+	expect(rows[0]).toContain("Failed");
+	expect(rows.join("\n").match(/Error:/g)).toHaveLength(1);
 });

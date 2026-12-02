@@ -13,6 +13,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { expandKeyLabel } from "../../keys/hints";
 import { type ToolProps, toolProps } from "./look";
+import { activityLead, toolActivityState } from "../activity-marker";
 
 /** The run of rule glyphs before a head, a section label or a footer. */
 const LEAD = 3;
@@ -150,10 +151,7 @@ export function standaloneErrorRows(cx: PaintContext, message: string): string[]
 		replaceTabs(sanitizeText(message))
 			.trim()
 			.replace(/^(?:Error:\s*)+/, "") || "Unknown error";
-	return wrap(
-		`${theme.fg("error", theme.symbols.symbol("status.error"))} ${theme.fg("error", `Error: ${cleaned}`)}`,
-		cx.width,
-	);
+	return wrap(`${activityLead(cx, "execution", "error")} ${theme.fg("error", `Error: ${cleaned}`)}`, cx.width);
 }
 
 /** The status spinner frame at the terminal clock; still spinners draw the pending glyph. */
@@ -170,20 +168,10 @@ export function isActive(props: ToolProps): boolean {
 	return props.status === "pending" || props.status === "running";
 }
 
-/** The head glyph of a tool: spinner while active, else a status glyph in its color. */
+/** A tool header uses one category marker, with explicit unusual outcome text. */
 export function statusGlyph(node: UiNode, cx: PaintContext): string {
 	const props = toolProps(node);
-	const theme = cx.theme;
-	if (isActive(props)) return spinnerGlyph(cx);
-	if (props.tone === "info") return theme.fg("accent", theme.symbols.symbol("status.info"));
-	switch (props.status) {
-		case "error":
-			return theme.fg("error", theme.symbols.symbol("status.error"));
-		case "cancelled":
-			return theme.fg("muted", theme.symbols.symbol("status.pending"));
-		default:
-			return theme.fg("success", theme.symbols.symbol("status.success"));
-	}
+	return activityLead(cx, "execution", toolActivityState(props));
 }
 
 /** Ms a running tool has been running at the terminal clock (its `age` when no start time is known). */

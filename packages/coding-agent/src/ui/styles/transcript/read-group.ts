@@ -29,16 +29,17 @@ import { paintPresenterRows } from "../figures/presented";
 import { recentActivityRow } from "../pickers/agent-hub";
 import { codeCellRows, markdownCellRows } from "../tools/code-cell";
 import { fileLink, webLink } from "../tools/file-common";
-import { frameInner, hangingWrap, statusIcon } from "../tools/frame";
+import { frameInner, hangingWrap } from "../tools/frame";
 import { defineToolLook, toolProps } from "../tools/look";
 import { pathText } from "../tools/search";
+import { activityLead, activityState } from "../activity-marker";
 
 function bold(text: string): string {
 	return `\x1b[1m${text}\x1b[22m`;
 }
 
 function glyph(cx: PaintContext, status: ReadStatus): string {
-	return statusIcon(cx, status === "success" ? "success" : status);
+	return activityLead(cx, "execution", activityState(status));
 }
 
 /** A row's path linked to its file (at its first selected line) or web URL. */
@@ -114,15 +115,23 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 	const width = cx.width;
 	if (term.presented) {
 		const compact = term.presented;
-		if (compact.activityLine) return { rows: [recentActivityRow(theme, compact.activityLine, width)] };
-		const mark = compact.status === "success" ? theme.fg("dim", "•") : glyph(cx, compact.status);
+		if (compact.activityLine)
+			return {
+				rows: [
+					truncate(
+						`${glyph(cx, compact.status)} ${recentActivityRow(theme, { ...compact.activityLine, glyph: undefined }, Math.max(1, width - 4))}`,
+						width,
+					),
+				],
+			};
+		const mark = glyph(cx, compact.status);
 		const label =
 			compact.label !== undefined
 				? styledText(theme, compact.label)
 				: `${title(cx)}${compact.path ? theme.fg("muted", ` ${compact.path}`) : ""}`;
 		return { rows: [truncate(`${mark} ${label}`, width), ...paintPresenterRows(compact.rows, cx)] };
 	}
-	const bullet = theme.symbols.symbol("format.bullet");
+	const bullet = glyph(cx, term.count ? "success" : "pending");
 	const pad = " ".repeat(terminalPaddingX());
 	const indent = `${pad}  `;
 	const previews = (term.previews ?? []).flatMap(preview => previewRows(cx, preview, width));
@@ -152,7 +161,7 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 		const continuation = end
 			? " ".repeat(visibleWidth(connector))
 			: `${vertical}${" ".repeat(Math.max(0, visibleWidth(connector) - visibleWidth(vertical)))}`;
-		const status = row.status === "success" ? "" : `${glyph(cx, row.status)} `;
+		const status = `${glyph(cx, row.status)} `;
 		rows.push(
 			...hangingWrap(
 				`${indent}${theme.fg("dim", connector)} `,

@@ -21,8 +21,9 @@ import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { formatDuration } from "@oh-my-pi/pi-utils";
 import { nodePlain, nodeStyle } from "./agent-common";
 import { diagnosticsRows, fileLink, sectionDiagnostics, wrapGutterRow } from "./file-common";
-import { bracketed, expandHint, frameInner, frameRows, isActive, spinnerGlyph, statusIcon } from "./frame";
+import { bracketed, expandHint, frameInner, frameRows, isActive, statusIcon } from "./frame";
 import { defineToolLook, type ToolProps, toolProps } from "./look";
+import { activityLead, activityState, toolActivityState } from "../activity-marker";
 
 /** Lines a collapsed result shows. */
 const PREVIEW_ROWS = 6;
@@ -95,12 +96,7 @@ function sourceRows(cx: PaintContext, source: UiNode, term: WriteTerm, expanded:
 function fileHead(cx: PaintContext, props: ToolProps, term: WriteTerm): string {
 	const theme = cx.theme;
 	const failed = props.tone === "error" || props.status === "error";
-	let glyph = "";
-	if (failed) glyph = theme.fg("error", theme.symbols.symbol("status.error"));
-	else if (props.status === "cancelled") glyph = theme.fg("muted", theme.symbols.symbol("status.pending"));
-	else if (term.call) glyph = cx.spinnerInterval === 0 || !term.spinning ? "" : spinnerGlyph(cx);
-	else if (isActive(props)) glyph = spinnerGlyph(cx);
-	else glyph = theme.fg("accent", theme.symbols.symbol("tool.write"));
+	const glyph = activityLead(cx, "execution", activityState(props.status));
 	const rawPath = term.path ?? "";
 	const lang = languageFromPath(rawPath);
 	const icon = theme.fg("muted", theme.symbols.langIcon(term.call ? (lang ?? "text") : lang));
@@ -178,24 +174,6 @@ interface CardTerm {
 			readonly color: string;
 		}[];
 	};
-}
-
-function cardIcon(theme: Theme, icon: NonNullable<CardTerm["card"]>["icon"]): string {
-	const symbol = (key: string, color: string) => theme.fg(color, theme.symbols.symbol(key));
-	switch (icon) {
-		case "pending":
-			return symbol("status.pending", "muted");
-		case "error":
-			return symbol("status.error", "error");
-		case "warning":
-			return symbol("status.warning", "warning");
-		case "aborted":
-			return symbol("status.aborted", "error");
-		case "irc":
-			return symbol("tool.irc", "accent");
-		default:
-			return symbol("status.success", "success");
-	}
 }
 
 /** Spans with each run's surrounding spaces left unstyled. */
@@ -311,7 +289,15 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	if (!card) return EMPTY_BLOCK;
 	const message = term.message === true;
 	const title = message ? `IRC ${theme.symbols.symbol("nav.selected")} ${card.title}` : card.title;
-	let head = `${cardIcon(theme, card.icon)} ${theme.fg("accent", title)}`;
+	const state =
+		card.icon === "error"
+			? "error"
+			: card.icon === "warning"
+				? "warning"
+				: card.icon === "aborted"
+					? "cancelled"
+					: toolActivityState(props);
+	let head = `${activityLead(cx, "execution", state)} ${theme.fg("accent", title)}`;
 	if (card.description) head += `: ${theme.fg("muted", card.description)}`;
 	const meta = (card.meta ?? []).map(span => theme.style(span.s, span.t));
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(theme.fg("dim", " · ")))}`;

@@ -17,6 +17,7 @@ import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
 import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { fillRow, propsOf, termOf } from "./fill";
+import { activityMarker } from "../activity-marker";
 
 interface FrameTerm {
 	glyph?: string;
@@ -51,8 +52,7 @@ function paintFrameCard(node: UiNode, cx: PaintContext): Block {
 	const contentWidth = Math.max(1, cx.width - 4);
 	const content: string[] = [""];
 	if (props.head !== undefined) {
-		const glyph = term.glyph ?? (term.icon ? theme.symbols.icon(term.icon) : "");
-		const tag = glyph ? `${glyph} ${term.tag ?? ""}` : (term.tag ?? "");
+		const tag = `${activityMarker(cx, "notice", "info")} ${term.tag ?? ""}`;
 		content.push(...wrap(theme.fg("customMessageLabel", `\x1b[1m${tag}\x1b[22m`), contentWidth), "");
 	}
 	const body = node.children().find(child => child.kind === "md");

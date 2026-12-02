@@ -1,6 +1,12 @@
 {
 	"presets": {
 		"unicode": {
+			"activity.thinking": "✦",
+			"activity.execution": "⚙︎",
+			"activity.completion": "◆",
+			"activity.notice": "ⓘ",
+			"activity.message": "↔",
+			"activity.history": "⑂",
 			"status.success": "✔",
 			"status.error": "✘",
 			"status.warning": "⚠",
@@ -301,6 +307,12 @@
 			"key.right": "→"
 		},
 		"nerd": {
+			"activity.thinking": "",
+			"activity.execution": "",
+			"activity.completion": "",
+			"activity.notice": "",
+			"activity.message": "",
+			"activity.history": "",
 			"status.success": "",
 			"status.error": "",
 			"status.warning": "",
@@ -610,6 +622,12 @@
 			"key.right": "→"
 		},
 		"ascii": {
+			"activity.thinking": "[T]",
+			"activity.execution": "[X]",
+			"activity.completion": "[C]",
+			"activity.notice": "[i]",
+			"activity.message": "[M]",
+			"activity.history": "[H]",
 			"status.success": "[+]",
 			"status.error": "[-]",
 			"status.warning": "[!]",

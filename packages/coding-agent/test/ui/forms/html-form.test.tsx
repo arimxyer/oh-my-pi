@@ -1043,21 +1043,22 @@ test("shows which parts of an oversized dropdown note are offscreen and saves th
 	term.paste(draft);
 	term.press("end");
 	expect(f.shows(`TAIL ${family}!▏`)).toBe(true);
-	expect(titleRow()).toContain("‹ Ask");
+	expect(titleRow()).toMatch(/‹.*Waiting Ask/);
 	term.press("home");
 	expect(f.shows("BEGIN")).toBe(true);
-	expect(titleRow()).toContain("› Ask");
+	expect(titleRow()).toMatch(/›.*Waiting Ask/);
 	term.press("ctrl+right");
 	term.press("ctrl+right");
 	expect(f.shows("MIDDLE")).toBe(true);
-	expect(titleRow()).toContain("‹› Ask");
+	expect(titleRow()).toMatch(/‹›.*Waiting Ask/);
 	term.press("end");
 	term.press("left");
 	term.press("left");
 	expect(highlighted(term.rows())).toEqual([family]);
 	term.press("enter");
 	expect(f.model.notes()).toEqual([expect.objectContaining({ value: "us", text: draft })]);
-	expect(titleRow()).toStartWith("╭─ Ask");
+	expect(titleRow()).toContain("Waiting Ask");
+	expect(titleRow()).not.toMatch(/[‹›]/);
 });
 
 /** Corpus steps that drive the model as the native UI would: `[step, act, key]` actions and `[step, item]` selects. */

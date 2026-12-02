@@ -18,10 +18,12 @@
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { stack } from "@oh-my-pi/pi-tui/term/painters/layout";
+import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { padTo, replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { terminalPaddingX } from "../terminal-padding";
 import type { NoticeBox, StatusRow } from "../../transcript/messages/notices";
 import { fillRow, paddedText, propsOf, termOf } from "./fill";
+import { activityLead, activityMarker, activityState } from "../activity-marker";
 
 interface LineTerm {
 	line?: { label?: string; message: string };
@@ -42,15 +44,21 @@ function paintNoticeRow(node: UiNode, cx: PaintContext): Block {
 	if (!term.line) return EMPTY_BLOCK;
 	const tone = propsOf<{ tone: string }>(node).tone ?? "warning";
 	const text = term.line.label ? `${term.line.label}: ${term.line.message}` : term.line.message;
-	return { rows: ["", ...paddedText(cx.theme.fg(tone, text), cx.width)] };
+	return {
+		rows: [
+			"",
+			...paddedText(`${activityMarker(cx, "notice", activityState(tone))} ${cx.theme.fg(tone, text)}`, cx.width),
+		],
+	};
 }
 
 /** Rows of one status row: parts joined by spaces under the row's indent. */
-export function statusRows(cx: PaintContext, row: Pick<StatusRow, "parts" | "indent">): string[] {
+export function statusRows(cx: PaintContext, row: Pick<StatusRow, "parts" | "indent" | "activity">): string[] {
 	const parts = row.parts.flatMap(part =>
 		part && part.text !== "" ? [part.color ? cx.theme.fg(part.color, part.text) : part.text] : [],
 	);
 	if (parts.length === 0) return [];
+	if (row.activity) parts.unshift(activityLead(cx, row.activity.category, row.activity.state));
 	// The indent pads both sides.
 	const indent = " ".repeat(terminalPaddingX(row.indent));
 	return wrap(replaceTabs(parts.join(" ")), Math.max(1, cx.width - 2 * indent.length)).map(line => indent + line);
@@ -65,21 +73,36 @@ function paintStatusToast(node: UiNode, cx: PaintContext): Block {
 	const term = termOf<{ message: string; color: string }>(node);
 	const message = term.message ?? "";
 	return {
-		rows: ["", ...paddedText(term.color ? cx.theme.fg(term.color, message) : message, cx.width)],
+		rows: [
+			"",
+			...paddedText(
+				`${activityMarker(cx, "notice", term.color === "error" ? "error" : term.color === "warning" ? "warning" : term.color === "success" ? "success" : "info")} ${term.color ? cx.theme.fg(term.color, message) : message}`,
+				cx.width,
+			),
+		],
 	};
 }
 
 function paintRecap(node: UiNode, cx: PaintContext): Block {
 	const recap = termOf<{ recap: string }>(node).recap ?? "";
 	return {
-		rows: ["", ...paddedText(cx.theme.style("dim em", `※ recap: ${recap}`), cx.width)],
+		rows: [
+			"",
+			...paddedText(
+				`${activityMarker(cx, "history", "muted")} ${cx.theme.style("dim em", `recap: ${recap}`)}`,
+				cx.width,
+			),
+		],
 	};
 }
 
 function paintElided(node: UiNode, cx: PaintContext): Block {
 	const spans = propsOf<{ spans: readonly { t: string; s?: string }[] }>(node).spans ?? [];
 	return {
-		rows: paddedText(spans.map(span => cx.theme.style(span.s, span.t)).join(""), cx.width),
+		rows: paddedText(
+			`${activityMarker(cx, "history", "muted")} ${spans.map(span => cx.theme.style(span.s, span.t)).join("")}`,
+			cx.width,
+		),
 	};
 }
 
@@ -99,8 +122,10 @@ export function noticeBoxRows(cx: PaintContext, term: Partial<BoxTerm>): string[
 	if (!box) return [];
 	const theme = cx.theme;
 	const inner = Math.max(1, cx.width - 2);
-	const glyph = box.icon ? theme.symbols.icon(box.icon) : "";
-	const lines = wrap(replaceTabs(glyph ? `${glyph} ${box.header}` : box.header), inner);
+	const lines = wrap(
+		replaceTabs(`${activityMarker(cx, "notice", activityState(term.severity))} ${box.header}`),
+		inner,
+	);
 	if (box.body && box.body.length > 0) {
 		lines.push("");
 		for (const text of box.body) lines.push(...wrap(replaceTabs(text), inner));
@@ -127,4 +152,14 @@ defineRolePainter("row", "omp.recap", paintRecap);
 defineRolePainter("text", "omp.tool.elided", paintElided);
 defineRolePainter("card", "omp.notice", paintNoticeBox, { prefix: true });
 defineRolePainter("section", "omp.notice", paintNoticeBox, { prefix: true });
+
+// These semantic text slots remain native text; only terminal painters replace their old badges.
+defineRolePainter("text", "omp.fleet.receipt.glyph", (node, cx) => ({
+	rows: [activityLead(cx, "message", activityState(termOf<{ status: string }>(node).status))],
+}));
+defineRolePainter("text", "omp.fleet.sent.to", (node, cx) => ({
+	rows: [
+		`${activityMarker(cx, "message", "info")} ${styledText(cx.theme, propsOf<{ spans: readonly { t: string; s?: string }[] }>(node).spans)}`,
+	],
+}));
 defineRolePainter("checklist", "omp.notice", paintNoticeBox, { prefix: true });
