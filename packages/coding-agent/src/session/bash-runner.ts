@@ -1,6 +1,14 @@
 import * as path from "node:path";
 import type { Agent } from "@oh-my-pi/pi-agent-core";
+import { PipeStreams } from "@oh-my-pi/pi-natives";
 import { logger } from "@oh-my-pi/pi-utils";
+import {
+	type AsyncJobDetails,
+	type AsyncJobManagerApi,
+	type AsyncJobProcess,
+	type AsyncJobRunContext,
+	formatAsyncJobLabel,
+} from "../async/job-manager";
 import type { Settings } from "../config/settings";
 import {
 	type BashPtyOptions,
@@ -64,12 +72,32 @@ export interface BashRunnerHost {
 	settings: Settings;
 	extensionRunner(): ExtensionRunner | undefined;
 	isStreaming(): boolean;
+	asyncJobManager(): AsyncJobManagerApi | undefined;
+	ownerId(): string | undefined;
 }
+
+interface ManualBashExecution {
+	abortController: AbortController;
+	target: BashSessionTarget;
+	command: string;
+	process?: AsyncJobProcess;
+	completion: Promise<ManualBashOutcome>;
+	finish: (outcome: ManualBashOutcome) => void;
+	running: boolean;
+	preview: string;
+	outputModified?: number;
+	reportProgress?: AsyncJobRunContext["reportProgress"];
+	jobId?: string;
+	disableTimeout?: () => boolean;
+}
+
+type ManualBashOutcome = { result: BashResult } | { error: unknown };
 
 /** Owns bash execution and preserves result ownership across transcript transitions. */
 export class BashRunner {
 	readonly #host: BashRunnerHost;
-	#abortControllers = new Set<AbortController>();
+	#executions = new Set<ManualBashExecution>();
+	#disposed = false;
 	/** Session ids of cancelled commands; a command keeps the id it started under across transitions. */
 	#cancelledSessionIds = new Set<string>();
 	#pendingMessages: PendingBashMessage[] = [];
@@ -90,74 +118,115 @@ export class BashRunner {
 		onChunk?: (chunk: string) => void,
 		options?: BashExecuteOptions,
 	): Promise<BashResult> {
+		if (this.#disposed) throw new Error("Cannot execute bash after session disposal");
 		const target = this.#captureSessionTarget();
 		let targetTransferred = false;
 		const excludeFromContext = options?.excludeFromContext === true;
 		const cwd = this.#host.sessionManager.getCwd();
+		const sessionFile = this.#host.sessionManager.getSessionFile();
 		const abortController = new AbortController();
-		this.#abortControllers.add(abortController);
+		const completion = Promise.withResolvers<ManualBashOutcome>();
+		let pids: () => readonly number[] = () => [];
+		const execution: ManualBashExecution = {
+			abortController,
+			target,
+			command,
+			completion: completion.promise,
+			finish: completion.resolve,
+			running: true,
+			preview: "",
+		};
+		// Hooks are foreground work too, but only onStart makes a process promotable.
+		this.#executions.add(execution);
 		try {
-			const extensionRunner = this.#host.extensionRunner();
-			if (extensionRunner?.hasHandlers("user_bash")) {
-				const hookResult = await extensionRunner.emitUserBash({
-					type: "user_bash",
-					command,
-					excludeFromContext,
-					cwd,
-				});
-				if (hookResult?.result) {
-					this.#abortControllers.delete(abortController);
-					targetTransferred = true;
-					await this.#recordResultForTarget(target, command, hookResult.result, options);
-					return hookResult.result;
-				}
-			}
-
-			// The hook's adapter forwards only entries that differ from the baseline
-			// it is handed, and the child shell starts from the (cached, filtered)
-			// spawn env — NOT from live process.env. Diffing against process.env
-			// cancels out any variable an extension both mirrors into process.env
-			// and injects via its hook (e.g. the secretsd session token file), so
-			// hand the hook the env the child will actually receive. Pass a copy:
-			// this.#host.settings.getShellConfig().env is a cached, shared object,
-			// and a legacy hook that mutates its context.env in place (a supported
-			// pattern) would otherwise poison that cache for every later command.
-			const shellEnv =
-				options?.useUserShell === true && !abortController.signal.aborted
-					? extensionRunner
-							?.getRegisteredTool("bash")
-							?.definition.shellEnv?.({ command, cwd, env: { ...this.#host.settings.getShellConfig().env } })
-					: undefined;
-
-			let result: BashResult;
+			let result: BashResult | undefined;
 			try {
-				result = await executeBashCommand(command, {
-					onChunk,
-					signal: abortController.signal,
-					sessionKey: target.sessionId,
-					// A command still pending when its session was left must not keep a
-					// shell under that session after the transition released its shells.
-					isSessionCurrent: () => this.#host.sessionManager.getSessionId() === target.sessionId,
-					cwd,
-					timeout: clampTimeout("bash", undefined, cfgToolsMaxTimeout.get(this.#host.settings)) * 1000,
-					onMinimizedSave: originalText => this.#saveOriginalArtifact(target, originalText),
-					env: {
-						...shellEnv,
-						...sessionShellEnv({ id: target.sessionId, file: this.#host.sessionManager.getSessionFile() }),
-					},
-					useUserShell: options?.useUserShell,
-					pty: options?.pty,
-				});
+				try {
+					const extensionRunner = this.#host.extensionRunner();
+					if (extensionRunner?.hasHandlers("user_bash")) {
+						const hookResult = await extensionRunner.emitUserBash({
+							type: "user_bash",
+							command,
+							excludeFromContext,
+							cwd,
+						});
+						result = hookResult?.result;
+					}
+					if (!result) {
+						if (this.#disposed) throw new Error("Cannot execute bash after session disposal");
+
+						// The hook's adapter forwards only entries that differ from the baseline
+						// it is handed, and the child shell starts from the (cached, filtered)
+						// spawn env — NOT from live process.env. Diffing against process.env
+						// cancels out any variable an extension both mirrors into process.env
+						// and injects via its hook (e.g. the secretsd session token file), so
+						// hand the hook the env the child will actually receive. Pass a copy:
+						// this.#host.settings.getShellConfig().env is a cached, shared object,
+						// and a legacy hook that mutates its context.env in place (a supported
+						// pattern) would otherwise poison that cache for every later command.
+						const shellEnv =
+							options?.useUserShell === true && !abortController.signal.aborted
+								? extensionRunner
+										?.getRegisteredTool("bash")
+										?.definition.shellEnv?.({ command, cwd, env: { ...this.#host.settings.getShellConfig().env } })
+								: undefined;
+						const streams = this.#host.asyncJobManager() ? new PipeStreams() : undefined;
+						result = await executeBashCommand(command, {
+							onChunk,
+							onPreview: text => {
+								execution.preview = text;
+								execution.outputModified = Date.now();
+								void execution.reportProgress?.(text);
+							},
+							onStart: probe => {
+								pids = probe;
+								execution.process = {
+									command,
+									cwd,
+									pids: () => pids(),
+									streams,
+									outputModified: () => execution.outputModified,
+								};
+							},
+							streams,
+							signal: abortController.signal,
+							sessionKey: target.sessionId,
+							// A command still pending when its session was left must not keep a
+							// shell under that session after the transition released its shells.
+							isSessionCurrent: () => this.#host.sessionManager.getSessionId() === target.sessionId,
+							cwd,
+							timeout: clampTimeout("bash", undefined, cfgToolsMaxTimeout.get(this.#host.settings)) * 1000,
+							onTimeoutControl: disable => {
+								execution.disableTimeout = disable;
+							},
+							onMinimizedSave: originalText => this.#saveOriginalArtifact(target, originalText),
+							env: {
+								...shellEnv,
+								...sessionShellEnv({ id: target.sessionId, file: sessionFile }),
+							},
+							useUserShell: options?.useUserShell,
+							pty: options?.pty,
+						});
+					}
+				} finally {
+					// Completion wins before persistence awaits; a finished process cannot be promoted.
+					execution.running = false;
+					execution.disableTimeout = undefined;
+					pids = () => [];
+				}
+				if (result.cancelled) this.#cancelledSessionIds.add(target.sessionId);
+				targetTransferred = true;
+				await this.#recordResultForTarget(target, command, result, options);
 			} finally {
-				this.#abortControllers.delete(abortController);
+				if (!targetTransferred) await this.#releaseSessionTarget(target);
 			}
-			if (result.cancelled) this.#cancelledSessionIds.add(target.sessionId);
-			targetTransferred = true;
-			await this.#recordResultForTarget(target, command, result, options);
+			execution.finish({ result });
 			return result;
+		} catch (error) {
+			execution.finish({ error });
+			throw error;
 		} finally {
-			this.#abortControllers.delete(abortController);
-			if (!targetTransferred) await this.#releaseSessionTarget(target);
+			this.#executions.delete(execution);
 		}
 	}
 
@@ -182,9 +251,106 @@ export class BashRunner {
 		});
 	}
 
-	/** Cancels every running bash command. */
+	/**
+	 * Promote the current manual command without restarting it. Registration is
+	 * synchronous, so a capacity error leaves its process and foreground ownership intact.
+	 */
+	background(): string | undefined {
+		let execution: ManualBashExecution | undefined;
+		for (const run of this.#executions) {
+			if (
+				run.running &&
+				run.process &&
+				!run.jobId &&
+				!run.abortController.signal.aborted &&
+				run.target === this.#sessionTarget
+			) {
+				execution = run;
+			}
+		}
+		if (!execution?.process || this.#disposed) return undefined;
+		const manager = this.#host.asyncJobManager();
+		if (!manager) throw new Error("Background job manager unavailable for this session.");
+		const jobId = manager.register(
+			"bash",
+			formatAsyncJobLabel(execution.command),
+			async ({ jobId, signal, reportProgress }) => {
+				const abort = () => execution.abortController.abort(signal.reason);
+				signal.addEventListener("abort", abort, { once: true });
+				execution.reportProgress = reportProgress;
+				void reportProgress(execution.preview);
+				try {
+					const outcome = await execution.completion;
+					if ("error" in outcome) throw outcome.error;
+					const { result } = outcome;
+					const details: AsyncJobDetails = {
+						images: result.images,
+						meta: outputMeta()
+							.truncationFromSummary(result, { direction: "tail" })
+							.minimized(result.minimized)
+							.get(),
+						exitCode: result.exitCode,
+						cancelled: result.cancelled,
+						timedOut: result.timedOut,
+					};
+					await reportProgress(result.output, details);
+					if (result.cancelled) await drainAbortedShells(execution.target.sessionId);
+					if (result.cancelled && !result.timedOut) {
+						manager.cancel(jobId);
+						return result.output;
+					}
+					if (result.timedOut || result.exitCode !== 0) {
+						const reason = result.timedOut
+							? "Command timed out"
+							: `Command exited with code ${result.exitCode ?? "unknown"}`;
+						throw new Error(result.output ? `${result.output}\n\n${reason}` : reason);
+					}
+					return result.output;
+				} finally {
+					execution.reportProgress = undefined;
+					signal.removeEventListener("abort", abort);
+				}
+			},
+			{ foreground: true, ownerId: this.#host.ownerId(), process: execution.process },
+		);
+		if (execution.abortController.signal.aborted || execution.disableTimeout?.() === false) {
+			manager.releaseForegroundJob(jobId);
+			return undefined;
+		}
+		execution.jobId = jobId;
+		execution.disableTimeout = undefined;
+		manager.backgroundJob(jobId);
+		// bashExecution already records this output on its captured owner. Never
+		// inject a duplicate async-result or start a model turn for manual work.
+		manager.acknowledgeDeliveries([jobId]);
+		return jobId;
+	}
+
+	/** Cancels foreground commands only; managed jobs own promoted commands. */
 	abort(): void {
-		for (const abortController of this.#abortControllers) abortController.abort();
+		for (const execution of this.#executions) {
+			if (!execution.jobId) execution.abortController.abort();
+		}
+	}
+
+	/** Cancel only promoted commands owned by this runner, including unregistered SDK owners. */
+	cancelBackground(reason?: unknown): void {
+		const manager = this.#host.asyncJobManager();
+		for (const execution of this.#executions) {
+			if (!execution.jobId) continue;
+			manager?.cancel(execution.jobId);
+			execution.abortController.abort(reason);
+		}
+	}
+
+	/** Stop all manual processes before the session writer and shell resources close. */
+	beginDispose(): void {
+		this.#disposed = true;
+		for (const execution of this.#executions) execution.abortController.abort();
+	}
+
+	async drain(): Promise<void> {
+		await Promise.all([...this.#executions].map(execution => execution.completion));
 	}
 
 	/** Waits for every cancelled command's native TERM→KILL cleanup, whichever session it started under. */
@@ -192,9 +358,12 @@ export class BashRunner {
 		await Promise.all([...this.#cancelledSessionIds].map(drainAbortedShells));
 	}
 
-	/** Whether a bash command is currently running. */
+	/** Whether a foreground bash command is currently running. */
 	get isRunning(): boolean {
-		return this.#abortControllers.size > 0;
+		for (const execution of this.#executions) {
+			if (execution.running && !execution.jobId) return true;
+		}
+		return false;
 	}
 
 	/** Whether bash results are waiting for a safe persistence boundary. */

@@ -228,6 +228,8 @@ export class CommandController {
 	#forkTerminalDependencies: ForkTerminalDependencies;
 	/** The watcher serving the queued `/compact`, while one runs. */
 	#yieldCompactionWatcher: Promise<void> | undefined;
+	/** Releases the current manual shell submission without ending its execution. */
+	#backgroundBash: (() => void) | undefined;
 
 	constructor(
 		private readonly ctx: InteractiveModeContext,
@@ -2026,6 +2028,10 @@ export class CommandController {
 		}
 	}
 
+	handleBackgroundBashCommand(): void {
+		this.#backgroundBash?.();
+	}
+
 	/** Returns whether shell execution committed a cwd relocation, not whether the shell command succeeded. */
 	async #executeBashCommand(
 		command: string,
@@ -2038,64 +2044,99 @@ export class CommandController {
 			source: command,
 			excluded: excludeFromContext,
 			ptyViewport: this.#ptyViewport(),
+			backgroundKeys: this.ctx.keybindings.keysFor("app.bash.background"),
 		});
 		run.setExpanded(this.ctx.toolOutputExpanded);
 		this.ctx.bashRun = run;
 		// Provisional until the session records the run.
 		const presentation = this.ctx.presentExecRun(run, { deferred: isDeferred });
+		const session = this.ctx.session;
+		const released = Promise.withResolvers<boolean>();
 		let detachInput: (() => void) | undefined;
+		let foreground = true;
 		let finished = false;
-
-		try {
-			const result = await this.ctx.session.executeBash(command, chunk => run.appendOutput(chunk), {
-				excludeFromContext,
-				onRecorded: message => presentation.record(message),
-				useUserShell: true,
-				// User-shell zsh/fish `!` commands run on a headless PTY; raw
-				// bytes render through the run's vterm replay (color-safe).
-				pty: {
-					...this.#ptyViewport(),
-					onChunk: chunk => void run.appendPtyChunk(chunk),
-					onStdin: write => {
-						if (finished) return;
-						// A TSP field without a mode handles printable keys itself and sends
-						// `edit` packets instead of raw input. Mark it while the PTY owns
-						// the keyboard so Tern delivers those keys to the interceptor.
-						detachInput = this.#forwardKeysToPty(run, write);
-						this.ctx.composer.setKeyPassthrough(true);
-					},
-				},
-			});
-			const meta = outputMeta().truncationFromSummary(result, { direction: "tail" }).get();
-			run.setComplete(result.exitCode, result.cancelled, {
-				output: result.output,
-				truncation: meta?.truncation,
-				artifactError: meta?.artifactError,
-				minimized: result.minimized,
-				images: result.images,
-				showImages: cfgTerminalShowImages.get(this.ctx.settings),
-			});
-			try {
-				if (shouldPersistCwd) return await this.#applyBashResultCwd(result);
-			} catch (error) {
-				this.ctx.showError(
-					`Bash command completed, but OMP failed to update its working directory: ${
-						error instanceof Error ? error.message : "Unknown error"
-					}`,
-				);
-			}
-		} catch (error) {
-			run.setComplete(undefined, false);
-			this.ctx.showError(`Bash command failed: ${error instanceof Error ? error.message : "Unknown error"}`);
-		} finally {
-			finished = true;
+		let backgroundJobId: string | undefined;
+		const releaseForeground = () => {
+			if (!foreground) return;
+			foreground = false;
 			detachInput?.();
 			if (detachInput) this.ctx.composer.setKeyPassthrough(false);
+			detachInput = undefined;
 			if (this.ctx.bashRun === run) this.ctx.bashRun = undefined;
-			// The recorded run is context now (the context meter counts it), and it may have moved HEAD.
-			this.ctx.statusLine.refreshVcs();
-		}
-		return false;
+			if (this.#backgroundBash === background) this.#backgroundBash = undefined;
+		};
+		const background = () => {
+			if (!foreground || finished || this.ctx.session !== session) return;
+			try {
+				const id = session.backgroundBash();
+				if (!id) return;
+				backgroundJobId = id;
+				run.setBackground(id);
+				releaseForeground();
+				released.resolve(false);
+			} catch (error) {
+				this.ctx.showError(
+					`Cannot background Bash command: ${error instanceof Error ? error.message : "Unknown error"}`,
+				);
+			}
+		};
+		this.#backgroundBash = background;
+		// The managed job owns the same execution after promotion. Only its foreground
+		// submission stops waiting; output, recording and completion keep their owner.
+		const completion = (async (): Promise<boolean> => {
+			try {
+				const result = await session.executeBash(command, chunk => run.appendOutput(chunk), {
+					excludeFromContext,
+					onRecorded: message => presentation.record(message),
+					useUserShell: true,
+					// User-shell zsh/fish `!` commands run on a headless PTY; raw
+					// bytes render through the run's vterm replay (color-safe).
+					pty: {
+						...this.#ptyViewport(),
+						onChunk: chunk => void run.appendPtyChunk(chunk),
+						onStdin: write => {
+							if (!foreground || finished) return;
+							// TSP must deliver printable keys to the interceptor while
+							// the foreground PTY owns the keyboard, not as edit packets.
+							detachInput?.();
+							detachInput = this.#forwardKeysToPty(run, write);
+							this.ctx.composer.setKeyPassthrough(true);
+						},
+					},
+				});
+				finished = true;
+				const meta = outputMeta().truncationFromSummary(result, { direction: "tail" }).get();
+				run.setComplete(result.exitCode, result.cancelled, {
+					output: result.output,
+					truncation: meta?.truncation,
+					artifactError: meta?.artifactError,
+					minimized: result.minimized,
+					images: result.images,
+					showImages: cfgTerminalShowImages.get(this.ctx.settings),
+				});
+				try {
+					// A detached command must not relocate a newer foreground session.
+					if (shouldPersistCwd && !backgroundJobId) return await this.#applyBashResultCwd(result);
+				} catch (error) {
+					this.ctx.showError(
+						`Bash command completed, but OMP failed to update its working directory: ${
+							error instanceof Error ? error.message : "Unknown error"
+						}`,
+					);
+				}
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "Unknown error";
+				run.setError(message);
+				this.ctx.showError(`Bash command failed: ${message}`);
+			} finally {
+				finished = true;
+				releaseForeground();
+				// Recording may have moved HEAD, even after the composer was released.
+				this.ctx.statusLine.refreshVcs();
+			}
+			return false;
+		})();
+		return Promise.race([completion, released.promise]);
 	}
 
 	/** The PTY size of a `!` run: its frame's inner area on the current terminal. */
@@ -2118,7 +2159,11 @@ export class CommandController {
 				return true;
 			}
 			if (event.type !== "key") return false;
-			if (this.ctx.keybindings.matches(event.key, "app.interrupt")) return false;
+			if (
+				this.ctx.keybindings.matches(event.key, "app.interrupt") ||
+				this.ctx.keybindings.matches(event.key, "app.bash.background")
+			)
+				return false;
 			const bytes = run.ptyInput(event.key);
 			if (bytes) write(bytes);
 			return true;

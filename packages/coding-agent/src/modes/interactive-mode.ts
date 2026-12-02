@@ -4226,6 +4226,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			} finally {
 				transcript.setInsertionPoint(undefined);
 			}
+			this.restorePendingExecRuns();
 		});
 		// `renderSessionContext` clears `pendingTools`: restore the in-flight entries so deltas route into them.
 		for (const [id, tool] of livePendingTools) this.pendingTools.set(id, tool);
@@ -7346,6 +7347,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#presenter.clearPendingExecRuns();
 	}
 
+	restorePendingExecRuns(): void {
+		this.#presenter.restorePendingExecRuns(this.transcriptBlocks);
+	}
+
 	isKnownSlashCommand(text: string): boolean {
 		return this.#uiHelpers.isKnownSlashCommand(text);
 	}
@@ -7748,6 +7753,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	handleBashCommand(command: string, excludeFromContext?: boolean): Promise<void> {
 		return this.#commandController.handleBashCommand(command, excludeFromContext);
+	}
+
+	handleBackgroundBashCommand(): void {
+		this.#commandController.handleBackgroundBashCommand();
 	}
 
 	handlePythonCommand(code: string, excludeFromContext?: boolean): Promise<void> {

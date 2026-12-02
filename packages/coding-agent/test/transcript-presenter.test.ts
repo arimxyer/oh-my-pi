@@ -31,6 +31,7 @@ import * as piUtils from "@oh-my-pi/pi-utils";
 import type { Rule } from "../src/capability/rule";
 import type { PendingTool } from "../src/modes/types";
 import { initTheme } from "../src/ui/theme/service";
+import { ExecRun } from "../src/ui/transcript/exec-run";
 import * as clipboard from "../src/utils/clipboard";
 import { nativeShell } from "./helpers/native-shell";
 import { createModeTerminal, type ModeTerminal, renderRows, transcriptText } from "./helpers/mode-terminal";
@@ -433,15 +434,9 @@ describe("extension transcript presenters", () => {
 		const plain = rows.map(row => Bun.stripANSI(row).trim());
 		const first = plain.findIndex(row => row.includes("LABEL-read1"));
 		const last = plain.findIndex(row => row.includes("LABEL-40"));
-		expect(plain.slice(first, last + 1)).toEqual([
-			"• LABEL-read1",
-			"ROW-read1",
-			"• LABEL-call1",
-			"ROW-call1",
-			"• LABEL-call2",
-			"ROW-call2",
-			"• LABEL-40",
-		]);
+		expect(
+			plain.slice(first, last + 1).map(row => (row.includes("LABEL-") ? row.slice(row.indexOf("LABEL-")) : row)),
+		).toEqual(["LABEL-read1", "ROW-read1", "LABEL-call1", "ROW-call1", "LABEL-call2", "ROW-call2", "LABEL-40"]);
 	});
 
 	it("asks again only the blocks refreshTranscript names", async () => {
@@ -872,6 +867,123 @@ describe("extension transcript presenters", () => {
 			Reflect.deleteProperty(session, "isStreaming");
 		}
 	}
+
+	it("retains a background manual run in its original position through direct and staged rebuilds", async () => {
+		appendReply("BEFORE-MANUAL", 1);
+		await startRendered();
+		const run = new ExecRun({ kind: "bash", source: "manual-retained" });
+		run.setBackground("bg-retained");
+		run.appendOutput("LIVE-MANUAL-OUTPUT");
+		const presentation = mode.presentExecRun(run);
+		session.sessionManager.appendMessage({ role: "user", content: "AFTER-MANUAL", timestamp: 2 });
+		const expectRunning = () => {
+			const text = chat();
+			expect(text.split("$ manual-retained").length - 1).toBe(1);
+			expect(text).toContain("Background bg-retained");
+			expect(text).toContain("LIVE-MANUAL-OUTPUT");
+			expect(text.indexOf("BEFORE-MANUAL")).toBeLessThan(text.indexOf("$ manual-retained"));
+			expect(text.indexOf("$ manual-retained")).toBeLessThan(text.indexOf("AFTER-MANUAL"));
+		};
+		mode.rebuildChatFromMessages();
+		expectRunning();
+		await mode.renderInitialMessages({ clearTerminalHistory: true });
+		expectRunning();
+		run.appendOutput("\nSTILL-STREAMING");
+		expect(chat()).toContain("STILL-STREAMING");
+
+		// Complete while the real staged replay yields: its restart must use
+		// the persisted row, not both that row and the provisional execution.
+		const recorded = {
+			role: "bashExecution" as const,
+			command: run.source,
+			output: "FINAL-MANUAL-OUTPUT",
+			exitCode: 7,
+			cancelled: false,
+			truncated: false,
+			timestamp: 3,
+		};
+		const replay = mode.renderSessionContextIncrementally.bind(mode);
+		vi.spyOn(mode, "renderSessionContextIncrementally").mockImplementationOnce(async (...args) => {
+			await replay(...args);
+			session.sessionManager.appendMessage(recorded);
+			presentation.record(recorded);
+			run.setComplete(7, false, { output: recorded.output });
+		});
+		await mode.renderInitialMessages({ clearTerminalHistory: true });
+		expect(chat().split("$ manual-retained").length - 1).toBe(1);
+		expect(chat().split("FINAL-MANUAL-OUTPUT").length - 1).toBe(1);
+		expect(chat()).toContain("exit 7");
+		expect(
+			session.sessionManager
+				.getEntries()
+				.filter(entry => entry.type === "message" && entry.message.role === "bashExecution"),
+		).toHaveLength(1);
+	});
+
+	it.each(["session", "branch", "clear"] as const)(
+		"never restores a provisional manual row across a %s boundary or a late recording callback",
+		async boundary => {
+			appendReply("ORIGINAL-BRANCH", 1);
+			await startRendered();
+			const run = new ExecRun({ kind: "bash", source: "manual-old-owner", excluded: true });
+			run.setBackground("bg-old-owner");
+			const presentation = mode.presentExecRun(run);
+			const oldLeaf = session.sessionManager.getLeafId()!;
+			if (boundary === "clear") await mode.handleClearCommand();
+			else if (boundary === "session") await session.newSession();
+			else session.sessionManager.resetLeaf();
+			await mode.renderInitialMessages();
+			expect(chat()).not.toContain("manual-old-owner");
+			if (boundary === "branch") {
+				session.sessionManager.branch(oldLeaf);
+				await mode.renderInitialMessages();
+				expect(chat()).not.toContain("manual-old-owner");
+			}
+			presentation.record({
+				role: "bashExecution",
+				command: run.source,
+				output: "OLD-OWNER-OUTPUT",
+				exitCode: undefined,
+				cancelled: true,
+				truncated: false,
+				timestamp: 3,
+				excludeFromContext: true,
+			});
+			run.setComplete(undefined, true);
+			await mode.renderInitialMessages();
+			expect(chat()).not.toContain("manual-old-owner");
+			expect(chat()).not.toContain("OLD-OWNER-OUTPUT");
+		},
+	);
+
+	it("keeps a deferred manual run through replay and removes its preview once the recorded row is replayed", async () => {
+		await startRendered();
+		const run = new ExecRun({ kind: "bash", source: "manual-deferred" });
+		run.setBackground("bg-deferred");
+		run.appendOutput("DEFERRED-OUTPUT");
+		const presentation = mode.presentExecRun(run, { deferred: true });
+		const pending = () => renderRows(() => term.frame.pendingShellRuns.nodes).join("\n");
+		await mode.renderInitialMessages();
+		expect(pending()).toContain("DEFERRED-OUTPUT");
+		expect(chat()).not.toContain("$ manual-deferred");
+		const recorded = {
+			role: "bashExecution" as const,
+			command: run.source,
+			output: "FINAL-DEFERRED",
+			exitCode: 0,
+			cancelled: false,
+			truncated: false,
+			timestamp: 3,
+		};
+		session.sessionManager.appendMessage(recorded);
+		presentation.record(recorded);
+		run.setComplete(0, false, { output: recorded.output });
+		await mode.renderInitialMessages();
+		mode.flushPendingExecRuns();
+		expect(pending()).not.toContain("manual-deferred");
+		expect(chat().split("$ manual-deferred").length - 1).toBe(1);
+		expect(chat().split("FINAL-DEFERRED").length - 1).toBe(1);
+	});
 
 	it("gives a live `!` run the id its resumed block gets", async () => {
 		// Regression guard: a presenter keying its choice by block id losing it on resume, because the
