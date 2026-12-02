@@ -3,7 +3,7 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { MemoryTerm } from "../../tools/memory";
-import { expandHint, standaloneErrorRows } from "./frame";
+import { expandHint, standaloneErrorRows, statusGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 
 /** Retained memories listed while collapsed. */
@@ -18,11 +18,7 @@ function paintMemory(node: UiNode, cx: PaintContext): Block {
 	const theme = cx.theme;
 	if (term.error !== undefined) return { rows: standaloneErrorRows(cx, term.error) };
 	const expanded = props.collapsed === false;
-	const glyph = !term.result
-		? theme.fg("muted", theme.symbols.symbol("status.pending"))
-		: props.tone === "warning"
-			? theme.fg("warning", theme.symbols.symbol("status.warning"))
-			: theme.fg("accent", theme.symbols.symbol("tool.memory"));
+	const glyph = statusGlyph(node, cx);
 	let head = `${glyph} ${theme.fg("accent", term.title)}`;
 	if (term.query) head += `: ${theme.fg("muted", truncate(term.query, QUERY_CHARS))}`;
 	if (term.outcome) head += ` ${theme.fg("dim", term.outcome)}`;

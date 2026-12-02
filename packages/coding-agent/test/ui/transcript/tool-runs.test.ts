@@ -294,7 +294,7 @@ describe("grouped thinking and tools", () => {
 			const toolRow = rows.find(line => /^[├└]─\s+▸/.test(line) && line.includes("echo one"))!;
 			expect(thoughtRow.indexOf("▸")).toBe(5);
 			expect(toolRow.indexOf("▸")).toBe(5);
-			expect(rows.filter(line => line.includes("▸ Thought"))).toHaveLength(2);
+			expect(rows.filter(line => /▸.*Thought/.test(line))).toHaveLength(2);
 			const row = rows.findIndex(line => line.includes("Thought for 6s"));
 			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 			expect(term.screen().join("\n")).toContain("one");
@@ -351,7 +351,7 @@ describe("grouped thinking and tools", () => {
 				/first-thought[\s\S]*first-output[\s\S]*second-thought[\s\S]*second-output[\s\S]*final-thought/,
 			);
 			expect(screen()).not.toContain("separate-output");
-			click("▾ Thought");
+			click("Thought");
 			expect(screen()).not.toContain("first-thought");
 			expect(screen()).toContain("second-thought");
 			click("▾ 3 thinking blocks");

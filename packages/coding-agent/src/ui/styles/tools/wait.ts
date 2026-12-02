@@ -39,6 +39,7 @@ import {
 } from "../../tools/wait";
 import { styledModelBadge } from "./agent-common";
 import { spinnerGlyph, statusIcon, statusLine } from "./frame";
+import { activityLead } from "../activity-marker";
 import { jobTileRows } from "./jobs/widget";
 import { defineToolLook, toolProps } from "./look";
 
@@ -323,9 +324,10 @@ function jobsRows(paint: WaitPaint, term: WaitTermJobs, runMeta: readonly string
 	if (agents.length > 0 && jobs.length > 0)
 		meta.push(theme.fg("accent", `${agents.length} agent${agents.length === 1 ? "" : "s"}`));
 	meta.push(...runMeta);
-	const glyph = statusIcon(
+	const glyph = activityLead(
 		cx,
-		counts.failed > 0 ? "warning" : counts.running > 0 || agents.length > 0 ? "info" : "success",
+		"execution",
+		counts.failed > 0 ? "error" : counts.running > 0 || agents.length > 0 ? "running" : "success",
 	);
 	const header = statusLine(theme, { glyph, title: waitTitle(jobs, agents), meta });
 	const rootMeta = term.meta;
@@ -363,13 +365,13 @@ function paintWait(node: UiNode, cx: PaintContext): Block {
 	const reports = run ? runRows(cx, run, expanded) : [];
 	const line = (glyph: string, meta: string[] = []): string =>
 		truncate(statusLine(theme, { glyph, title: "Wait", meta: [...meta, ...runMeta] }), width);
-	if (!wait) return { rows: [line(statusIcon(cx, "pending")), ...reports] };
-	if (wait.kind === "run") return { rows: [line(statusIcon(cx, "info")), ...reports] };
-	if (wait.kind === "interrupted") return { rows: [line(statusIcon(cx, "info"), ["interrupted by message"])] };
+	if (!wait) return { rows: [line(activityLead(cx, "execution", "pending")), ...reports] };
+	if (wait.kind === "run") return { rows: [line(activityLead(cx, "execution", "running")), ...reports] };
+	if (wait.kind === "interrupted") return { rows: [line(activityLead(cx, "execution", "interrupted"), ["interrupted by message"])] };
 	if (wait.kind === "empty")
 		return {
 			rows: [
-				line(statusIcon(cx, "warning")),
+				line(activityLead(cx, "execution", "warning")),
 				...reports,
 				truncate(`${statusIcon(cx, "warning")} ${theme.fg("muted", replaceTabs(wait.text))}`, width),
 			],

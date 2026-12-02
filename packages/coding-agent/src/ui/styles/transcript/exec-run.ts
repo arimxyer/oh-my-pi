@@ -11,7 +11,6 @@
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { spinnerIndex } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
 import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
@@ -22,6 +21,7 @@ import type { ExecRunTerm } from "../../transcript/exec-run";
 import { imageLink } from "../tools/file-common";
 import { paintTranscriptImage } from "../image";
 import { toolProps } from "../tools/look";
+import { activityLead, activityState } from "../activity-marker";
 
 /** Output rows a collapsed run shows. */
 const PREVIEW_ROWS = 20;
@@ -48,7 +48,14 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	const color = term.color;
 	const expanded = props.collapsed === false;
 	const running = props.status === "running";
-	const rows = [rule(theme, color, width)];
+	const rows = [
+		rule(
+			theme,
+			color,
+			width,
+			`${activityLead(cx, "execution", activityState(props.status))} ${theme.fg("muted", "You")}`,
+		),
+	];
 	const hits: Hit[] = [];
 	const source = props.command ?? "";
 	if (term.kind === "bash") rows.push(...padded(theme.fg(color, `\x1b[1m$ ${source}\x1b[22m`)));
@@ -86,11 +93,9 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	}
 	let label: string | undefined;
 	if (running) {
-		const frames = theme.symbols.spinnerFrames;
-		const frame = frames[spinnerIndex(cx, frames.length)]!;
 		const interrupt = keyLabel(theme, appInterruptKeys()[0] ?? "escape");
-		label = `${theme.fg(color, frame)} ${theme.fg("muted", `Running… (${interrupt} to cancel)`)}`;
-	} else if (props.status === "cancelled") label = theme.fg("warning", "cancelled");
+		label = theme.fg("muted", `Running… (${interrupt} to cancel)`);
+	} else if (props.status === "cancelled") label = theme.fg("muted", "Cancelled");
 	else if (props.status === "error") label = theme.fg("error", `exit ${props.exit}`);
 	rows.push(rule(theme, color, width, label));
 	return { rows, ...(hits.length > 0 ? { hits } : {}) };

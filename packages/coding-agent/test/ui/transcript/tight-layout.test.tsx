@@ -5,6 +5,7 @@ import { createRoot } from "@oh-my-pi/pi-tui";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { bindEffects } from "../../../src/config/registry";
 import { Settings } from "../../../src/config/settings";
@@ -61,6 +62,12 @@ function plainRows(rows: readonly string[]): string[] {
 	return rows.map(row => stripEscapes(row).trimEnd());
 }
 
+/** The three-cell marker slot, not its centered glyph, aligns with the prose inset. */
+function markerInset(rows: readonly string[], label: string): number {
+	const row = plainRows(rows).find(row => row.includes(label))!;
+	return visibleWidth(row.slice(0, row.indexOf(label))) - 4;
+}
+
 test("assistant prose, search and read share a left edge in both layouts, without moving the user bubble", () => {
 	const settings = layoutSettings();
 	createRoot(dispose => {
@@ -82,14 +89,14 @@ test("assistant prose, search and read share a left edge in both layouts, withou
 			const native = describeTree(assistant, env);
 
 			expect(plainRows(off.assistant)).toEqual([" 1234", " 5678"]);
-			expect(plainRows(off.search).find(row => row.includes("Glob"))).toMatch(/^ \S/);
-			expect(plainRows(off.read).find(row => row.includes("Read"))).toMatch(/^ \S/);
+			expect(markerInset(off.search, "Glob")).toBe(1);
+			expect(markerInset(off.read, "Read")).toBe(1);
 			expect(plainRows(off.user)).toContain(" 1234");
 
 			cfgTuiTight.override(settings, true);
 			expect(plainRows(assistantRows())).toEqual([TEXT]);
-			expect(plainRows(searchRows()).find(row => row.includes("Glob"))).toMatch(/^\S/);
-			expect(plainRows(readRows()).find(row => row.includes("Read"))).toMatch(/^\S/);
+			expect(markerInset(searchRows(), "Glob")).toBe(0);
+			expect(markerInset(readRows(), "Read")).toBe(0);
 			expect(userRows()).toEqual(off.user);
 			expect(describeTree(assistant, env)).toEqual(native);
 

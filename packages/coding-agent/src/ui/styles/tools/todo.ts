@@ -25,7 +25,7 @@ import {
 	TODO_STRIKE_REVEAL_FRAMES,
 	TODO_STRIKE_TOTAL_FRAMES,
 } from "../../../tools/details/todo";
-import { nodePlain, stillMark } from "./agent-common";
+import { liveMark, nodePlain } from "./agent-common";
 import { frameRows } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 
@@ -187,9 +187,9 @@ function paintTodo(node: UiNode, cx: PaintContext): Block {
 	const term = (props.term ?? {}) as TodoTerm;
 	if (term.ops)
 		return {
-			rows: statusLine(theme, stillMark(theme, props), "Todo", term.ops, width),
+			rows: statusLine(theme, liveMark(cx, props), "Todo", term.ops, width),
 		};
-	const glyph = theme.fg("accent", theme.symbols.symbol("tool.todo"));
+	const glyph = liveMark(cx, props);
 	if (!checklist) {
 		const note = children[0] ? `\n  ${theme.fg("dim", nodePlain(children[0]))}` : "";
 		return { rows: statusLine(theme, glyph, "Todo", ["0 tasks"], width, note) };

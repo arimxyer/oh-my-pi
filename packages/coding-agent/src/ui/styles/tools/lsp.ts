@@ -13,7 +13,7 @@ import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { countNewlines } from "@oh-my-pi/pi-utils";
 import type { LspDiagnostic, LspLocationFile, LspTerm } from "../../tools/lsp";
-import { expandHint, hangingWrap, spinnerGlyph } from "./frame";
+import { expandHint, hangingWrap, statusGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 import { moreItem, pathText, type TreeItem, treeRows } from "./search";
 
@@ -64,13 +64,7 @@ function paintLsp(node: UiNode, cx: PaintContext): Block {
 	const term = (props.term ?? { look: "lsp", description: "" }) as LspTerm;
 	const theme = cx.theme;
 	const expanded = props.collapsed === false;
-	let glyph: string;
-	if (!term.result) glyph = theme.fg("muted", theme.symbols.symbol("status.pending"));
-	else if (props.status === "running") glyph = spinnerGlyph(cx);
-	else if (term.error !== undefined || props.tone === "error")
-		glyph = theme.fg("error", theme.symbols.symbol("status.error"));
-	else if (term.empty || props.tone === "warning") glyph = theme.fg("warning", theme.symbols.symbol("status.warning"));
-	else glyph = theme.fg("accent", theme.symbols.symbol("tool.lsp"));
+	const glyph = statusGlyph(node, cx);
 	let head = `${glyph} ${theme.fg("accent", "LSP")}: ${theme.fg("muted", replaceTabs(term.description ?? ""))}`;
 	if (term.newName !== undefined) head += ` ${theme.fg("dim", `new:${replaceTabs(term.newName)}`)}`;
 	if (term.facts && term.facts.length > 0) head += ` ${theme.fg("dim", term.facts.join(" · "))}`;

@@ -8,6 +8,7 @@ import { formatAge } from "@oh-my-pi/pi-utils";
 import type { TspElapsedProps, TspSpan } from "@oh-my-pi/pi-wire";
 import { type IrcMessage, ircTitle } from "../../tools/irc";
 import { expandHint } from "./frame";
+import { activityMarker } from "../activity-marker";
 
 /** Body lines a collapsed card shows. */
 const COLLAPSED_LINES = 3;
@@ -61,7 +62,7 @@ function paintIrcCard(node: UiNode, cx: PaintContext): Block {
 		meta.push(formatAge(Math.max(1, Math.round(ms / 1000))));
 	}
 	const title = props.term?.message ? ircTitle(props.term.message, theme) : (head[0]?.t ?? "");
-	let line = `${marker(theme, props.collapsible, props.collapsed)}${theme.fg("accent", theme.symbols.symbol("tool.irc"))} ${theme.fg("accent", title)}`;
+	let line = `${activityMarker(cx, "message", "info")} ${marker(theme, props.collapsible, props.collapsed)}${theme.fg("accent", title)}`;
 	if (meta.length > 0) line += ` ${theme.fg("dim", meta.join(" · "))}`;
 	const rows = [line];
 	const md = children.find(child => child.kind === "md");

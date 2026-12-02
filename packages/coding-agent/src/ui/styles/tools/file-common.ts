@@ -116,6 +116,7 @@ export function diagnosticsRows(
 	expanded: boolean,
 	langIcon: (filePath: string) => string,
 	title = "Diagnostics",
+	lead?: string,
 ): string[] {
 	if (diag.messages.length === 0) return [];
 	const tree = theme.symbols;
@@ -135,9 +136,11 @@ export function diagnosticsRows(
 		byFile.set(parsed.filePath, list);
 	}
 	for (const list of byFile.values()) list.sort((a, b) => diagnosticOrder(a, b) || a.message.localeCompare(b.message));
-	const icon = diag.errored
-		? theme.fg("error", tree.symbol("status.error"))
-		: theme.fg("warning", tree.symbol("status.warning"));
+	const icon =
+		lead ??
+		(diag.errored
+			? theme.fg("error", tree.symbol("status.error"))
+			: theme.fg("warning", tree.symbol("status.warning")));
 	const summary = diag.summary.replaceAll("\t", "   ");
 	const rows = [`${icon} ${theme.fg("toolTitle", title)}${summary ? ` ${theme.fg("dim", `(${summary})`)}` : ""}`];
 	const max = expanded ? diag.messages.length : COLLAPSED_DIAGNOSTICS;

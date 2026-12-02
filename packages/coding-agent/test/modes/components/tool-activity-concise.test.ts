@@ -64,7 +64,6 @@ const text = (ctx: InteractiveModeContext) => renderTranscript(ctx).join("\n");
 /** The transcript rows that mention `needle`. */
 const rowsWith = (ctx: InteractiveModeContext, needle: string) =>
 	renderTranscript(ctx).filter(row => row.includes(needle));
-const glyph = (status: "running" | "success" | "error") => testTheme.symbols.symbol(`status.${status}`);
 
 async function send(controller: EventController, event: unknown): Promise<void> {
 	await controller.handleEvent(event as AgentSessionEvent);
@@ -128,8 +127,8 @@ describe("concise tool activity", () => {
 		await start(controller, listCall);
 		const running = rowsWith(ctx, "Listing files");
 		expect(running).toHaveLength(1);
-		expect(running[0]).toMatch(/^\d\d:\d\d:\d\d /);
-		expect(running[0]).toContain(`${glyph("running")} bash Listing files`);
+		expect(running[0]).toMatch(/\d\d:\d\d:\d\d /);
+		expect(running[0]).toContain("bash Listing files");
 		expect(running[0]).toMatch(/ 0s$/);
 
 		await end(controller, listCall, LIST_OUTPUT);
@@ -138,12 +137,11 @@ describe("concise tool activity", () => {
 		await start(controller, testCall);
 		await end(controller, testCall, `3 pass\n1 fail\n\n${FAILURE}\n`, true);
 
-		expect(rowsWith(ctx, "Listing files")[0]).toContain(`${glyph("success")} bash Listing files`);
-		expect(rowsWith(ctx, "src/a.ts")).toEqual([expect.stringContaining(`${glyph("success")} read src/a.ts`)]);
-		// The failure stays readable on its row: the error glyph and the last line it reported.
-		expect(rowsWith(ctx, "Running tests")).toEqual([
-			expect.stringContaining(`${glyph("error")} bash Running tests — ${FAILURE}`),
-		]);
+		expect(rowsWith(ctx, "Listing files")[0]).toContain("bash Listing files");
+		expect(rowsWith(ctx, "src/a.ts")).toEqual([expect.stringContaining("read src/a.ts")]);
+		// Failure remains readable without relying on color or a status-only glyph.
+		expect(rowsWith(ctx, "Running tests")).toEqual([expect.stringContaining(`bash Running tests — ${FAILURE}`)]);
+		expect(rowsWith(ctx, "Running tests")[0]).toContain("Failed");
 		const settled = text(ctx);
 		for (const hidden of [LIST_OUTPUT, FILE_CONTENT, HEREDOC_BODY, "bun test", "3 pass"])
 			expect(settled).not.toContain(hidden);
@@ -195,10 +193,10 @@ describe("concise tool activity", () => {
 
 		const concise = render("concise");
 		expect(rowsWith(concise, "Listing files")).toEqual([
-			`${activityClock(at)} ${glyph("success")} bash Listing files`,
+			expect.stringContaining(`${activityClock(at)} bash Listing files`),
 		]);
 		expect(rowsWith(concise, "src/a.ts")).toEqual([
-			`${activityClock(at + 60_005)} ${glyph("success")} read src/a.ts`,
+			expect.stringContaining(`${activityClock(at + 60_005)} read src/a.ts`),
 		]);
 		expect(text(concise)).not.toContain(LIST_OUTPUT);
 

@@ -7,6 +7,7 @@ import { fillRow, termOf } from "./fill";
 import { fileLink } from "../tools/file-common";
 import { bubbleMarkdown, glowKeywords } from "./user";
 import type { GlowingKeyword } from "../../composer/magic-keywords";
+import { activityMarker } from "../activity-marker";
 
 interface SkillTerm {
 	label: string;
@@ -37,7 +38,7 @@ function paintSkill(node: UiNode, cx: PaintContext): Block {
 		term.path,
 		1,
 	);
-	const header = term.lines ? `${pill}  ${theme.fg("muted", term.lines)}` : pill;
+	const header = `${activityMarker(cx, "history", "muted")} ${term.lines ? `${pill}  ${theme.fg("muted", term.lines)}` : pill}`;
 	const content: string[] = [...wrap(header, inner)];
 	const paintProse = term.draft ? glowKeywords(cx, term.draft, term.keywords ?? [], term.chips ?? []) : undefined;
 	if (term.leading && term.draft)

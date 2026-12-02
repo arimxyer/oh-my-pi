@@ -147,7 +147,13 @@ export function FleetReceipt(props: { readonly details: Receipt }): JSXNode {
 			aria={receiptText(details).replace("\n", ", ")}
 		>
 			<row key="head" role="omp.fleet.receipt.head" gap="xs" align="baseline">
-				<text key="glyph" role="omp.fleet.receipt.glyph" text={TRAY_GLYPHS[details.status]} wrap="none" />
+				<text
+					key="glyph"
+					role="omp.fleet.receipt.glyph"
+					text={TRAY_GLYPHS[details.status]}
+					term={{ status: details.status }}
+					wrap="none"
+				/>
 				<text key="name" role="omp.fleet.receipt.name" text={details.name} wrap="none" />
 				<text key="verb" role="omp.fleet.receipt.verb" text={RECEIPT_VERBS[details.status]} wrap="none" />
 				{meta !== "" && (

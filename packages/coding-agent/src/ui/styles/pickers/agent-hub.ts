@@ -212,7 +212,8 @@ function glyphText(theme: Theme, glyph: HubGlyph | undefined): string {
  * inspector's rows, and the transcript's tool calls under `display.toolActivity: concise`.
  */
 export function recentActivityRow(theme: Theme, line: HubRecentLine, width: number): string {
-	const prefix = `${theme.fg("dim", line.clock)} ${glyphText(theme, line.glyph)} ${theme.fg("muted", oneLine(line.title, width))} `;
+	const glyph = glyphText(theme, line.glyph);
+	const prefix = `${theme.fg("dim", line.clock)} ${glyph ? `${glyph} ` : ""}${theme.fg("muted", oneLine(line.title, width))} `;
 	return `${prefix}${oneLine(line.summary, Math.max(1, width - visibleWidth(prefix)))}`;
 }
 

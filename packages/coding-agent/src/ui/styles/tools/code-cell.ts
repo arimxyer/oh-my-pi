@@ -9,7 +9,8 @@ import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { highlightCode } from "@oh-my-pi/pi-tui/text/highlight";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
-import { expandHint, frameInner, frameRows, hangingWrap, statusIcon } from "./frame";
+import { expandHint, frameInner, frameRows, hangingWrap } from "./frame";
+import { activityLead, activityState } from "../activity-marker";
 
 /** A cell's state. */
 export type CellStatus = "pending" | "running" | "warning" | "complete" | "error";
@@ -65,23 +66,7 @@ export function cellHead(cx: PaintContext, cell: Omit<CodeCell, "code" | "expand
 			: theme.fg("muted", theme.symbols.langIcon(cell.language));
 		if (icon) parts.push(icon);
 	}
-	if (cell.status) {
-		const icon = statusIcon(
-			cx,
-			cell.status === "complete"
-				? "success"
-				: cell.status === "error"
-					? "error"
-					: cell.status === "warning"
-						? "warning"
-						: cell.status === "running"
-							? "running"
-							: "pending",
-		);
-		parts.push(
-			cell.status === "pending" || cell.status === "running" ? `${icon} ${theme.fg("muted", cell.status)}` : icon,
-		);
-	}
+	if (cell.status) parts.unshift(activityLead(cx, "execution", activityState(cell.status)));
 	if (cell.index !== undefined && cell.total !== undefined && cell.total > 1)
 		parts.push(theme.fg("accent", `[${cell.index + 1}/${cell.total}]`));
 	if (cell.title) parts.push(theme.fg("toolTitle", cell.title));

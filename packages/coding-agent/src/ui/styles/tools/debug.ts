@@ -3,7 +3,7 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { replaceTabs, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { DebugTerm } from "../../tools/debug";
-import { expandHint, type FrameSection, frameRows, spinnerGlyph } from "./frame";
+import { expandHint, type FrameSection, frameRows, statusGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 
 /** Output lines shown collapsed / expanded. */
@@ -16,18 +16,13 @@ function paintDebug(node: UiNode, cx: PaintContext): Block {
 	if (!term) return { rows: [] };
 	const theme = cx.theme;
 	if (!term.result) {
-		const glyph = theme.fg("muted", theme.symbols.symbol("status.pending"));
+		const glyph = statusGlyph(node, cx);
 		return {
 			rows: wrap(`${glyph} ${theme.fg("accent", "Debug")}: ${theme.fg("muted", term.description)}`, cx.width),
 		};
 	}
 	const failed = props.tone === "error";
-	const glyph =
-		props.status === "running"
-			? spinnerGlyph(cx)
-			: failed
-				? theme.fg("error", theme.symbols.symbol("status.error"))
-				: theme.fg("accent", theme.symbols.symbol("tool.debug"));
+	const glyph = statusGlyph(node, cx);
 	const sections: FrameSection[] = [];
 	if (term.session && term.session.length > 0) {
 		sections.push({

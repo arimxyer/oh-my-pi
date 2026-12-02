@@ -52,11 +52,8 @@ import { paintTranscriptImage } from "../image";
 import { imageLink } from "../tools/file-common";
 import type { HeadlineProgress } from "../../transcript/messages/assistant-message";
 import type { RequestRow, RequestTerm } from "../../transcript/messages/request-line";
+import { activityMarker } from "../activity-marker";
 
-/** Facets of the hidden-thinking pulse. */
-const PULSE_FRAMES = ["✻", "✼", "❉", "❊", "✺", "✹", "✸", "✶"] as const;
-/** Mean dwell of a pulse frame (ms). */
-const PULSE_FRAME_MS = 150;
 /** Most idle dots after a live thought's last headline. */
 const HEADLINE_DOTS = 3;
 /** Time between headlines until a thought has shown its own (ms): the mean measured over real sessions. */
@@ -233,8 +230,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 
 function pulseRow(cx: PaintContext, dots: { tokens: number; rate: number }): string {
 	const theme = cx.theme;
-	const frame = cx.reduceMotion ? 0 : Math.floor(cx.now() / PULSE_FRAME_MS) % PULSE_FRAMES.length;
-	let row = `${" ".repeat(terminalPaddingX())}${theme.fg("thinkingText", PULSE_FRAMES[frame]!)}${theme.fg("muted", " Thinking")}`;
+	let row = `${" ".repeat(terminalPaddingX())}${activityMarker(cx, "thinking", "running")}${theme.fg("muted", " Thinking")}`;
 	if (dots.rate >= 0.05) {
 		const rate = Math.min(SPEED_MAX, dots.rate);
 		if (dots.tokens > 0) row += theme.fg("dim", ` · ${formatNumber(dots.tokens)}`);
@@ -284,8 +280,27 @@ function paintThinking(node: UiNode, cx: PaintContext): Block {
 	if (term.hidden) return { rows: [] };
 	const section = propsOf<{ collapsed?: boolean }>(node);
 	const head = node.children()[0];
-	const header = head ? cx.paint(head, cx.width).rows.join(" ").trim() : "Thought";
-	const rows = [truncate(`  ${cx.theme.fg("muted", `${section.collapsed ? "▸" : "▾"} ${header}`)}`, cx.width)];
+	const header = head
+		? head.kind === "row"
+			? head
+					.children()
+					.filter(child => child.kind !== "spinner")
+					.map(child => cx.paint(child, cx.width).rows.join(" "))
+					.join(" ")
+					.trim()
+			: cx.paint(head, cx.width).rows.join(" ").trim()
+		: "Thought";
+	const marker = activityMarker(
+		cx,
+		"thinking",
+		propsOf<{ role?: string }>(node).role === "omp.thinking.live" ? "running" : "muted",
+	);
+	const rows = [
+		truncate(
+			`  ${cx.theme.fg("muted", section.collapsed ? "▸" : "▾")} ${marker} ${cx.theme.fg("muted", header)}`,
+			cx.width,
+		),
+	];
 	let stable = 0;
 	if (!section.collapsed) {
 		const body = node.children().find(child => child.kind === "md");
@@ -299,7 +314,7 @@ function paintThinking(node: UiNode, cx: PaintContext): Block {
 	return {
 		rows,
 		...(stable > 0 ? { stable } : {}),
-		hits: [{ row: 0, col: 2, width: Math.max(1, cx.width - 2), height: 1, node, toggle: true }],
+		hits: [{ row: 0, col: 0, width: Math.max(1, cx.width), height: 1, node, toggle: true }],
 	};
 }
 
