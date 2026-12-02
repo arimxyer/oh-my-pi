@@ -4,8 +4,19 @@
  * Visible reply text, prompts and other blocks end a run; a reply's leading thinking joins it.
  * Opening a run keeps its summary as a clickable header above its thinking and cards.
  */
-import { type Accessor, computed, type JSXNode, type Signal, signal, type UiNode, untrack } from "@oh-my-pi/pi-tui";
+import {
+	type Accessor,
+	computed,
+	effect,
+	type JSXNode,
+	type Signal,
+	signal,
+	type UiNode,
+	untrack,
+} from "@oh-my-pi/pi-tui";
 import type { TranscriptBlock } from "../../ui/shell";
+import type { ActivityEdge } from "../../ui/transcript/activity-tree";
+import { UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import type { TranscriptEntry } from "../types";
 
 /** A block's contribution to its activity summary. */
@@ -18,7 +29,8 @@ export interface ToolRunMember {
 	readonly completions?: number;
 	readonly endsRun?: Accessor<boolean>;
 	/** Request statistics join existing work without starting a group of their own. */
-	readonly usage?: boolean;
+	readonly usage?: UsageRowProps;
+	readonly visible?: Accessor<boolean>;
 }
 
 export interface ToolRunsHost {
@@ -104,6 +116,35 @@ export class ToolRuns {
 		this.#members.set(next);
 	}
 
+	/** Retired rows need a replay when a growing run moves its footer or changes a branch. */
+	watch(block: Accessor<TranscriptBlock | undefined>): void {
+		let previous: string | undefined;
+		effect(() => {
+			const current = block();
+			const grouped = this.#host.grouped();
+			const run = current && grouped ? this.#runs().get(current) : undefined;
+			const member = current && grouped ? this.#members().get(current) : undefined;
+			const key =
+				run && current && member
+					? [
+							run[0] === current ? run.length : 0,
+							run.at(-1) === current,
+							this.edge(current),
+							member.thinking?.(),
+							member.names().length,
+							member.endsRun?.(),
+							member.visible?.(),
+							member.running(),
+							member.failed(),
+						].join(":")
+					: "";
+			if (previous !== undefined && previous !== key && current) {
+				untrack(() => this.#host.redraw(run ?? [current]));
+			}
+			previous = key;
+		});
+	}
+
 	#choiceOf(first: TranscriptBlock): Signal<{ readonly open: boolean; readonly epoch: number } | undefined> {
 		let choice = this.#choices.get(first);
 		if (!choice) {
@@ -130,6 +171,72 @@ export class ToolRuns {
 		if (!block || !this.#host.grouped()) return false;
 		const run = this.#runs().get(block);
 		return run !== undefined && !this.#open(run[0]!);
+	}
+
+	/** Sibling position within the activity run; layout never invents tool dependencies. */
+	edge(block: TranscriptBlock | undefined): ActivityEdge | undefined {
+		if (!block || !this.#host.grouped()) return undefined;
+		const run = this.#runs().get(block);
+		if (!run) return undefined;
+		const members = this.#members();
+		// Read visibility in the mounted branch's scope, never in a long-lived computed that can retain calls.
+		for (let i = run.length - 1; i >= 0; i--) {
+			const last = run[i]!;
+			const member = members.get(last);
+			if (member && !member.usage && member.visible?.() !== false) return last === block ? "last" : "branch";
+		}
+		return undefined;
+	}
+
+	/** Keep individual request rows outside groups; a group's requests have one footer at its end. */
+	usageRow(block: TranscriptBlock | undefined, props: UsageRowProps): JSXNode {
+		if (!block || !this.#host.grouped() || !this.#runs().has(block)) return <UsageRow {...props} />;
+		return this.footer(block);
+	}
+
+	footer(block: TranscriptBlock | undefined): JSXNode {
+		if (!block || !this.#host.grouped()) return undefined;
+		const run = this.#runs().get(block);
+		if (!run || run.at(-1) !== block) return undefined;
+		const members = this.#members();
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+		let requests = 0;
+		let durationMs = 0;
+		let timed = true;
+		let cost = 0;
+		let priced = true;
+		let timestamp: number | undefined;
+		let turnElapsedMs: number | undefined;
+		let last: UsageRowProps | undefined;
+		for (const entry of run) {
+			const props = members.get(entry)?.usage;
+			if (!props) continue;
+			last = props;
+			requests++;
+			usage.input += props.usage.input;
+			usage.output += props.usage.output;
+			usage.cacheRead += props.usage.cacheRead;
+			usage.cacheWrite += props.usage.cacheWrite;
+			if (props.durationMs === undefined) timed = false;
+			else durationMs += props.durationMs;
+			if (props.usage.cost === undefined) priced = false;
+			else cost += props.usage.cost.total;
+			if (props.timestamp !== undefined) timestamp = Math.max(timestamp ?? props.timestamp, props.timestamp);
+			// This is prompt-to-yield time, already cumulative: never add repeated turn measurements.
+			if (props.turnElapsedMs !== undefined) turnElapsedMs = Math.max(turnElapsedMs ?? 0, props.turnElapsedMs);
+		}
+		if (!last) return undefined;
+		return (
+			<UsageRow
+				usage={{ ...usage, ...(priced ? { cost: { total: cost } } : {}) }}
+				requests={requests}
+				durationMs={timed ? durationMs : undefined}
+				ttftMs={requests === 1 ? last.ttftMs : undefined}
+				timestamp={timestamp}
+				turnElapsedMs={turnElapsedMs}
+				hour12={last.hour12}
+			/>
+		);
 	}
 
 	/** The newest activity run, including runs containing only thinking. */

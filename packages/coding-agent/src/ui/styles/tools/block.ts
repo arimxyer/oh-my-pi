@@ -318,17 +318,29 @@ function paintSlot(node: UiNode, cx: PaintContext): Block {
 	const last = children.at(-1);
 	if (!last) return EMPTY_BLOCK;
 	if (children.length === 1) return cx.paint(last, cx.width, cx.height);
+	const lastProps = last.props();
+	const footer = "role" in lastProps && lastProps.role === "omp.usage.turn" ? cx.paint(last, cx.width) : undefined;
+	const bodyNode = footer ? children.at(-2) : last;
+	if (!bodyNode) return footer ?? EMPTY_BLOCK;
 	const rows: string[] = [];
 	const hits: Hit[] = [];
-	for (const child of children.slice(0, -1)) {
+	for (const child of children.slice(0, footer ? -2 : -1)) {
 		const head = cx.paint(child, cx.width);
 		for (const hit of head.hits ?? []) hits.push({ ...hit, row: hit.row + rows.length });
 		rows.push(...head.rows);
 	}
 	const top = rows.length;
-	const body = cx.paint(last, cx.width, cx.height === undefined ? undefined : Math.max(0, cx.height - top));
+	const body = cx.paint(
+		bodyNode,
+		cx.width,
+		cx.height === undefined ? undefined : Math.max(0, cx.height - top - (footer?.rows.length ?? 0)),
+	);
 	for (const hit of body.hits ?? []) hits.push({ ...hit, row: hit.row + top });
 	rows.push(...body.rows);
+	if (footer) {
+		for (const hit of footer.hits ?? []) hits.push({ ...hit, row: hit.row + rows.length });
+		rows.push(...footer.rows);
+	}
 	return {
 		rows: cx.height === undefined ? rows : rows.slice(0, cx.height),
 		...(hits.length > 0 ? { hits } : {}),

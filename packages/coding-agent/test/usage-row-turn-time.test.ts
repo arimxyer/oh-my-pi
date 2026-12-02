@@ -179,7 +179,7 @@ describe("focus-attach mid-turn keeps the prompt→yield delta", () => {
 		await controller.handleEvent({ type: "message_end", message });
 	}
 
-	it("keeps live and rebuilt request rates inside the same activity fold", async () => {
+	it("keeps one live and rebuilt usage total visible in both activity fold states", async () => {
 		const { ctx, controller } = createFixture();
 		ctx.toolActivity = "grouped";
 		const messages: AgentMessage[] = [];
@@ -230,13 +230,18 @@ describe("focus-attach mid-turn keeps the prompt→yield delta", () => {
 			let text = transcriptText(target);
 			expect(text).toContain("▸ 2 tool calls");
 			expect(text).not.toContain(USAGE_LABEL);
+			expect(text.match(/2 requests/g)).toHaveLength(1);
+			expect(text).toContain("8.5K");
 			expect(target.toggleToolRuns()).toBe("opened");
 			text = transcriptText(target);
-			expect(text.match(/4\.2K/g)).toHaveLength(2);
+			expect(text.match(/2 requests/g)).toHaveLength(1);
+			expect(text).toContain("8.5K");
 			expect(text).not.toContain("OUTPUT-one");
 			expect(text).not.toContain("OUTPUT-two");
 			expect(target.toggleToolRuns()).toBe("folded");
 			expect(transcriptText(target)).not.toContain(USAGE_LABEL);
+			expect(transcriptText(target).match(/2 requests/g)).toHaveLength(1);
+			expect(transcriptText(target)).toContain("8.5K");
 		}
 	});
 

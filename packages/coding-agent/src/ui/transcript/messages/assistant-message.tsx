@@ -72,6 +72,7 @@ import { rewriteLinkDestinations } from "./links";
 import { CacheMissMarker, ServedModelMarker } from "./markers";
 import { turnHoldEntries } from "./turn-actions";
 import type { FleetView } from "../../fleet/types";
+import { ActivityBranch, type ActivityEdge } from "../activity-tree";
 
 /** Wrapped rows an error keeps while collapsed. */
 export const ERROR_PREVIEW_ROWS = 8;
@@ -102,6 +103,8 @@ export interface AssistantMessageModel {
 	readonly proseOnlyThinking?: boolean;
 	/** An enclosing activity group hides thinking, including the live indicator, without hiding prose. */
 	readonly foldThinking?: Reactive<boolean>;
+	readonly activityEdge?: Reactive<ActivityEdge | undefined>;
+	readonly activityFooter?: () => JSXNode;
 	/** Assistant and tool-result images (default true). */
 	readonly showImages?: Reactive<boolean>;
 	/** Lift accepted SVG code fences out of assistant Markdown. */
@@ -578,6 +581,15 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const actions = (): boolean => flag(model.actions, false);
 	const usage = (): TurnUsageSummary | undefined => read(model.turnUsage);
 	const slots = computed(() => [...parts().keys()], { equals: sameSlots });
+	const lastThoughtSlot = computed(() => {
+		let last: string | undefined;
+		for (const [slot, part] of parts()) if (part.kind === "thinking") last = slot;
+		return last;
+	});
+	const activityFooter = (): JSXNode => {
+		const footer = model.activityFooter?.();
+		return footer ? <col role="omp.activity.usage">{footer}</col> : undefined;
+	};
 	const thinkingDots = (): { tokens: number; rate: number } | undefined => {
 		const current = reply();
 		if (flag(model.foldThinking, false)) return undefined;
@@ -631,22 +643,30 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				} else model.onAction?.(act);
 			}}
 		>
+			{() => (lastThoughtSlot() === undefined ? activityFooter() : undefined)}
 			<For each={slots}>
 				{slot => (
-					<ReplyPart
-						slot={slot}
-						part={() => parts().get(slot)}
-						now={now}
-						figureCell={model.figureCell}
-						figureRows={model.figureRows}
-						embedHost={model.embedHost}
-						showFigureImages={showFigureImages}
-						rate={() => read(model.thinkingRate) ?? 0}
-						tone={() => read(model.tone)}
-						onThinkingToggle={toggleThinking}
-						thinkingRenderers={() => read(model.thinkingRenderers) ?? []}
-						fleet={model.fleet}
-					/>
+					<>
+						<ReplyPart
+							slot={slot}
+							part={() => parts().get(slot)}
+							activityEdge={() => {
+								const edge = read(model.activityEdge);
+								return edge === "last" && slot !== lastThoughtSlot() ? "branch" : edge;
+							}}
+							now={now}
+							figureCell={model.figureCell}
+							figureRows={model.figureRows}
+							embedHost={model.embedHost}
+							showFigureImages={showFigureImages}
+							rate={() => read(model.thinkingRate) ?? 0}
+							tone={() => read(model.tone)}
+							onThinkingToggle={toggleThinking}
+							thinkingRenderers={() => read(model.thinkingRenderers) ?? []}
+							fleet={model.fleet}
+						/>
+						{() => (slot === lastThoughtSlot() ? activityFooter() : undefined)}
+					</>
 				)}
 			</For>
 			{() => {
@@ -721,6 +741,7 @@ function errorPart(message: AssistantMessage, model: AssistantMessageModel): Err
 function ReplyPart(props: {
 	slot: string;
 	part: () => Part | undefined;
+	activityEdge: () => ActivityEdge | undefined;
 	now: () => number;
 	figureCell?: Reactive<FigureCell | undefined>;
 	figureRows?: Reactive<number | undefined>;
@@ -824,60 +845,62 @@ function ReplyPart(props: {
 			return tokens > 0 ? `${formatNumber(tokens)} tokens` : undefined;
 		};
 		return (
-			<section
-				key={slot}
-				role={() => (live() ? "omp.thinking.live" : "omp.thinking")}
-				collapsible
-				collapsed={() => thinking()?.collapsed ?? true}
-				onToggle={collapsed => {
-					const part = thinking();
-					if (part) props.onThinkingToggle(part.index, collapsed);
-				}}
-				took={() => {
-					const duration = thinking()?.durationMs;
-					return duration === undefined ? undefined : Math.max(0, Math.round(duration));
-				}}
-				term={() => ({
-					hidden: thinking()?.hidden,
-					spaceAfter: thinking()?.spaceAfter,
-				})}
-			>
-				{() =>
-					live() ? (
-						<row key="head" gap="sm" title={title}>
-							<spinner style="starburst" role="omp.thinking.spin" />
-							<text spans={[{ t: "Thinking…", s: "muted" }]} />
-							<elapsed
-								age={() => {
-									const part = thinking();
-									const age =
-										part?.startedAt === undefined ? 0 : Math.max(0, untrack(props.now) - part.startedAt);
-									return (part?.elapsedMs ?? 0) + age;
-								}}
-								format="short"
-							/>
-							{() => {
-								const rate = Math.round(props.rate() * 10) / 10;
-								return rate >= 0.05 && <rate value={rate} unit="tok/s" />;
-							}}
-						</row>
-					) : (
-						<text key="head" spans={() => [{ t: thoughtLabel(thinking()), s: "muted" }]} title={title} />
-					)
-				}
-				<md
-					key="body"
-					text={() => {
+			<ActivityBranch edge={props.activityEdge}>
+				<section
+					key={slot}
+					role={() => (live() ? "omp.thinking.live" : "omp.thinking")}
+					collapsible
+					collapsed={() => thinking()?.collapsed ?? true}
+					onToggle={collapsed => {
 						const part = thinking();
-						return part?.stream && !part.marks?.length
-							? speculativeStreamingSource(part.text)
-							: (part?.text ?? "");
+						if (part) props.onThinkingToggle(part.index, collapsed);
 					}}
-					marks={() => thinking()?.marks}
-					stream={() => (thinking()?.stream ? true : undefined)}
-					term={() => ({ source: thinking()?.text, chips: thinking()?.termChips })}
-				/>
-			</section>
+					took={() => {
+						const duration = thinking()?.durationMs;
+						return duration === undefined ? undefined : Math.max(0, Math.round(duration));
+					}}
+					term={() => ({
+						hidden: thinking()?.hidden,
+						spaceAfter: thinking()?.spaceAfter,
+					})}
+				>
+					{() =>
+						live() ? (
+							<row key="head" gap="sm" title={title}>
+								<spinner style="starburst" role="omp.thinking.spin" />
+								<text spans={[{ t: "Thinking…", s: "muted" }]} />
+								<elapsed
+									age={() => {
+										const part = thinking();
+										const age =
+											part?.startedAt === undefined ? 0 : Math.max(0, untrack(props.now) - part.startedAt);
+										return (part?.elapsedMs ?? 0) + age;
+									}}
+									format="short"
+								/>
+								{() => {
+									const rate = Math.round(props.rate() * 10) / 10;
+									return rate >= 0.05 && <rate value={rate} unit="tok/s" />;
+								}}
+							</row>
+						) : (
+							<text key="head" spans={() => [{ t: thoughtLabel(thinking()), s: "muted" }]} title={title} />
+						)
+					}
+					<md
+						key="body"
+						text={() => {
+							const part = thinking();
+							return part?.stream && !part.marks?.length
+								? speculativeStreamingSource(part.text)
+								: (part?.text ?? "");
+						}}
+						marks={() => thinking()?.marks}
+						stream={() => (thinking()?.stream ? true : undefined)}
+						term={() => ({ source: thinking()?.text, chips: thinking()?.termChips })}
+					/>
+				</section>
+			</ActivityBranch>
 		);
 	}
 	if (kind === "thinkingExtension") {
