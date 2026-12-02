@@ -25,7 +25,7 @@ import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration } from "@oh-my-pi/pi-utils";
-import { activityLead, toolActivityState } from "../activity-marker";
+import { activityLead, activityMarker, toolActivityState } from "../activity-marker";
 import { imageLabel } from "@oh-my-pi/pi-tui/term/painters/image";
 import { terminalPaddingX } from "../terminal-padding";
 import { paintTranscriptImage } from "../image";
@@ -100,11 +100,12 @@ function compactText(props: ToolProps, cx: PaintContext, width = Math.max(1, cx.
 
 /** Compact and full tool rows use the same state-aware execution identity. */
 function compactGlyph(_node: UiNode | undefined, props: ToolProps, cx: PaintContext, _allocated = false): string {
-	return activityLead(
-		cx,
-		props.term?.activityCategory ?? "execution",
-		props.term?.activityState ?? toolActivityState(props),
-	);
+	const category = props.term?.activityCategory ?? "execution";
+	const state = props.term?.activityState ?? toolActivityState(props);
+	// The failure count already describes the outcome; do not label the entire group "Failed".
+	return props.term?.activity?.failure && state === "error"
+		? activityMarker(cx, category, state)
+		: activityLead(cx, category, state);
 }
 
 function oneLine(text: string): string {
