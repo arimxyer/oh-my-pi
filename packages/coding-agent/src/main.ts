@@ -167,6 +167,7 @@ import { cfgEvalAutoBackgroundEnabled } from "./eval/settings";
 import { cfgBashAutoBackgroundEnabled, cfgBashReapBackground } from "./exec/settings";
 import { cfgAsyncPrintWake, cfgLaunchPersist, cfgToolsApprovalMode } from "./tools/settings";
 import {
+	cfgActivitySymbolPresetResolved,
 	cfgAutocompleteMaxVisible,
 	cfgAutoResume,
 	cfgColorBlindMode,
@@ -1949,6 +1950,7 @@ export async function runRootCommand(
 			watch: isInteractive,
 			appearance: getTerminalAppearance(),
 			symbolPreset,
+			activitySymbolPreset: cfgActivitySymbolPresetResolved.get(settingsInstance),
 			colorBlindMode,
 			dark: darkTheme,
 			light: lightTheme,
@@ -1961,7 +1963,13 @@ export async function runRootCommand(
 			vim: cfgTuiVimMode.get(settingsInstance),
 			imeSafeCursor: cfgTuiImeSafeCursor.get(settingsInstance),
 			screen: cfgTuiScreen.get(settingsInstance),
-			theme: { symbolPreset, colorBlindMode, darkTheme, lightTheme },
+			theme: {
+				symbolPreset,
+				activitySymbolPreset: cfgActivitySymbolPresetResolved.get(settingsInstance),
+				colorBlindMode,
+				darkTheme,
+				lightTheme,
+			},
 		});
 
 		let hydrateLaunchModelCaches = modelRegistry.createStartupModelCacheHydrator();

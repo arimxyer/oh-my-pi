@@ -5,12 +5,14 @@ import {
 	endThemePreview,
 	getAvailableThemesWithPaths,
 	getCurrentThemeName,
+	getThemeByName,
 	getResolvedThemeColors,
 	initTheme,
 	isAutoTheme,
 	isLightTheme,
 	onThemeChange,
 	previewTheme,
+	setActivitySymbolPreset,
 	setColorBlindMode,
 	setSymbolPreset,
 	setTerminalAppearance,
@@ -40,6 +42,7 @@ beforeEach(() => {
 		dark: "dark",
 		light: "light",
 		symbolPreset: "unicode",
+		activitySymbolPreset: undefined,
 		colorBlindMode: false,
 		capabilities: DARK_TRUECOLOR,
 	});
@@ -55,7 +58,13 @@ afterEach(async () => {
 
 afterAll(() => {
 	// Preferences outlive a restart; leave the defaults for later test files.
-	initTheme({ dark: "dark", light: "light", symbolPreset: undefined, colorBlindMode: false });
+	initTheme({
+		dark: "dark",
+		light: "light",
+		symbolPreset: undefined,
+		activitySymbolPreset: undefined,
+		colorBlindMode: false,
+	});
 });
 
 describe("theme service", () => {
@@ -144,6 +153,25 @@ describe("theme service", () => {
 		expect(currentTheme().symbols.preset).toBe("nerd");
 		await setTerminalSymbolPreset(undefined);
 		expect(currentTheme().symbols.preset).toBe("ascii");
+	});
+
+	it("changes activity glyphs live and retains the selection across theme loads and restarts", async () => {
+		const globalIcon = currentTheme().symbols.symbol("tool.irc");
+		await setActivitySymbolPreset("ascii");
+		expect(currentTheme().symbols.symbol("activity.message")).toBe("[M]");
+		expect(currentTheme().symbols.symbol("tool.irc")).toBe(globalIcon);
+		expect(changes).toEqual([{ cause: "settings", ephemeral: false }]);
+		expect((await getThemeByName("light"))?.symbols.symbol("activity.message")).toBe("[M]");
+		await previewTheme("light");
+		expect(currentTheme().symbols.symbol("activity.message")).toBe("[M]");
+		await endThemePreview();
+		initTheme({ capabilities: DARK_TRUECOLOR });
+		expect(currentTheme().symbols.symbol("activity.message")).toBe("[M]");
+		await setActivitySymbolPreset(undefined);
+		expect(currentTheme().symbols.symbol("activity.message")).toBe(
+			(await getThemeByName("dark"))!.symbols.symbol("activity.message"),
+		);
+		expect(currentTheme().symbols.symbol("activity.message")).not.toBe("[M]");
 	});
 
 	it("remembers preferences that arrive before the service starts", () => {

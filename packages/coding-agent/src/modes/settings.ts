@@ -15,7 +15,7 @@ import { DEFAULT_MAX_FPS, parseMaxFps } from "../config/frame-rate";
 import { parseSpinnerInterval } from "../config/spinner-interval";
 import { formatKeyHint, formatKeyHints } from "../ui/keys/hints";
 import { setTightLayout } from "../ui/styles/terminal-padding";
-import { setColorBlindMode, setSymbolPreset, setThemeSlot } from "../ui/theme/service";
+import { setActivitySymbolPreset, setColorBlindMode, setSymbolPreset, setThemeSlot } from "../ui/theme/service";
 import {
 	DEFAULT_INLINE_IMAGE_COLUMNS,
 	DEFAULT_INLINE_IMAGE_ROWS,
@@ -126,6 +126,31 @@ export const cfgSymbolPreset = register({
 	},
 });
 effect(cfgSymbolPreset, setSymbolPreset);
+
+export const cfgActivitySymbolPreset = register({
+	id: "activitySymbolPreset",
+	prepaint: true,
+	type: "enum",
+	values: ["inherit", "unicode", "nerd", "ascii"] as const,
+	default: "inherit",
+	ui: {
+		tab: "appearance",
+		group: "Theme",
+		label: "Activity Icon Preset",
+		description: "Glyph set for activity markers only; other icons keep the Symbol Preset",
+		options: [
+			{ value: "inherit", label: "Inherit", description: "Use global symbols and custom theme overrides (default)" },
+			{ value: "unicode", label: "Unicode", description: "Standard activity symbols" },
+			{ value: "nerd", label: "Nerd Font", description: "Requires a Nerd Font or a Glyph Protocol terminal" },
+			{ value: "ascii", label: "ASCII", description: "Maximum compatibility" },
+		],
+	},
+});
+/** Inheritance leaves activity glyph resolution to the theme. */
+export const cfgActivitySymbolPresetResolved = cfgActivitySymbolPreset.map(preset =>
+	preset === "inherit" ? undefined : preset,
+);
+effect(cfgActivitySymbolPresetResolved, setActivitySymbolPreset);
 
 export const cfgColorBlindMode = register({
 	id: "colorBlindMode",
