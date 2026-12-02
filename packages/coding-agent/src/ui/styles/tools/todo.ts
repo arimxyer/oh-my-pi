@@ -1,6 +1,6 @@
 /**
- * `todo`: the call as `⏳ Todo op · op`; the list in a muted rounded frame
- * headed `☑ Todo 13 tasks`.
+ * `todo`: a status header above the list's muted rounded frame.
+ * The header shares the marker and title columns of other activity entries.
  *
  * Expanded, every phase and item (see the `checklist` painter's rows).
  * Collapsed, a phase the update did not touch is its dim title row, and a
@@ -167,7 +167,7 @@ function paintTodo(node: UiNode, cx: PaintContext): Block {
 		const message = children[0] ? nodePlain(children[0]) : "";
 		const [first = "", ...rest] = message.split("\n");
 		const rows = frameRows(theme, width, {
-			head: `${theme.fg("error", theme.symbols.symbol("status.error"))} ${theme.fg("accent", "Todo")}`,
+			// Keep the status header outside the frame, aligned with sibling activity entries.
 			// A multi-line message leaves the error color open over its first line's padding.
 			sections: [
 				{
@@ -182,7 +182,7 @@ function paintTodo(node: UiNode, cx: PaintContext): Block {
 			border: "error",
 			bg: "toolErrorBg",
 		});
-		return { rows };
+		return { rows: [...statusLine(theme, liveMark(cx, props), "Todo", [], width), ...rows] };
 	}
 	const term = (props.term ?? {}) as TodoTerm;
 	if (term.ops)
@@ -198,17 +198,19 @@ function paintTodo(node: UiNode, cx: PaintContext): Block {
 		(sum, phase) => sum + phase.items.length,
 		0,
 	);
-	const head = `${glyph} ${theme.fg("accent", "Todo")} ${theme.fg("dim", `${total} tasks`)}`;
+	const head = statusLine(theme, glyph, "Todo", [`${total} tasks`], width);
 	const inner = Math.max(1, width - 4);
 	// The view opens natively; the terminal follows the transcript's expand state. Only a live block
 	// animates: a settled one's rows may go to scrollback, so its fresh completions draw struck.
 	const body = listRows(checklist, cx, props.term?.expanded === true, !isSettled(node), inner);
 	return {
-		rows: frameRows(theme, width, {
-			head,
-			sections: body.length > 0 ? [{ lines: body }] : [],
-			border: "borderMuted",
-		}),
+		rows: [
+			...head,
+			...frameRows(theme, width, {
+				sections: body.length > 0 ? [{ lines: body }] : [],
+				border: "borderMuted",
+			}),
+		],
 	};
 }
 

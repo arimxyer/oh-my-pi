@@ -763,6 +763,7 @@ export class TranscriptPresenter {
 			visible: () => call.facts.presentation() !== "hidden",
 			running: () => call.facts.running(),
 			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
+			failedJobs: () => call.activity().failedJobs ?? 0,
 			latest: () => {
 				const view = call.view();
 				const title = flatText(view?.head?.title ?? view?.label ?? call.label);
