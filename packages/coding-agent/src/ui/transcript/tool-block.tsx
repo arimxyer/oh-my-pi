@@ -496,7 +496,6 @@ export class ToolCall {
 		this.toggle(untrack(this.state).expanded);
 	}
 
-
 	/** Marks this tool call as parked in the background (live viewport-only card). */
 	parkAsBackground(): void {
 		this.#backgroundParked.set(true);
@@ -673,6 +672,8 @@ export class ToolCall {
 	 * call without a detail reads "running".
 	 */
 	readonly activity = (): ToolActivity => {
+		const outcome = this.view()?.activity;
+		if (outcome) return outcome;
 		const running = !this.#sealed() && (this.#result() === undefined || this.#partial());
 		const args = this.#displayArgs();
 		let summary: ToolActivity | undefined;
@@ -721,6 +722,7 @@ export class ToolCall {
 			// A hand fold wins over Ctrl+O until that global state changes.
 			presentation: () =>
 				(this.#fold() === undefined ? this.#expanded() : !this.#fold()) ? "full" : this.#presentation(),
+			compactable: () => this.#presentation() !== "full" && this.#presentation() !== "hidden",
 			activity: () => this.activity(),
 			running: () => !this.#sealed() && (this.#result() === undefined || this.#partial()),
 			args: this.#displayArgs,
@@ -742,6 +744,7 @@ interface ToolCallFacts {
 	readonly activityVisible: Accessor<boolean>;
 	readonly showImages: Accessor<boolean>;
 	readonly presentation: Accessor<ToolPresentation>;
+	readonly compactable: Accessor<boolean>;
 	readonly activity: Accessor<ToolActivity>;
 	readonly running: Accessor<boolean>;
 	readonly args: Accessor<unknown>;
@@ -873,6 +876,8 @@ export interface ToolNodeInput {
 	/** Still executing (no settled result, not sealed). */
 	readonly running?: boolean;
 	readonly hasBody: boolean;
+	/** A bodyless full view can still return to its configured compact presentation. */
+	readonly compactable?: boolean;
 	/** The presenter streams its body while live: the block stays open while pending/running. */
 	readonly streamsBody?: boolean;
 	readonly args?: unknown;
@@ -950,7 +955,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 					: { lines: DEFAULT_PREVIEW_LINES }
 				: view.preview
 			: undefined;
-	const collapsible = hasBody || compact;
+	const collapsible = hasBody || compact || input.compactable === true;
 	const live = status === "pending" || status === "running";
 	const collapsed = collapsible
 		? view?.open === true && !compact
@@ -1108,6 +1113,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			activityLine: activityLine(),
 			running: facts.running(),
 			hasBody: bodyNodes().length > 0,
+			compactable: facts.compactable(),
 			streamsBody: call.presenter.streamsBody,
 			args: facts.args(),
 			showImages: facts.showImages(),
@@ -1227,13 +1233,17 @@ export function conciseActivityLine(call: ConciseCall): HubRecentLine {
 function conciseLine(call: ToolCall): HubRecentLine {
 	const status = ACTIVITY_STATUS[call.status()];
 	const result = call.facts.result();
-	return conciseActivityLine({
+	const line = conciseActivityLine({
 		name: call.name,
 		args: call.facts.args(),
 		timestamp: call.calledAt,
 		status,
 		...(status === "error" && result ? { error: resultTextOnly(result) } : {}),
 	});
+	const activity = call.view()?.activity;
+	return activity?.detail
+		? { ...line, summary: sanitizeDisplaySingleLine(`${activity.detail} · ${line.summary}`) }
+		: line;
 }
 
 /** The call's intent line (`i` arg), if it gave one: its brief label (`README` of `README: reflow the intro`). */
