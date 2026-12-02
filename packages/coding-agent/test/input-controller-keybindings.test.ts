@@ -24,6 +24,7 @@ import {
 	submitDraft,
 } from "./helpers/tcodingagen16";
 import { key, sendKey } from "./ui/composer/harness";
+import { ExecRun } from "../src/ui/transcript/exec-run";
 
 const KEYS: KeybindingsConfig = {
 	"app.display.reset": "alt+l",
@@ -117,6 +118,34 @@ afterEach(() => {
 });
 
 describe("InputController keybinding setup", () => {
+	it.each(["ctrl+b", "alt+shift+b"] as const)(
+		"uses %s only for the foreground manual shell, leaving ordinary cursor editing intact",
+		binding => {
+			const background = vi.fn();
+			const { ctx, session, editor, press } = wired({
+				keys: { "app.bash.background": binding },
+				ctx: { handleBackgroundBashCommand: background },
+			});
+			editor.setText("abc");
+			sendKey(editor.node, editor.field, key("\x02"));
+			sendKey(editor.node, editor.field, key("x"));
+			expect(editor.text()).toBe("abxc");
+			expect(background).not.toHaveBeenCalled();
+
+			Object.assign(session, { isBashRunning: true });
+			ctx.bashRun = new ExecRun({ kind: "bash", source: "serve" });
+			press(binding);
+			expect(background).toHaveBeenCalledTimes(1);
+			Object.assign(session, { isBashRunning: false });
+			ctx.bashRun = undefined;
+			editor.setText("abc");
+			sendKey(editor.node, editor.field, key("\x02"));
+			sendKey(editor.node, editor.field, key("x"));
+			expect(editor.text()).toBe("abxc");
+			expect(background).toHaveBeenCalledTimes(1);
+		},
+	);
+
 	it("an exit key that also deletes edits even whitespace, before a lower-priority submit binding", () => {
 		const { ctx, editor } = createContext();
 		ctx.keybindings.setUserBindings({ "app.exit": "enter", "tui.editor.deleteCharForward": "enter" });

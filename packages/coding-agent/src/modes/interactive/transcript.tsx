@@ -163,6 +163,15 @@ interface PendingRun {
 	readonly message: Signal<BashExecutionMessage | PythonExecutionMessage>;
 }
 
+/** A live run not yet represented by a persisted transcript entry. */
+interface UnrecordedRun extends PendingRun {
+	readonly session: AgentViewSession;
+	readonly sessionId: string;
+	readonly parentId: string | null;
+	deferred: boolean;
+	block?: TranscriptBlock;
+}
+
 /** See the module docs. */
 export class TranscriptPresenter {
 	readonly #host: PresenterHost;
@@ -178,6 +187,7 @@ export class TranscriptPresenter {
 	/** The host whose frames clear {@link #replayOwed}, and how to stop watching them. */
 	#frameWatch: { readonly host: Host; readonly unwatch: () => void } | undefined;
 	#pendingRuns: PendingRun[] = [];
+	readonly #unrecordedRuns = new Map<ExecRun, UnrecordedRun>();
 	/** The last prompt drawn with no reply after it yet: the next reply's opening emoji reacts on it. */
 	#reactionTarget: Signal<string | undefined> | undefined;
 	#wireRefsCache:
@@ -983,19 +993,31 @@ export class TranscriptPresenter {
 		const message = signal<BashExecutionMessage | PythonExecutionMessage>(
 			options?.recorded ?? provisionalMessage(run),
 		);
+		const pending = { run, message };
+		if (!options?.recorded) {
+			const session = this.#host.viewSession;
+			this.#unrecordedRuns.set(run, {
+				...pending,
+				session,
+				sessionId: session.sessionManager.getSessionId(),
+				parentId: session.sessionManager.getLeafId(),
+				deferred: options?.deferred === true,
+			});
+		}
 		let block: TranscriptBlock | undefined;
 		if (options?.deferred) {
-			this.#pendingRuns.push({ run, message });
-			this.#host.pendingShellRuns.push(
-				mountNode(
-					() => <col role="omp.pending-run">{this.#runFace(run, message, () => undefined)}</col>,
-					"A shell run",
-				),
-			);
+			this.#pendingRuns.push(pending);
+			this.#mountPendingRun(pending);
 		} else {
 			block = this.#mountRun(run, message);
 		}
-		return { block, record: recorded => message.set(recorded) };
+		return {
+			block,
+			record: recorded => {
+				message.set(recorded);
+				this.#unrecordedRuns.delete(run);
+			},
+		};
 	}
 
 	/** Move the runs deferred while the agent streamed into the transcript. */
@@ -1003,16 +1025,71 @@ export class TranscriptPresenter {
 		const runs = this.#pendingRuns;
 		this.#pendingRuns = [];
 		this.#host.pendingShellRuns.clear();
-		for (const { run, message } of runs) this.#mountRun(run, message);
+		for (const { run, message } of runs) {
+			const unrecorded = this.#unrecordedRuns.get(run);
+			if (unrecorded) unrecorded.deferred = false;
+			this.#mountRun(run, message);
+		}
 	}
 
 	/** Drop the deferred runs (a session switch). */
 	clearPendingExecRuns(): void {
 		this.#pendingRuns = [];
+		this.#unrecordedRuns.clear();
 		this.#host.pendingShellRuns.clear();
 	}
 
-	#mountRun(run: ExecRun, message: Signal<BashExecutionMessage | PythonExecutionMessage>): TranscriptBlock {
+	/** Restore provisional runs into a rebuilt transcript, before messages submitted after their start. */
+	restorePendingExecRuns(blocks: WeakMap<AgentMessage, TranscriptBlock>): void {
+		if (this.#unrecordedRuns.size === 0 && this.#pendingRuns.length === 0) return;
+		const session = this.#host.viewSession;
+		const manager = session.sessionManager;
+		const branch = manager.getBranch();
+		for (const [run, pending] of this.#unrecordedRuns) {
+			if (pending.session !== session || pending.sessionId !== manager.getSessionId()) {
+				this.#unrecordedRuns.delete(run);
+				continue;
+			}
+			const parentIndex = pending.parentId === null ? -1 : branch.findIndex(entry => entry.id === pending.parentId);
+			if (pending.parentId !== null && parentIndex === -1) {
+				this.#unrecordedRuns.delete(run);
+				continue;
+			}
+			if (pending.deferred) continue;
+			if (pending.block && this.#host.shell.transcript.blocks().includes(pending.block)) continue;
+			let before: TranscriptBlock | undefined;
+			for (let i = parentIndex + 1; i < branch.length; i++) {
+				const entry = branch[i]!;
+				if (entry.type !== "message") continue;
+				before = blocks.get(entry.message);
+				if (before) break;
+			}
+			this.#mountRun(run, pending.message, before);
+		}
+		// A completed mid-turn run can already be in the replay after its queued
+		// message was flushed. Do not mount its deferred preview a second time.
+		const pending = this.#pendingRuns.filter(entry => !blocks.has(entry.message.peek()));
+		if (pending.length !== this.#pendingRuns.length) {
+			this.#pendingRuns = pending;
+			this.#host.pendingShellRuns.clear();
+			for (const entry of pending) this.#mountPendingRun(entry);
+		}
+	}
+
+	#mountPendingRun({ run, message }: PendingRun): void {
+		this.#host.pendingShellRuns.push(
+			mountNode(
+				() => <col role="omp.pending-run">{this.#runFace(run, message, () => undefined)}</col>,
+				"A shell run",
+			),
+		);
+	}
+
+	#mountRun(
+		run: ExecRun,
+		message: Signal<BashExecutionMessage | PythonExecutionMessage>,
+		before?: TranscriptBlock,
+	): TranscriptBlock {
 		const packed = signal(false);
 		const factory = () => {
 			effect(() => {
@@ -1020,7 +1097,9 @@ export class TranscriptPresenter {
 			});
 			return this.#runFace(run, message, () => block, packed);
 		};
-		const block = this.#mount(factory, { compact: packed });
+		const block = this.#mount(factory, { compact: packed, before });
+		const pending = this.#unrecordedRuns.get(run);
+		if (pending) pending.block = block;
 		this.register(block, { kind: "exec", run });
 		return block;
 	}
@@ -1036,6 +1115,9 @@ export class TranscriptPresenter {
 		packed?: Signal<boolean>,
 	): JSXNode {
 		const { display } = this.#host;
+		effect(() => {
+			if (run.status() !== "running") this.#unrecordedRuns.delete(run);
+		});
 		effect(() => {
 			const value = display.toolOutputExpanded();
 			untrack(() => run.setExpanded(value));

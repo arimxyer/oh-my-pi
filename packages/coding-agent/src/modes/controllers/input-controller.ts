@@ -696,6 +696,10 @@ export class InputController {
 	#onComposerKey(key: KeyEvent): boolean {
 		if (key.kind === "release") return false;
 		const km = this.ctx.keybindings;
+		if (this.ctx.bashRun && this.ctx.session.isBashRunning && km.matches(key, "app.bash.background")) {
+			this.ctx.handleBackgroundBashCommand();
+			return true;
+		}
 		const empty = this.ctx.composer.text().trim() === "";
 		// Left-arrow on an empty editor: the agent-hub double-tap gesture (in a focused subagent
 		// view, ←← returns to the main session). Plain "left" only.

@@ -2557,6 +2557,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			settings: this.settings,
 			extensionRunner: () => this.#extensionRunner,
 			isStreaming: () => this.isStreaming,
+			asyncJobManager: () => this.#asyncJobManager,
+			ownerId: () => this.#agentId,
 		};
 		this.#bash = new BashRunner(bashHost);
 		// Power assertions are taken per turn (see #beginInFlight); nothing acquired here.
@@ -4159,12 +4161,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * singleton would tear down the owning primary session's bash/task jobs at
 	 * dispose time (issue #1923).
 	 *
-	 * No-op when no manager is reachable or this session has no agent id.
+	 * Runner-owned manual jobs are always cancelled. Other job cleanup needs
+	 * this session's scoped manager and registered agent id.
 	 *
 	 * The transition also abandons an open run: nothing left can resume it, and the
 	 * transcript it belonged to is being replaced, so it closes without `agent_end`.
 	 */
 	#cancelOwnAsyncJobs(reason?: unknown): void {
+		this.#bash.cancelBackground(reason);
 		if (this.#runActive) this.#closeRun();
 		if (!this.#agentId) return;
 		releaseCompletionHandles(this.#agentId);
@@ -7568,6 +7572,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.agent.hasQueuedAsides = undefined;
 		this.#advisors.stopRuntime();
 		this.#eval.beginDispose();
+		this.#bash.beginDispose();
 	}
 
 	/**
@@ -7820,6 +7825,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		releaseShellSessions(this.sessionManager.getSessionId());
 		const results = await Promise.allSettled([
 			this.#disposeOwnedAsyncJobs(),
+			this.#bash.drain(),
 			this.#eval.disposeKernels(),
 			this.#releaseOwnedBrowserTabs(this.#eval.getKernelOwnerId()),
 			this.#releaseOwnedComputerSessions(this.#eval.getKernelOwnerId()),
@@ -8045,6 +8051,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#promptGeneration++;
 		await this.#cancelPostPromptTasks();
 		this.#cancelOwnAsyncJobs();
+		await this.#bash.drain();
 
 		// Drop the conversation: messages, queued steers/follow-ups, pending tool
 		// calls, and error state. agent.reset() keeps the model and system prompt.
@@ -15157,12 +15164,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#bash.executeBash(command, onChunk, options);
 	}
 
+	/** Promote the running manual bash command; capacity errors leave it in the foreground. */
+	backgroundBash(): string | undefined {
+		return this.#bash.background();
+	}
+
 	/** Record a bash result supplied outside executeBash in the current ownership scope. */
 	recordBashResult(command: string, result: BashResult, options?: { excludeFromContext?: boolean }): void {
 		this.#bash.recordBashResult(command, result, options);
 	}
 
-	/** Cancel running bash commands. */
+	/** Cancel foreground bash commands without stopping managed background jobs. */
 	abortBash(): void {
 		this.#bash.abort();
 	}
