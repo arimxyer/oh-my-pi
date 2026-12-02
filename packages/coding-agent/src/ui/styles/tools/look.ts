@@ -17,6 +17,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import type { TspTone, TspToolProps } from "@oh-my-pi/pi-wire";
 import type { HubRecentLine } from "../pickers/agent-hub";
+import type { ActivityCategory, ActivityState } from "../activity-marker";
 
 /** Terminal-only facts on a `tool` node's `term` prop (the tool block's plus the view's). */
 export interface ToolTerm {
@@ -35,6 +36,8 @@ export interface ToolTerm {
 	readonly activityLine?: HubRecentLine;
 	/** The compact row's summary: bold label, muted detail. */
 	readonly activity?: { readonly label: string; readonly detail?: string };
+	readonly activityCategory?: ActivityCategory;
+	readonly activityState?: ActivityState;
 	/** Still executing (no settled result, not sealed): compact rows spin (animated looks) and count seconds. */
 	readonly running?: boolean;
 	/** Whether the view's compact row spins now (a body that streams in with the args); decides over `running`. */

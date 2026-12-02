@@ -3,7 +3,7 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import type { Block, PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { GoalTerm } from "../../tools/goal";
-import { type FrameSection, frameRows } from "./frame";
+import { type FrameSection, frameRows, statusGlyph } from "./frame";
 import { defineToolLook, toolProps } from "./look";
 
 /** Objective characters a pending call / a card shows. */
@@ -21,21 +21,19 @@ function paintGoal(node: UiNode, cx: PaintContext): Block {
 		const facts: string[] = [];
 		if (term.objective) facts.push(quote(term.objective, CALL_OBJECTIVE));
 		if (term.budget) facts.push(term.budget);
-		const glyph = theme.fg("muted", theme.symbols.symbol("status.pending"));
+		const glyph = statusGlyph(node, cx);
 		return {
 			rows: wrap(`${glyph} ${title}${facts.length > 0 ? ` ${theme.fg("dim", facts.join(" · "))}` : ""}`, cx.width),
 		};
 	}
 	if (term.empty !== undefined) {
-		const glyph = theme.fg("warning", theme.symbols.symbol("status.warning"));
+		const glyph = statusGlyph(node, cx);
 		return {
 			rows: wrap(`${glyph} ${title} ${theme.fg("dim", term.empty)}`, cx.width),
 		};
 	}
 	const failed = term.error !== undefined;
-	const glyph = failed
-		? theme.fg("error", theme.symbols.symbol("status.error"))
-		: theme.fg("accent", theme.symbols.symbol("tool.goal"));
+	const glyph = statusGlyph(node, cx);
 	let head = `${glyph} ${title}`;
 	if (term.status) {
 		const color = (term.statusStyle ?? "muted").split(" ")[0]!;

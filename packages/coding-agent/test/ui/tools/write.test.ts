@@ -38,7 +38,8 @@ test("IRC writes paint the preset's direction arrow, receipt badge and error sep
 		false,
 	);
 	const rows = plainToolRows(call, env);
-	expect(rows).toContain(" IRC  Reviewer failed");
+	expect(rows).toContainEqual(expect.stringContaining("IRC  Reviewer failed"));
+	expect(rows.find(row => row.includes("IRC"))).toContain("Failed");
 	expect(rows).toContain("  └─ Reviewer ⟨failed⟩ – not running");
 });
 

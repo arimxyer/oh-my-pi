@@ -9,6 +9,7 @@ import { styledText } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { fileLink } from "./file-common";
+import { activityLead, activityState } from "../activity-marker";
 
 /** The head's leading glyph. */
 export type SearchGlyph = "pending" | "search" | "warning" | "error";
@@ -53,7 +54,10 @@ export interface SearchHead {
 
 /** The head line as styled text (unwrapped); the scope linked to its path when `cx` draws links. */
 export function searchHeadText(theme: Theme, head: SearchHead, cx?: PaintContext): string {
-	let out = `${searchGlyph(theme, head.glyph)} ${theme.fg("toolTitle", styledText(theme, head.title))}`;
+	const glyph = cx
+		? activityLead(cx, "execution", head.glyph === "search" ? "success" : activityState(head.glyph))
+		: searchGlyph(theme, head.glyph);
+	let out = `${glyph} ${theme.fg("toolTitle", styledText(theme, head.title))}`;
 	if (head.target !== undefined) out += `: ${mutedText(theme, head.target)}`;
 	if (head.scope) {
 		const scope = replaceTabs(head.scope);

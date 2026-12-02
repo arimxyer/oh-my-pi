@@ -17,6 +17,7 @@ import type { WebSearchTerm, WebSearchTermSource } from "../../tools/web-search"
 import { webLink } from "./file-common";
 import { expandHint, type FrameSection, frameInner, frameRows, hangingWrap } from "./frame";
 import { defineToolLook, toolProps } from "./look";
+import { activityLead } from "../activity-marker";
 
 /** Query characters a pending call shows. */
 const QUERY_CHARS = 80;
@@ -76,7 +77,7 @@ function sourceRows(
 
 function paintCall(cx: PaintContext, term: WebSearchTerm): Block {
 	const theme = cx.theme;
-	let head = `${theme.fg("muted", theme.symbols.symbol("status.pending"))} ${theme.fg("accent", "Web Search")}`;
+	let head = `${activityLead(cx, "execution", "pending")} ${theme.fg("accent", "Web Search")}`;
 	if (term.query) head += `: ${theme.fg("muted", truncate(replaceTabs(term.query), QUERY_CHARS))}`;
 	return { rows: wrap(head, cx.width) };
 }
@@ -84,7 +85,7 @@ function paintCall(cx: PaintContext, term: WebSearchTerm): Block {
 function paintLines(cx: PaintContext, lines: readonly string[], expanded: boolean): Block {
 	const theme = cx.theme;
 	const hidden = expanded ? 0 : Math.max(0, lines.length - RESPONSE_LINES);
-	let head = `${theme.fg("warning", theme.symbols.symbol("status.warning"))} ${theme.fg("dim", "Response")}`;
+	let head = `${activityLead(cx, "execution", "warning")} ${theme.fg("dim", "Response")}`;
 	if (hidden > 0) head += expandHint(theme);
 	const rows = wrap(head, cx.width);
 	const item = (last: boolean, text: string) =>
@@ -114,12 +115,7 @@ function paintWebSearch(node: UiNode, cx: PaintContext): Block {
 	if (!term.result) return paintCall(cx, term);
 	if (term.lines) return paintLines(cx, term.lines, expanded);
 	const tone = term.error !== undefined ? "error" : props.tone === "warning" ? "warning" : "success";
-	const glyph =
-		tone === "error"
-			? theme.fg("error", theme.symbols.symbol("status.error"))
-			: tone === "warning"
-				? theme.fg("warning", theme.symbols.symbol("status.warning"))
-				: theme.fg("accent", theme.symbols.symbol("tool.webSearch"));
+	const glyph = activityLead(cx, "execution", tone);
 	let head = `${glyph} ${theme.fg("accent", "Web Search")}: ${theme.fg("muted", term.provider ?? "")}`;
 	if (term.sourceCount !== undefined) head += ` ${theme.fg("dim", `${term.sourceCount} sources`)}`;
 	const inner = frameInner(cx.width);
