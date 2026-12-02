@@ -219,7 +219,7 @@ describe("grouped tool activity", () => {
 			display.toolOutputExpanded.set(false);
 			term.render();
 			expect(screen()).toContain("▸ 1 tool call");
-			expect(screen()).toContain("Failed");
+			expect(term.screen().find(line => line.includes("tool call"))).not.toContain("Failed");
 			expectFailureBadge();
 			expect(screen()).toContain("1 failed");
 		} finally {
@@ -280,8 +280,8 @@ describe("grouped tool activity", () => {
 			for (const width of [20, 24, 32, 40, 80, 160]) {
 				const [row] = paintNode(env, header, width).rows;
 				expect(row).toContain(env.theme().fg("error", "1 failed"));
-				expect(stripEscapes(row!)).toContain(settled ? "Failed" : "▸");
-				if (!settled) expect(stripEscapes(row!)).not.toContain("Failed");
+				expect(stripEscapes(row!)).toContain("▸");
+				expect(stripEscapes(row!)).not.toContain("Failed");
 				expect(visibleWidth(row!)).toBeLessThanOrEqual(width);
 			}
 			for (let width = 1; width < 20; width++)
