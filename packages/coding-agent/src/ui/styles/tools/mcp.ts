@@ -89,7 +89,7 @@ function paintMcp(node: UiNode, cx: PaintContext): Block {
 		expanded && term.args
 			? [
 					theme.fg("dim", "Args"),
-					...jsonRows(theme, term.args, EXPANDED_JSON).rows.map(row => truncate(row, cx.width)),
+					...jsonRows(theme, term.args, EXPANDED_JSON).rows,
 					"",
 					...output,
 				]
