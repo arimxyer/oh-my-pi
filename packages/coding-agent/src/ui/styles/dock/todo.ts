@@ -146,9 +146,9 @@ export function todoCompactLine(theme: Theme, view: TodoWindow): string {
 }
 
 function paintTodoHud(node: UiNode, cx: PaintContext): Block {
-	const model = termOf<{ todo: TodoHudModel }>(node).todo;
+	const { todo: model, compact } = termOf<{ todo: TodoHudModel; compact?: boolean }>(node);
 	const view = model?.window();
-	if (!model || !view || model.compact()) return EMPTY_BLOCK;
+	if (!model || !view || (compact ?? model.compact())) return EMPTY_BLOCK;
 	const theme = cx.theme;
 	const collapsed = model.collapsed();
 	const disclosure = theme.symbols.symbol(collapsed ? "nav.expand" : "nav.collapse");
