@@ -66,6 +66,8 @@ export class StatusHudModel {
 	readonly traySeat = signal(false);
 	/** The todo HUD, shown in the activity line natively and folded in on short terminals. */
 	readonly todo: TodoHudModel | undefined;
+	/** Another permanent region owns the shared todo view; do not repeat its compact projection. */
+	readonly suppressTodo = signal(false);
 	/** A click on a working row's stop control (the interrupt key's handler). */
 	onInterrupt: (() => void) | undefined;
 
@@ -85,7 +87,7 @@ export class StatusHudModel {
 	readonly occupied: Accessor<boolean> = () =>
 		this.current() !== undefined ||
 		this.idleTrailer() !== undefined ||
-		(this.todo?.compact() === true && this.todo.window() !== undefined);
+		(!this.suppressTodo() && this.todo?.compact() === true && this.todo.window() !== undefined);
 }
 
 /** See the module docs. */

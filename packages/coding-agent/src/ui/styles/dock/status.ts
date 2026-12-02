@@ -32,7 +32,7 @@ function paintActivity(node: UiNode, cx: PaintContext): Block {
 	const status = node.children().find(child => roleOf(child) === "omp.hud.status");
 	const block = status ? cx.paint(status, cx.width) : EMPTY_BLOCK;
 	const todo = model.todo;
-	const view = todo?.compact() ? todo.window() : undefined;
+	const view = !model.suppressTodo() && todo?.compact() ? todo.window() : undefined;
 	if (view) {
 		const lines = block.rows;
 		const right = todoCompactLine(cx.theme, view);
