@@ -1642,6 +1642,7 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@3df74c1c914b](
 - Collapsed waits and activity groups keep failed background jobs visible.
 - Advisor message markers match their heading color instead of using the IRC accent color.
 - Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
+- Active activity groups keep their running marker while showing recorded failures in a separate red count.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@a9d7650434f5](https://github.com/can1357/oh-my-pi/blob/a9d7650434f582146e5007983ec96c8a520c35be/packages/coding-agent/CHANGELOG.md).
 ## [19.4.1] - 2026-12-01
