@@ -60,6 +60,8 @@ export interface ExecRunOptions {
 	readonly now?: () => number;
 	/** The PTY's size: the frame's inner area. */
 	readonly ptyViewport?: { readonly cols: number; readonly rows: number };
+	/** Effective promotion keys, only on a live manual shell submission. */
+	readonly backgroundKeys?: readonly string[];
 }
 
 /** Terminal-only facts of a run (`term`), see the exec-run look. */
@@ -70,6 +72,8 @@ export type ExecRunTerm = {
 	readonly color: string;
 	/** Highlight language of an eval cell. */
 	readonly lang?: string;
+	readonly backgroundKeys: readonly string[];
+	readonly backgroundJobId?: string;
 	/** The output rows arrive styled (a PTY replay): no muted wash. */
 	readonly styled: boolean;
 	/** Output rows, one per line. */
@@ -116,6 +120,7 @@ export class ExecRun {
 	readonly source: string;
 	readonly excluded: boolean;
 	readonly language: ExecLanguage;
+	readonly backgroundKeys: readonly string[];
 	readonly #now: () => number;
 	readonly #startedAt: number;
 	readonly #endedAt = signal<number | undefined>(undefined);
@@ -125,6 +130,7 @@ export class ExecRun {
 	readonly #completion = signal<ExecCompletion | undefined>(undefined);
 	readonly #expanded = signal(false);
 	readonly #pty = signal(false);
+	readonly #backgroundJobId = signal<string | undefined>(undefined);
 	readonly #ptyViewport: { readonly cols: number; readonly rows: number };
 	#replay: PtyReplay | undefined;
 
@@ -133,6 +139,7 @@ export class ExecRun {
 		this.source = options.source;
 		this.excluded = options.excluded ?? false;
 		this.language = options.language ?? "python";
+		this.backgroundKeys = options.backgroundKeys ?? [];
 		this.#now = options.now ?? Date.now;
 		this.#startedAt = this.#now();
 		this.#ptyViewport = options.ptyViewport ?? { cols: 78, rows: 20 };
@@ -161,6 +168,15 @@ export class ExecRun {
 
 	get pty(): Accessor<boolean> {
 		return this.#pty;
+	}
+
+	get backgroundJobId(): Accessor<string | undefined> {
+		return this.#backgroundJobId;
+	}
+
+	/** Promotion changes ownership, not the running status or output. */
+	setBackground(jobId: string): void {
+		this.#backgroundJobId.set(jobId);
 	}
 
 	/** Ms run so far, or in total once settled (read untracked: the terminal counts on). */
@@ -212,6 +228,12 @@ export class ExecRun {
 			const clean = sanitizeText(completion.output);
 			this.#lines.set(clean ? clean.split("\n").map(clampLine) : []);
 		}
+	}
+
+	/** A runner failure without an exit code is still a failed command. */
+	setError(message: string): void {
+		this.setComplete(undefined, false, { output: message });
+		this.#status.set("error");
 	}
 
 	setExpanded(expanded: boolean): void {
@@ -271,6 +293,8 @@ export function ExecRunBlock(props: { readonly run: ExecRun }): JSXNode {
 		kind: run.kind,
 		color,
 		...(shell ? {} : { lang }),
+		backgroundKeys: run.backgroundKeys,
+		backgroundJobId: run.backgroundJobId(),
 		styled: run.pty(),
 		lines: lines(),
 		images: images().list.map(image => imagePlaceholder(image)),
@@ -288,7 +312,13 @@ export function ExecRunBlock(props: { readonly run: ExecRun }): JSXNode {
 			age={() => (facts().running ? facts().ms : undefined)}
 			took={() => (facts().running ? undefined : facts().ms)}
 			exit={() => (facts().status === "error" ? run.exitCode() : undefined)}
-			note={() => (facts().status === "cancelled" ? "cancelled" : undefined)}
+			note={() =>
+				run.backgroundJobId()
+					? `Background ${run.backgroundJobId()}${facts().status === "cancelled" ? " · cancelled" : ""}`
+					: facts().status === "cancelled"
+						? "cancelled"
+						: undefined
+			}
 			frame="card"
 			collapsible
 			collapsed={() => !run.expanded()}
@@ -319,7 +349,10 @@ export function ExecRunBlock(props: { readonly run: ExecRun }): JSXNode {
 							state={state}
 							exitCode={run.exitCode()}
 							elapsedMs={facts().ms}
-							facts={completion?.minimized ? [`Minimized ${formatMinimized(completion.minimized)}`] : undefined}
+							facts={[
+								...(run.backgroundJobId() ? [`Background ${run.backgroundJobId()}`] : []),
+								...(completion?.minimized ? [`Minimized ${formatMinimized(completion.minimized)}`] : []),
+							]}
 							meta={
 								completion
 									? { truncation: completion.truncation, artifactError: completion.artifactError as never }
