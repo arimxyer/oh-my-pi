@@ -1,5 +1,6 @@
 import type { PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
 import type { ToolProps } from "./tools/look";
 
@@ -17,19 +18,24 @@ export type ActivityState =
 	| "interrupted"
 	| "muted";
 
-/** The marker itself always occupies three display cells, including custom theme glyphs. */
+/** A category glyph centered in three display cells, including custom theme glyphs. */
+export function activityGlyph(theme: Theme, category: ActivityCategory): string {
+	const key = `activity.${category}`;
+	let glyph = theme.symbols.symbol(key);
+	const width = visibleWidth(glyph);
+	if (width === 0 || width > 3) glyph = presetSymbols("ascii")[key]!;
+	const room = 3 - visibleWidth(glyph);
+	return " ".repeat(Math.floor(room / 2)) + glyph + " ".repeat(Math.ceil(room / 2));
+}
+
+/** Terminal event identity stays fixed while its state changes treatment. */
 export function activityMarker(
 	cx: PaintContext,
 	category: ActivityCategory,
 	state: ActivityState,
 	animate = true,
 ): string {
-	const key = `activity.${category}`;
-	let glyph = cx.theme.symbols.symbol(key);
-	const width = visibleWidth(glyph);
-	if (width === 0 || width > 3) glyph = presetSymbols("ascii")[key]!;
-	const room = 3 - visibleWidth(glyph);
-	const slot = " ".repeat(Math.floor(room / 2)) + glyph + " ".repeat(Math.ceil(room / 2));
+	const slot = activityGlyph(cx.theme, category);
 	const color =
 		state === "error"
 			? "error"

@@ -32,6 +32,8 @@ export interface ThemeOptions {
 	readonly depth?: ColorDepth;
 	/** Symbol preset chosen in settings; wins over the theme file's `symbols.preset`. */
 	readonly symbolPreset?: SymbolPreset;
+	/** Preset for activity markers only; unset inherits the global symbols and theme overrides. */
+	readonly activitySymbolPreset?: SymbolPreset;
 	/** Shift `toolDiffAdded` from green toward blue (red–green color blindness). */
 	readonly colorBlindMode?: boolean;
 	/** How the terminal draws emoji-capable glyphs; picks their form in the symbol table (default conservative). */
@@ -230,6 +232,7 @@ export class ResolvedTheme implements Theme {
 		this.#attributeOrder = typo === UNDERLINE ? ATTRIBUTE_ORDER : [typo, ...ATTRIBUTE_ORDER];
 		this.symbols = new ThemeSymbols({
 			preset: options.symbolPreset ?? json.symbols?.preset ?? "unicode",
+			activityPreset: options.activitySymbolPreset,
 			overrides: json.symbols?.overrides,
 			spinnerFrames: json.symbols?.spinnerFrames,
 			emoji: options.emoji,

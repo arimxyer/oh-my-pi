@@ -847,6 +847,8 @@
 - Todo headings align with sibling tool markers inside activity trees.
 - Wait rows can be expanded and collapsed repeatedly, including interrupted waits.
 - Collapsed waits and activity groups keep failed background jobs visible.
+- Advisor message markers match their heading color instead of using the IRC accent color.
+- Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
 
 ## [19.4.1] - 2026-12-01
 
