@@ -296,6 +296,7 @@
 - Advisor message markers match their heading color instead of using the IRC accent color.
 - Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
 - Active activity groups keep their running marker while showing recorded failures in a separate red count.
+- Group headers show failure counts without a leading “Failed” label that implies every step failed.
 
 ## [19.4.1] - 2026-12-01
 
