@@ -282,6 +282,7 @@
 ### Fixed
 
 - Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
+- Expanded tool arguments wrap to the terminal width instead of cutting off long values.
 
 ## [19.4.1] - 2026-12-01
 
