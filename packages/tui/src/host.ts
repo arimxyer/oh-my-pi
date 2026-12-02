@@ -42,10 +42,13 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { markExpectedCleanupError } from "@oh-my-pi/pi-utils/postmortem";
 import { type Accessor, type Reactive, signal } from "./reactive";
 
+export type { TerminalSidebar } from "./term/backend";
+
 /** Configuration of {@link startHost}. */
 export interface HostOptions extends Pick<
 	TermBackendOptions,
 	| "screen"
+	| "sidebar"
 	| "isPrompt"
 	| "copySelection"
 	| "copyOnSelect"
@@ -450,6 +453,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
 			...(options.spinnerInterval === undefined ? {} : { spinnerInterval: options.spinnerInterval }),
 			...(options.reduceMotion ? { reduceMotion: options.reduceMotion } : {}),
 			...(options.screen ? { screen: options.screen } : {}),
+			...(options.sidebar ? { sidebar: options.sidebar } : {}),
 			...(options.isPrompt ? { isPrompt: options.isPrompt } : {}),
 			...(options.copySelection ? { copySelection: options.copySelection } : {}),
 			...(options.copyOnSelect ? { copyOnSelect: options.copyOnSelect } : {}),

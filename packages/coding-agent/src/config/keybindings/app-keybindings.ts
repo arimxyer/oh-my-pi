@@ -55,6 +55,7 @@ interface AppKeybindings {
 	"app.transcript.top": true;
 	"app.transcript.bottom": true;
 	"app.agents.hub": true;
+	"app.sidebar.toggle": true;
 	"app.session.new": true;
 	"app.session.tree": true;
 	"app.session.fork": true;
@@ -317,6 +318,10 @@ export const KEYBINDINGS = {
 	"app.agents.hub": {
 		defaultKeys: "alt+a",
 		description: "Open the agent hub",
+	},
+	"app.sidebar.toggle": {
+		defaultKeys: "alt+shift+b",
+		description: "Toggle the project status sidebar",
 	},
 	"app.session.observe": {
 		defaultKeys: "ctrl+s",

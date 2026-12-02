@@ -10,7 +10,7 @@
  * Agent rows send `subagents.focus=<id>`; the main link uses the main id.
  * The expander sends `subagents.toggle`; the rest of the header folds the list.
  */
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import type { Accessor, UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
@@ -77,9 +77,17 @@ function callLine(theme: Theme, call: SubagentCall, width: number, now: number):
 }
 
 function paintSubagents(node: UiNode, cx: PaintContext): Block {
-	const model = termOf<{ subagents: SubagentHudModel }>(node).subagents;
-	const entries = model?.entries() ?? [];
-	if (!model || (entries.length === 0 && !model.viewing())) return EMPTY_BLOCK;
+	const {
+		subagents: model,
+		summary,
+		entries: projected,
+	} = termOf<{
+		subagents: SubagentHudModel;
+		summary?: Accessor<string>;
+		entries?: Accessor<readonly SubagentEntry[]>;
+	}>(node);
+	const entries = projected?.() ?? model?.entries() ?? [];
+	if (!model || (entries.length === 0 && !model.viewing() && !summary)) return EMPTY_BLOCK;
 	const theme = cx.theme;
 	const dim = (text: string): string => theme.fg("dim", text);
 	const symbols = theme.symbols;
@@ -89,7 +97,7 @@ function paintSubagents(node: UiNode, cx: PaintContext): Block {
 	const back = model.viewing() ? truncate(theme.style("accent underline", "← Main agent"), content) : "";
 	const backWidth = visibleWidth(back);
 	const title = truncate(
-		`${theme.fg("accent", symbols.symbol(model.collapsed() ? "nav.expand" : "nav.collapse"))} ${theme.style("strong", theme.fg("accent", "Subagents"))}${dim(`${symbols.symbol("sep.dot")}${entries.length} running`)}`,
+		`${theme.fg("accent", symbols.symbol(model.collapsed() ? "nav.expand" : "nav.collapse"))} ${theme.style("strong", theme.fg("accent", "Subagents"))}${dim(`${symbols.symbol("sep.dot")}${summary?.() ?? `${entries.length} running`}`)}`,
 		Math.max(0, content - backWidth - (back ? 2 : 0)),
 	);
 	const titleWidth = visibleWidth(title);

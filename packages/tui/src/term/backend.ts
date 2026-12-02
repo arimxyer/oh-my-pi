@@ -36,7 +36,8 @@ import { dropCutImages, holdsImage } from "../driver/images/anchor";
 import { DEFAULT_CELL } from "../driver/images/fit";
 import type { TerminalImages } from "../driver/images/store";
 import { KITTY_PLACEHOLDER } from "../driver/images/kitty";
-import { clipViewportImages, maskOverlayImages } from "../driver/images/viewport";
+import { clipViewportImages, joinViewportColumns, maskOverlayImages } from "../driver/images/viewport";
+import { column, coveredCells } from "../driver/output/ansi";
 import { bubbleEvent, bubbleKey, bubblePaste, keypathOf, pathTo } from "../dispatch";
 import type { KeyEvent } from "../events";
 import type { ScrollRequest, UiNode } from "../node";
@@ -117,6 +118,8 @@ interface SessionWindow {
 	/** Transcript rows on screen (the indicator row included). */
 	readonly rows: number;
 	readonly width: number;
+	/** Full left lane width, including its optional scrollbar. */
+	readonly columns: number;
 	/** The wheel scrolls it: no modal sheet owns the pointer. */
 	readonly wheel: boolean;
 	/** First hit belonging to the pinned header; underlying row-zero hits cannot receive its clicks. */
@@ -127,6 +130,13 @@ interface SessionWindow {
 export interface ReplayOptions {
 	/** Keep an inline dock that has already reached the bottom at the same terminal size. */
 	readonly preserveDock?: boolean;
+}
+
+/** App-owned roots in the terminal session's full-height right region. */
+export interface TerminalSidebar {
+	readonly nodes: readonly UiNode[];
+	/** Region width in cells, including any separator the app paints. */
+	readonly width: number;
 }
 
 /** Options of a {@link TermBackend}. */
@@ -171,6 +181,8 @@ export interface TermBackendOptions {
 	readonly images?: PaintImages;
 	/** Where the session draws (may change at runtime: frames follow it). Default `inline`. */
 	readonly screen?: Accessor<ScreenMode>;
+	/** Fullscreen session only. The app determines responsive eligibility and owns node scrolling. */
+	readonly sidebar?: Accessor<TerminalSidebar | undefined>;
 	/** Copy plain transcript text through the host's clipboard service. */
 	readonly copySelection?: (text: string) => void;
 	/** Copy non-empty fullscreen selections on release (default true). */
@@ -260,6 +272,14 @@ function screenAbove(pin: Pin | undefined, width: number, height: number): numbe
 	return pin.bottom ? Math.max(0, height - pin.span) : pin.below;
 }
 
+interface PositionedHit {
+	readonly hit: Hit;
+	top: number;
+	readonly left: number;
+	/** A region can clip a hit without changing the widget's local coordinates. */
+	readonly clip?: { readonly top: number; readonly bottom: number; readonly left: number; readonly right: number };
+}
+
 interface Placed {
 	readonly block: Block;
 	/** Viewport row of the block's first row. */
@@ -319,6 +339,17 @@ function layerAnchor(node: UiNode): string {
 	return typeof props.anchor === "string" ? props.anchor : "center";
 }
 
+/** Materialize absolute columns before cell slicing; joined continuation rows can skip their left lane. */
+function materializeColumns(row: string): string {
+	let result = "";
+	let from = 0;
+	for (const match of row.matchAll(/\x1b\[(\d+)G/g)) {
+		result = padTo(result + row.slice(from, match.index), Math.max(0, Number(match[1]) - 1));
+		from = match.index + match[0].length;
+	}
+	return from ? result + row.slice(from) : row;
+}
+
 /** Overlay `block` onto `rows` at (`top`, `left`), cutting the rows underneath. */
 function composite(
 	rows: string[],
@@ -331,7 +362,9 @@ function composite(
 	for (let i = 0; i < block.rows.length; i++) {
 		const target = top + i;
 		if (target < 0 || target >= rows.length) continue;
-		const base = padTo(rows[target] ?? "", width);
+		const original = rows[target] ?? "";
+		const skipped = /^\x1b\[(\d+)G/.exec(original);
+		const base = padTo(materializeColumns(original), width);
 		const cell = block.rows[i]!;
 		const cellWidth = visibleWidth(cell);
 		const before = padTo(base, left);
@@ -346,7 +379,14 @@ function composite(
 					? sliceColumns(full, afterStart, width)
 					: sliceAfter(full, afterStart);
 		}
-		rows[target] = `${before}\x1b[0m${cell}\x1b[0m${after}`;
+		const joined = `${before}\x1b[0m${cell}\x1b[0m${after}`;
+		const skip = skipped ? Math.min(Number(skipped[1]) - 1, coveredCells(rows, target)) : 0;
+		// A sheet outside the covered prefix must not turn the continuation's skipped cells into
+		// painted blanks. A sheet inside it instead draws at its real physical column.
+		rows[target] =
+			skip && Bun.stripANSI(sliceColumns(joined, 0, skip)).trim() === ""
+				? column(skip) + sliceColumns(joined, skip, width)
+				: joined;
 	}
 }
 
@@ -530,7 +570,7 @@ export class TermBackend {
 	readonly #retiring = new Set<UiNode>();
 	#nextPin: Pin | undefined;
 	#nextHistoryId = 1;
-	#hits: { readonly hit: Hit; readonly top: number; readonly left: number }[] = [];
+	#hits: PositionedHit[] = [];
 	/** Layer stack these hits were painted for; queued reports cannot click through a newly opened modal. */
 	#hitLayer: readonly UiNode[] | undefined;
 	/** The driver lost history: the next frame replays the committed ledger. */
@@ -540,6 +580,9 @@ export class TermBackend {
 	#search: TranscriptSearch | undefined;
 	/** The fullscreen transcript window the last frame drew; undefined when none is on screen. */
 	#window: SessionWindow | undefined;
+	/** Sidebar roots actually displayed in the last session frame. */
+	#sidebar: TerminalSidebar | undefined;
+	#sidebarRoots: readonly UiNode[] = [];
 	#index: TranscriptIndex | undefined;
 	#pointer: TranscriptPointer | undefined;
 	#pointerFocused = true;
@@ -775,10 +818,14 @@ export class TermBackend {
 			this.requestRender();
 			return false;
 		}
+		// Search owns only the left lane; right-region widgets keep their mouse input.
+		if (event.type === "mouse" && this.#sidebar && event.mouse.col >= (this.#window?.columns ?? 0)) return false;
 		if (
 			event.type === "mouse" &&
 			event.mouse.action === "press" &&
 			event.mouse.row < (this.#window?.rows ?? 0) &&
+			event.mouse.col >= 0 &&
+			event.mouse.col < (this.#window?.columns ?? 0) &&
 			(event.mouse.button === "wheel-up" || event.mouse.button === "wheel-down")
 		) {
 			search.browse();
@@ -1076,7 +1123,7 @@ export class TermBackend {
 		const width = Math.max(1, this.#driver.columns);
 		const height = Math.max(1, this.#driver.rows);
 		const flush = this.#flushing;
-		const hits: { hit: Hit; top: number; left: number }[] = [];
+		const hits: PositionedHit[] = [];
 		let cursor: Cell | null = null;
 
 		// The shutdown flush writes the transcript inline: transient layers are no part of it.
@@ -1084,6 +1131,8 @@ export class TermBackend {
 		if (this.#hitLayer !== layer) this.#pointer?.blur();
 		this.#pointerCovers.length = 0;
 		this.#hitLayer = layer;
+		this.#sidebar = undefined;
+		this.#sidebarRoots = [];
 		/** Draw a layer node over `rows` (centered, or at its `top`/`bottom` anchor). */
 		const place = (rows: string[], node: UiNode): void => {
 			// Modal sheets own the pointer everywhere, including their margins and non-interactive rows.
@@ -1139,7 +1188,31 @@ export class TermBackend {
 				node => node.kind === "overlay" && (node.props() as { modal?: boolean }).modal === true,
 			);
 			if (modal) this.#pointer?.blur();
-			const session = this.#composeSession(width, height, hits, !modal);
+			const requested = this.#options.sidebar?.();
+			const sidebarWidth =
+				requested?.nodes.length && Number.isFinite(requested.width)
+					? Math.max(0, Math.min(width - 1, Math.floor(requested.width)))
+					: 0;
+			if (sidebarWidth > 0 && requested) this.#sidebar = { nodes: requested.nodes, width: sidebarWidth };
+			const leftWidth = width - sidebarWidth;
+			const session = this.#composeSession(leftWidth, height, hits, !modal);
+			if (this.#sidebar) {
+				const firstHit = hits.length;
+				const sidebar = this.#composeSidebar(this.#sidebar, leftWidth, height, hits);
+				this.#pointerCovers.push({ top: 0, bottom: height, left: leftWidth, right: width, firstHit });
+				// Join bottom-up so continuation detection still reads the untouched left-lane rows.
+				for (let row = height - 1; row >= 0; row--) {
+					session.rows[row] = joinViewportColumns(
+						session.rows[row] ?? "",
+						sidebar.rows[row] ?? "",
+						leftWidth,
+						sidebarWidth,
+						coveredCells(session.rows, row),
+						coveredCells(sidebar.rows, row),
+					);
+				}
+				if (sidebar.cursor) session.cursor = sidebar.cursor;
+			}
 			cursor = session.cursor;
 			for (const node of layer) place(session.rows, node);
 			this.#hits = hits;
@@ -1589,7 +1662,7 @@ export class TermBackend {
 	#composeSession(
 		screenWidth: number,
 		height: number,
-		hits: { hit: Hit; top: number; left: number }[],
+		hits: PositionedHit[],
 		wheel: boolean,
 	): { rows: string[]; cursor: Cell | null } {
 		let cursor: Cell | null = null;
@@ -1690,6 +1763,7 @@ export class TermBackend {
 			top: index < main.length ? { node: main[index]!, row: skip } : undefined,
 			rows: room,
 			width,
+			columns: screenWidth,
 			wheel,
 			...(headerHits === undefined ? {} : { headerHits }),
 		};
@@ -1710,7 +1784,7 @@ export class TermBackend {
 		);
 		const rows = window;
 		if (search) {
-			const bar = search.bar(this.#driver.columns, room);
+			const bar = search.bar(screenWidth, room);
 			rows.push(bar.text);
 			return { rows, cursor: { row: room, col: bar.col } };
 		}
@@ -1733,8 +1807,41 @@ export class TermBackend {
 		return { rows, cursor };
 	}
 
+	/** Paint app-owned roots at the region height; their role painter owns any scrolling. */
+	#composeSidebar(sidebar: TerminalSidebar, left: number, height: number, hits: PositionedHit[]): Block {
+		const rows: string[] = [];
+		const roots: UiNode[] = [];
+		let cursor: Cell | undefined;
+		for (const node of sidebar.nodes) {
+			const top = rows.length;
+			if (top >= height) break;
+			const block = this.#paint(node, sidebar.width, height - top);
+			const count = Math.min(block.rows.length, height - top);
+			if (count > 0) roots.push(node);
+			for (let row = 0; row < count; row++) rows.push(block.rows[row]!);
+			if (this.#options.images) clipViewportImages(rows, top, block.rows, 0, count, this.#options.images.cell().h);
+			if (
+				block.cursor &&
+				block.cursor.row >= 0 &&
+				block.cursor.row < count &&
+				block.cursor.col >= 0 &&
+				block.cursor.col < sidebar.width
+			)
+				cursor = { row: top + block.cursor.row, col: left + block.cursor.col };
+			for (const hit of block.hits ?? []) {
+				if (hit.row >= count || hit.row + hit.height <= 0 || hit.col >= sidebar.width || hit.col + hit.width <= 0)
+					continue;
+				hits.push({ hit, top, left, clip: { top, bottom: top + count, left, right: left + sidebar.width } });
+			}
+		}
+		dropCutImages(rows, 0);
+		while (rows.length < height) rows.push("");
+		this.#sidebarRoots = roots;
+		return { rows, ...(cursor ? { cursor } : {}) };
+	}
+
 	#regions(): UiNode[] {
-		return [...this.#surface.layer(), ...this.#surface.dock(), ...this.#surface.main()];
+		return [...this.#surface.layer(), ...this.#sidebarRoots, ...this.#surface.dock(), ...this.#surface.main()];
 	}
 
 	#widgetContext(path: readonly UiNode[]): WidgetContext {
@@ -1774,7 +1881,8 @@ export class TermBackend {
 					const focused = this.#surface.focused();
 					const path = focused ? pathTo(this.#regions(), focused) : [];
 					if (bubblePaste(path, event.paste)) break;
-					if (focused) widgetFor(focused)?.paste?.(focused, event.paste, this.#widgetContext(path));
+					if (focused && path.length > 0)
+						widgetFor(focused)?.paste?.(focused, event.paste, this.#widgetContext(path));
 					break;
 				}
 				case "mouse":
@@ -1822,7 +1930,12 @@ export class TermBackend {
 		const firstHit = Math.max(cover ? cover.firstHit : 0, headerHits ?? 0);
 		this.#trackHover(viewportRow, mouse.col, firstHit);
 		for (let i = this.#hits.length - 1; i >= firstHit; i--) {
-			const { hit, top, left } = this.#hits[i]!;
+			const { hit, top, left, clip } = this.#hits[i]!;
+			if (
+				clip &&
+				(viewportRow < clip.top || viewportRow >= clip.bottom || mouse.col < clip.left || mouse.col >= clip.right)
+			)
+				continue;
 			const row = viewportRow - top - hit.row;
 			const col = mouse.col - left - hit.col;
 			if (row < 0 || col < 0 || row >= hit.height || col >= hit.width) continue;
@@ -1843,12 +1956,7 @@ export class TermBackend {
 				bubbleEvent(path, { type: "select", key: keypathOf(path), item: hit.item });
 				return;
 			}
-			if (
-				mouse.action === "press" &&
-				mouse.button === "left" &&
-				hit.toggle &&
-				hit.node.handlers.onToggle
-			) {
+			if (mouse.action === "press" && mouse.button === "left" && hit.toggle && hit.node.handlers.onToggle) {
 				const props = hit.node.props();
 				if (!("collapsible" in props) || props.collapsible !== true) continue;
 				pointer?.reset();
@@ -1857,7 +1965,7 @@ export class TermBackend {
 				return;
 			}
 		}
-		if (pointer && !cover) {
+		if (pointer && !cover && mouse.col >= 0 && mouse.col < (this.#window?.columns ?? 0)) {
 			pointer.input(mouse, viewportRow);
 		}
 	}
@@ -1866,7 +1974,12 @@ export class TermBackend {
 	#trackHover(viewportRow: number, column: number, firstHit: number): void {
 		let next: PointerHover | null = null;
 		for (let i = this.#hits.length - 1; i >= firstHit; i--) {
-			const { hit, top, left } = this.#hits[i]!;
+			const { hit, top, left, clip } = this.#hits[i]!;
+			if (
+				clip &&
+				(viewportRow < clip.top || viewportRow >= clip.bottom || column < clip.left || column >= clip.right)
+			)
+				continue;
 			const row = viewportRow - top - hit.row;
 			const col = column - left - hit.col;
 			if (row < 0 || col < 0 || row >= hit.height || col >= hit.width) continue;
