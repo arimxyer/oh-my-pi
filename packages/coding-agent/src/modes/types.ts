@@ -873,8 +873,10 @@ export interface InteractiveModeContext {
 	hasPendingSubmission(): boolean;
 	/** Move the `!`/`$` runs deferred by {@link presentExecRun} from the `pendingShell` slot into the transcript. */
 	flushPendingExecRuns(): void;
-	/** Drop the `!`/`$` runs deferred by {@link presentExecRun} (a transcript replay or session switch drops them with the transcript). */
+	/** Drop manual run previews and their provisional-row ownership on a session or branch change. */
 	clearPendingExecRuns(): void;
+	/** Restore unrecorded manual runs after rebuilding the current view's persisted messages. */
+	restorePendingExecRuns(): void;
 	flushPendingModelSwitch(): Promise<void>;
 	/** No argument restores the default; a function label is re-read on every frame. */
 	setWorkingMessage(message?: string | (() => string)): void;
@@ -1026,6 +1028,7 @@ export interface InteractiveModeContext {
 	handleDeleteCommand(): Promise<void>;
 	handleForkCommand(placement?: "pane" | "window"): Promise<void>;
 	handleBashCommand(command: string, excludeFromContext?: boolean): Promise<void>;
+	handleBackgroundBashCommand(): void;
 	handlePythonCommand(code: string, excludeFromContext?: boolean): Promise<void>;
 	handleMCPCommand(text: string): Promise<void>;
 	handleSSHCommand(text: string): Promise<void>;

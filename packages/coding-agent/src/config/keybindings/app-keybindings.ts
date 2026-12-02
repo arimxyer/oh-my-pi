@@ -7,6 +7,7 @@ import { type KeyId } from "./key-id";
  */
 interface AppKeybindings {
 	"app.interrupt": true;
+	"app.bash.background": true;
 	"app.clear": true;
 	"app.exit": true;
 	"app.suspend": true;
@@ -96,6 +97,10 @@ export const KEYBINDINGS = {
 	"app.interrupt": {
 		defaultKeys: "escape",
 		description: "Interrupt current operation",
+	},
+	"app.bash.background": {
+		defaultKeys: "ctrl+b",
+		description: "Send the foreground manual shell command to background",
 	},
 	"app.clear": {
 		defaultKeys: "ctrl+c",

@@ -17,8 +17,10 @@ import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import type { SessionContext, StrippedToolCallsMarker } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { normalizeCustomMessagePayload } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
+import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { activityGlyph } from "../../../src/ui/styles/activity-marker";
 import { ZERO_USAGE } from "../../helpers/agent-session-9";
 import { contextDisplay, createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
 
@@ -492,31 +494,39 @@ describe("UiHelpers.renderSessionContext — error-stop tool calls", () => {
 	});
 
 	it("shows the real results of an aborted Cursor turn and keeps the error on a call that never ran", async () => {
-		const text = (
-			await rendered([
-				assistant(
-					[
-						{ type: "toolCall", id: "read", name: "read", arguments: { path: "/tmp/file.txt" } },
-						{ type: "toolCall", id: "grep", name: "grep", arguments: { pattern: "foo" } },
-						{ type: "toolCall", id: "cut", name: "grep", arguments: { pattern: "bar" } },
-					],
-					{
-						api: "cursor-agent",
-						provider: "cursor",
-						model: "composer-2.5",
-						stopReason: "aborted",
-						errorMessage: "Deadline exceeded",
-					},
-				),
-				toolResult("read", "read", "read output saved before the abort"),
-				toolResult("grep", "grep", "grep output saved before the abort"),
-				toolResult("cut", "grep", "placeholder for the call that never ran", {
-					details: { __synthetic: true, source: "assistant_stop_aborted", executed: false },
-					isError: true,
-				}),
-			])
-		).text();
-		expect(text).toContain(`${currentTheme().symbols.symbol("status.success")} Read /tmp/file.txt`);
+		const harness = await rendered([
+			assistant(
+				[
+					{ type: "toolCall", id: "read", name: "read", arguments: { path: "/tmp/file.txt" } },
+					{ type: "toolCall", id: "grep", name: "grep", arguments: { pattern: "foo" } },
+					{ type: "toolCall", id: "cut", name: "grep", arguments: { pattern: "bar" } },
+				],
+				{
+					api: "cursor-agent",
+					provider: "cursor",
+					model: "composer-2.5",
+					stopReason: "aborted",
+					errorMessage: "Deadline exceeded",
+				},
+			),
+			toolResult("read", "read", "read output saved before the abort"),
+			toolResult("grep", "grep", "grep output saved before the abort"),
+			toolResult("cut", "grep", "placeholder for the call that never ran", {
+				details: { __synthetic: true, source: "assistant_stop_aborted", executed: false },
+				isError: true,
+			}),
+		]);
+		const text = harness.text();
+		const theme = currentTheme();
+		const terminal = createTestTerminal(() => ({ main: harness.ctx.shell.transcript.nodes }), {
+			columns: 120,
+			rows: 100,
+			theme,
+		});
+		const readRow = terminal.rows().find(row => Bun.stripANSI(row).includes("Read /tmp/file.txt"));
+		terminal.dispose();
+		expect(text).toContain("Read /tmp/file.txt");
+		expect(readRow).toContain(theme.fg("success", activityGlyph(theme, "execution")));
 		expect(text).toContain("grep output saved before the abort");
 		expect(text).not.toContain("placeholder for the call that never ran");
 		expect(count(text, "Deadline exceeded")).toBe(1);

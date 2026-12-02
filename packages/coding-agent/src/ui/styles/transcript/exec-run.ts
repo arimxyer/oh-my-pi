@@ -53,7 +53,7 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 			theme,
 			color,
 			width,
-			`${activityLead(cx, "execution", activityState(props.status))} ${theme.fg("muted", "You")}`,
+			`${activityLead(cx, "execution", activityState(props.status))} ${theme.fg("muted", `You${term.backgroundJobId ? ` · Background ${term.backgroundJobId}` : ""}`)}`,
 		),
 	];
 	const hits: Hit[] = [];
@@ -93,10 +93,17 @@ function paintExecRun(node: UiNode, cx: PaintContext): Block {
 	}
 	let label: string | undefined;
 	if (running) {
-		const interrupt = keyLabel(theme, appInterruptKeys()[0] ?? "escape");
-		label = theme.fg("muted", `Running… (${interrupt} to cancel)`);
+		if (term.backgroundJobId) {
+			label = theme.fg("muted", `Running in background (${term.backgroundJobId})`);
+		} else {
+			const interrupt = keyLabel(theme, appInterruptKeys()[0] ?? "escape");
+			const background = term.backgroundKeys[0];
+			const hint = background ? `${keyLabel(theme, background)} to background · ` : "";
+			label = theme.fg("muted", `Running… (${hint}${interrupt} to cancel)`);
+		}
 	} else if (props.status === "cancelled") label = theme.fg("muted", "Cancelled");
-	else if (props.status === "error") label = theme.fg("error", `exit ${props.exit}`);
+	else if (props.status === "error")
+		label = theme.fg("error", props.exit === undefined ? "Failed" : `exit ${props.exit}`);
 	rows.push(rule(theme, color, width, label));
 	return { rows, ...(hits.length > 0 ? { hits } : {}) };
 }

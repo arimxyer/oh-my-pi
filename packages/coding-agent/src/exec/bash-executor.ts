@@ -80,6 +80,12 @@ export interface BashExecutorOptions {
 	 * with a positive `timeout`.
 	 */
 	deadline?: ShellDeadline;
+	/**
+	 * Receives a control that removes the deadline from this same execution.
+	 * With a control, JavaScript owns the deadline instead of an immutable native timer.
+	 * The control returns false once the deadline has already fired.
+	 */
+	onTimeoutControl?: (disable: () => boolean) => void;
 	onChunk?: (chunk: string) => void;
 	/**
 	 * Receives the sink's current inline view ({@link OutputSink.preview}: the
@@ -130,9 +136,8 @@ export interface BashExecutorOptions {
 	 */
 	onTrace?: (trace: ShellTrace) => void;
 	/**
-	 * Invoked once the embedded shell starts the command, with a probe of the
-	 * live pids it spawned (empty once the run ends). Not called on the
-	 * user-shell paths.
+	 * Invoked once the command starts, with a probe of its live pids (empty
+	 * once the run ends). A PTY run reports its shell's pid.
 	 */
 	onStart?: (pids: () => readonly number[]) => void;
 	/**
@@ -728,6 +733,8 @@ async function executeUserShellPty(run: {
 	sink: OutputSink;
 	graphics: TerminalGraphicsDecoder;
 	dump: (notice?: string) => Promise<OutputSummary & { images?: ImageContent[] }>;
+	onStart?: (pids: () => readonly number[]) => void;
+	timeoutSignal?: AbortSignal;
 }): Promise<BashResult> {
 	const session = new PtySession();
 	const newlines = new StreamNewlineNormalizer();
@@ -742,7 +749,7 @@ async function executeUserShellPty(run: {
 			args: [...ensureInteractiveShellArgs(run.shell, run.args), run.command],
 			cwd: run.cwd,
 			env: run.env,
-			timeoutMs: run.timeoutMs,
+			timeoutMs: run.timeoutSignal ? undefined : run.timeoutMs,
 			signal: run.signal,
 			cols: run.pty.cols,
 			rows: run.pty.rows,
@@ -765,6 +772,10 @@ async function executeUserShellPty(run: {
 		},
 		err => {
 			if (err) return;
+			run.onStart?.(() => {
+				const pid = session.pid();
+				return pid === null ? [] : [pid];
+			});
 			run.pty.onStdin?.(data => {
 				try {
 					session.write(data);
@@ -774,7 +785,7 @@ async function executeUserShellPty(run: {
 			});
 		},
 	);
-	if (result.timedOut) {
+	if (result.timedOut || (run.timeoutSignal?.aborted && run.signal?.reason === run.timeoutSignal.reason)) {
 		return {
 			exitCode: undefined,
 			cancelled: true,
@@ -797,6 +808,31 @@ async function executeUserShellPty(run: {
 }
 
 export async function executeBash(command: string, options?: BashExecutorOptions): Promise<BashResult> {
+	let timeoutTimer: NodeJS.Timeout | undefined;
+	let timeoutDisabled = false;
+	let timeoutExpired = false;
+	options?.onTimeoutControl?.(() => {
+		if (timeoutExpired) return false;
+		timeoutDisabled = true;
+		if (timeoutTimer) {
+			clearTimeout(timeoutTimer);
+			timeoutTimer = undefined;
+		}
+		return true;
+	});
+	const armTimeout = (delayMs: number, onDeadline: () => void): void => {
+		const deadline = performance.now() + delayMs;
+		const expire = (): void => {
+			const remainingMs = deadline - performance.now();
+			if (remainingMs > 0) {
+				timeoutTimer = setTimeout(expire, remainingMs);
+				return;
+			}
+			timeoutExpired = true;
+			onDeadline();
+		};
+		timeoutTimer = setTimeout(expire, delayMs);
+	};
 	const settings = await Settings.init();
 	const baseShellConfig = settings.getShellConfig();
 	const shellConfig =
@@ -854,7 +890,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	// Create output sink for truncation and artifact handling
 	const graphics = new TerminalGraphicsDecoder();
 	const onChunk = usePty ? undefined : options?.onChunk;
-	const onPreview = usePty ? undefined : options?.onPreview;
+	const onPreview = options?.onPreview;
 	const sink: OutputSink = new OutputSink({
 		onChunk:
 			onChunk || onPreview
@@ -906,8 +942,20 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		};
 	}
 
+	const requestedTimeoutMs = options?.timeout;
+	const deadlineTimeoutMs =
+		timeoutDisabled || requestedTimeoutMs === 0 ? undefined : Math.max(1_000, requestedTimeoutMs ?? 300_000);
+	const controlledTimeout = options?.onTimeoutControl !== undefined;
 	if (usePty && ptyRequest) {
-		const requestedMs = options?.timeout;
+		const timeoutController = controlledTimeout ? new AbortController() : undefined;
+		if (timeoutController && deadlineTimeoutMs !== undefined) {
+			armTimeout(deadlineTimeoutMs, () => timeoutController.abort());
+		}
+		const signal = timeoutController
+			? options?.signal
+				? AbortSignal.any([options.signal, timeoutController.signal])
+				: timeoutController.signal
+			: options?.signal;
 		try {
 			return await executeUserShellPty({
 				shell,
@@ -916,13 +964,16 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				cwd: commandCwd,
 				env: buildUserShellPtyEnv(shellEnv, commandEnv),
 				pty: ptyRequest,
-				timeoutMs: requestedMs === 0 ? undefined : Math.max(1_000, requestedMs ?? 300_000),
-				signal: options?.signal,
+				timeoutMs: deadlineTimeoutMs,
+				signal,
+				timeoutSignal: timeoutController?.signal,
 				sink,
 				graphics,
 				dump,
+				onStart: options?.onStart,
 			});
 		} finally {
+			if (timeoutTimer) clearTimeout(timeoutTimer);
 			await sink.dispose();
 		}
 	}
@@ -998,11 +1049,9 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		userSignal.addEventListener("abort", abortHandler, { once: true });
 	}
 
-	let timeoutTimer: NodeJS.Timeout | undefined;
 	const timeoutDeferred = Promise.withResolvers<"timeout">();
-	const requestedTimeoutMs = options?.timeout;
-	const deadlineTimeoutMs = requestedTimeoutMs === 0 ? undefined : Math.max(1_000, requestedTimeoutMs ?? 300_000);
-	const nativeTimeoutMs = requestedTimeoutMs !== undefined && requestedTimeoutMs > 0 ? requestedTimeoutMs : undefined;
+	const nativeTimeoutMs =
+		!controlledTimeout && requestedTimeoutMs !== undefined && requestedTimeoutMs > 0 ? requestedTimeoutMs : undefined;
 	const nativeOwnsTimeout = nativeTimeoutMs !== undefined;
 	if (deadlineTimeoutMs !== undefined) {
 		const fallbackTimeoutMs = nativeOwnsTimeout
@@ -1028,13 +1077,12 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				timeoutTimer = setTimeout(onDeadline, nextMs);
 				return;
 			}
-			// Explicit timeouts are enforced inside omp-natives via `timeoutMs`.
-			// Give native cancellation time to flush pipeline output and drain the
-			// N-API bridge before this result-only watchdog gives up on the run.
-			if (!nativeOwnsTimeout) {
-				abortCurrentExecution();
-			}
+			timeoutExpired = true;
+			// Explicit timeouts are enforced inside omp-natives via `timeoutMs`: this watchdog gives
+			// native cancellation time to flush output first. A controllable deadline instead cancels
+			// this run through the same abort path.
 			timeoutDeferred.resolve("timeout");
+			if (!nativeOwnsTimeout) abortCurrentExecution();
 		};
 		timeoutTimer = setTimeout(onDeadline, fallbackTimeoutMs);
 	}

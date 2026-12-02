@@ -999,10 +999,8 @@ export class UiHelpers {
 			transcript.stage();
 			ctx.transcriptBlocks = new WeakMap();
 			ctx.pendingTools = new Map();
-			// Drops deferred `!`/`$` runs with the old transcript, then repaints the queued-message
-			// bar from the live session queue: a mid-turn rebuild (rewind, /tree) keeps the queue,
-			// so it must stay visible and editable.
-			ctx.clearPendingExecRuns();
+			// Deferred manual runs belong to the current view, not to the old
+			// transcript tree. Session/branch teardown clears them separately.
 			ctx.updatePendingMessagesDisplay();
 			while (true) {
 				const passRendererSetVersion = this.#textRendererSetVersion;
@@ -1041,6 +1039,8 @@ export class UiHelpers {
 				ctx.transcriptBlocks = new WeakMap();
 				ctx.pendingTools.clear();
 			}
+
+			if (!options.preserveExistingChat) ctx.restorePendingExecRuns();
 
 			// Rows drawn with the old text renderer set are already in scrollback; retire them as
 			// the direct renderer-change rebuild does.
