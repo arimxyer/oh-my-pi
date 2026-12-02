@@ -980,12 +980,14 @@ export class FrameWriter {
 			const kept = row === this.#shown[k] ? this.#bands[k] : undefined;
 			const band = kept ?? placeBand(row, this.#nextPlacement);
 			if (!band) continue;
-			if (!kept) this.#nextPlacement++;
+			if (!kept) this.#nextPlacement += band.deletions.length;
 			bands[k] = band;
 			(drawn ??= [...rows])[k] = band.row;
 		}
 		let retired = "";
-		for (const band of this.#bands) if (band && !bands.includes(band)) retired += band.deletion;
+		for (const band of this.#bands) {
+			if (band && !bands.includes(band)) retired += band.deletions.join("");
+		}
 		return { rows: drawn ?? rows, bands, retired };
 	}
 
@@ -1182,7 +1184,7 @@ export class FrameWriter {
 		const rows: FillRow[] = history.rows.map(row => {
 			const text = normalizeRow(row, this.#columns);
 			const band = placeBand(text, this.#nextPlacement);
-			if (band) this.#nextPlacement++;
+			if (band) this.#nextPlacement += band.deletions.length;
 			const plain = band?.row ?? text;
 			return { plain, marked: plain };
 		});
@@ -1357,12 +1359,12 @@ export class FrameWriter {
 			if (!entry) entry = normalizeRowMeta(raw, width);
 			nextNorm.set(raw, entry);
 			anchors ||= entry.text.includes("\x1b7\x1b[");
-			const placement = placeBand(entry.text, FIRST_ALT_PLACEMENT + row);
+			const placement = placeBand(entry.text, FIRST_ALT_PLACEMENT + row, height);
 			next.push(placement?.row ?? entry.text);
 			nextWidths.push(placement ? undefined : entry.width);
 			altGraphics ||= entry.graphics || Boolean(placement);
 			altOsc66 ||= entry.osc66;
-			if (placement) (placements ??= new Set()).add(placement.deletion);
+			if (placement) for (const deletion of placement.deletions) (placements ??= new Set()).add(deletion);
 		}
 		this.#altNormalized = nextNorm;
 		this.#altNormalizedWidth = width;

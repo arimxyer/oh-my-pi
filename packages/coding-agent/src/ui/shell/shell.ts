@@ -69,6 +69,7 @@ export interface ShellStartOptions extends Pick<
 	| "reduceMotion"
 	| "clear"
 	| "holdFirstFrame"
+	| "sidebar"
 > {
 	readonly theme: Accessor<Theme>;
 	readonly title?: string;
@@ -128,6 +129,7 @@ export class Shell {
 	/** The latest start until it settles; a stop that cancels it waits for it to hand back its late host. */
 	#starting: Promise<void> | undefined;
 	#stopping: Promise<void> | undefined;
+	#sidebar: HostOptions["sidebar"];
 	#theme: Accessor<Theme> | undefined;
 
 	constructor() {
@@ -156,6 +158,11 @@ export class Shell {
 
 	/** The terminal's size in cells (reactive; follows resizes once started). */
 	readonly size: Accessor<TerminalSize> = () => this.#size();
+	/** The conversation and dock size, excluding the optional terminal lane. */
+	readonly contentSize: Accessor<TerminalSize> = () => {
+		const size = this.#size();
+		return { columns: Math.max(0, size.columns - (this.#sidebar?.()?.width ?? 0)), rows: size.rows };
+	};
 
 	/** The running host (driver access, scrollback queries); undefined until started. */
 	get host(): Host | undefined {
@@ -218,6 +225,7 @@ export class Shell {
 			await this.#stopping.catch(() => {});
 			if (generation !== this.#generation) return;
 		}
+		this.#sidebar = options.sidebar;
 		const host = await startHost({
 			surface: this.surface,
 			theme: options.theme,
@@ -240,6 +248,7 @@ export class Shell {
 			...(options.spinnerInterval !== undefined ? { spinnerInterval: options.spinnerInterval } : {}),
 			...(options.reduceMotion ? { reduceMotion: options.reduceMotion } : {}),
 			...(options.screen ? { screen: options.screen } : {}),
+			...(options.sidebar ? { sidebar: options.sidebar } : {}),
 			copySelection: text =>
 				void copyToClipboard(text, { terminalOnly: !isClipboardTerminalLocal(), passthrough: true }),
 			isPrompt: node => this.transcript.blockOf(node)?.prompt === true,
@@ -294,7 +303,7 @@ export class Shell {
 		if (!theme || this.#native.peek()) return undefined;
 		ensureTerminalStylesLoaded();
 		const env = staticEnvironment(untrack(theme));
-		const { columns } = this.#size.peek();
+		const { columns } = this.contentSize();
 		let rows = 0;
 		const measure = (view: unknown): void => {
 			if (typeof view === "function") measure(untrack(view as () => unknown));

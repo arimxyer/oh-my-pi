@@ -15,7 +15,7 @@ async function renderFullJobs(running: AsyncJobSnapshotItem[]): Promise<string[]
 		settings: Settings.isolated(),
 		shell: {
 			native: () => false,
-			size: () => ({ columns: WIDTH, rows: 200 }),
+			contentSize: () => ({ columns: WIDTH, rows: 200 }),
 			dock: { slot: () => ({ set: (factory: () => JSXNode) => (report = factory), clear: () => {} }) },
 		},
 		keybindings: { keysFor: () => ["escape"] },
