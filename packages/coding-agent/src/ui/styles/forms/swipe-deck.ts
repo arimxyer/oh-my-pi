@@ -19,6 +19,7 @@ import { hexToRgb } from "@oh-my-pi/pi-utils/color";
 import { type MediaState, pictureRowLimit } from "../../forms/html-form/media";
 import type { Decision, SwipeDeckModel, Verdict } from "../../forms/html-form/swipe-model";
 import { actionKey, formatKeyHint } from "../../keys/hints";
+import { activityLead } from "../activity-marker";
 import { defineAskCardLook } from "../panels/ask-dialog";
 import { boxRows, termOf } from "../panels/common";
 import { CardCanvas, type Face, type Pose, type Surface } from "./card-raster";
@@ -326,7 +327,7 @@ function paintSwipeDeck(node: UiNode, cx: PaintContext): Block {
 	const theme = cx.theme;
 	const terminalRows = look.terminalRows ?? 40;
 	const index = model.current();
-	const head = title(model, look.remaining);
+	const head = `${activityLead(cx, "notice", "waiting")} ${title(model, look.remaining)}`;
 	if (model.hidden()) {
 		const left = model.cards.length - index;
 		const summary =

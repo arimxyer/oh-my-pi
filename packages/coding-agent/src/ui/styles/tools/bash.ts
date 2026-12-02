@@ -24,14 +24,13 @@ import {
 	frameRows,
 	PREVIEW_WINDOW_ROWS,
 	runningMs,
-	type StatusLine,
-	statusIcon,
 	statusLine,
 	tailRows,
 } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 import { shellVizRows } from "./shell-viz";
 import { toolCommandRows } from "./tool-command";
+import { activityLead, activityState } from "../activity-marker";
 
 /** A child of `node` by key, searched depth-first. */
 export function findChild(node: UiNode, key: string): UiNode | undefined {
@@ -96,16 +95,11 @@ function paintBash(node: UiNode, cx: PaintContext): Block {
 	const inputRows = expanded ? lines : capLines(theme, lines, PREVIEW_WINDOW_ROWS);
 	const outcome = term.outcome;
 	const title = typeof props.title === "string" ? props.title : "";
-	let header: string | undefined;
-	if (term.header) {
-		const glyph = !term.result
-			? statusIcon(cx, cx.spinnerInterval === 0 ? "pending" : "running")
-			: outcome === "success"
-				? theme.fg("accent", theme.symbols.symbol("tool.bash"))
-				: statusIcon(cx, outcome === "running" ? "pending" : outcome === "warning" ? "warning" : "error");
-		const line: StatusLine = { glyph, title, ...(term.intent ? { description: term.intent } : {}) };
-		header = statusLine(theme, line);
-	} else if (term.intent) header = statusLine(theme, { title: term.intent, titleColor: "muted" });
+	const header = statusLine(theme, {
+		glyph: activityLead(cx, "execution", activityState(props.status)),
+		title,
+		...(term.intent ? { description: term.intent } : {}),
+	});
 
 	// Rows naming the call when the frame is cut (headAndTail): the titled edge, else the bare edge and the command.
 	const tags: (string | undefined)[] = [];

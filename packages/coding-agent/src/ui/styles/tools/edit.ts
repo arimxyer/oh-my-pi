@@ -22,6 +22,7 @@ import type { EditBodyPart, EditCard, EditTerm } from "../../tools/edit";
 import { displayPath } from "../../tools/file-common";
 import { diagnosticsRows, fileLink } from "./file-common";
 import { edgeRow, expandHint, PREVIEW_WINDOW_ROWS, spinnerGlyph } from "./frame";
+import { activityLead } from "../activity-marker";
 import { defineToolLook, toolProps } from "./look";
 
 /** Changed hunks a collapsed diff keeps. */
@@ -269,24 +270,11 @@ interface PaintState {
 }
 
 function headGlyph(state: PaintState, icon: EditCard["icon"]): string {
-	const theme = state.cx.theme;
-	const symbol = (key: string, color: string): string => theme.fg(color, theme.symbols.symbol(key));
-	switch (icon) {
-		case "spin":
-			return state.spinning && state.cx.spinnerInterval > 0 ? spinnerGlyph(state.cx) : "";
-		case "pending":
-			return symbol("status.pending", "muted");
-		case "error":
-			return symbol("status.error", "error");
-		case "success":
-			return symbol("status.success", "success");
-		case "edit":
-			return symbol("tool.edit", "accent");
-		case "delete":
-			return symbol("tool.delete", "accent");
-		case "move":
-			return symbol("tool.move", "accent");
-	}
+	return activityLead(
+		state.cx,
+		"execution",
+		icon === "spin" ? "running" : icon === "pending" ? "pending" : icon === "error" ? "error" : "success",
+	);
 }
 
 /** `glyph Title: icon path → rename` plus suffixes, its paths middle-cut until it fits the top edge. */

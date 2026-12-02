@@ -19,6 +19,7 @@ import { paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
 import { mermaidRows } from "@oh-my-pi/pi-tui/text/markdown/mermaid";
 import { fitColumns, longestWord } from "@oh-my-pi/pi-tui/text/markdown/table";
 import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
+import { activityLead } from "../activity-marker";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { padTo, sliceCells, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
@@ -895,7 +896,7 @@ function paintHtmlForm(node: UiNode, cx: PaintContext): Block {
 	}
 	content.push(...skip);
 	const omissions = `${view.note?.omittedBefore ? "‹" : ""}${view.note?.omittedAfter ? "›" : ""}`;
-	const head = title(look);
+	const head = `${activityLead(cx, "notice", "waiting")} ${title(look)}`;
 	// The caret as the hardware cursor: past the top border, past `│ ` on its row, and left of a scroll bar. Only
 	// while the form holds the keys and the card the terminal's focus: an overlay holding them keeps its own cursor.
 	const caret = view.focused && cx.focused(node) ? column.caret : undefined;

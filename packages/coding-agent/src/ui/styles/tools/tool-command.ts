@@ -6,14 +6,15 @@ import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import type { ToolCommandTerm } from "../../tools/tool-command";
 import { defaultCard, tint } from "./default";
 import { legacyPartRows } from "./legacy";
-import { statusGlyph, statusIcon, statusLine } from "./frame";
+import { statusGlyph, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolLook, toolProps } from "./look";
+import { activityLead } from "../activity-marker";
 
 /** The `--help` row. */
 function helpRow(cx: PaintContext, term: ToolCommandTerm, width: number): string {
 	const theme = cx.theme;
 	const line = statusLine(theme, {
-		glyph: statusIcon(cx, term.exitCode === 0 ? "success" : "error"),
+		glyph: activityLead(cx, "execution", term.exitCode === 0 ? "success" : "error"),
 		title: term.commandLabel,
 		description: theme.fg("dim", "--help"),
 	});
@@ -35,7 +36,7 @@ export function toolCommandRows(node: UiNode, cx: PaintContext, width: number, e
 		...defaultCard(
 			cx.theme,
 			{
-				glyph: statusIcon(cx, failed ? "error" : "success"),
+				glyph: activityLead(cx, "execution", failed ? "error" : "success"),
 				title: term.commandLabel,
 				tint: failed ? "toolErrorBg" : "toolSuccessBg",
 				args: term.args,

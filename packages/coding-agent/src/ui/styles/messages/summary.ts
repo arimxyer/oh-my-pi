@@ -2,19 +2,19 @@
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { renderMarkdownFrame } from "@oh-my-pi/pi-tui/text/markdown/index";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { SummaryTerm } from "../../transcript/messages/summaries";
 import { expandKeyLabel } from "../../keys/hints";
 import { fillRow, propsOf, termOf } from "./fill";
+import { activityMarker } from "../activity-marker";
 
 function dividerRow(cx: PaintContext, term: Partial<SummaryTerm>): string {
 	const theme = cx.theme;
-	const glyph = term.glyph ? theme.symbols.icon(term.glyph) : "";
-	let label = glyph ? `${glyph} ${term.label ?? ""}` : (term.label ?? "");
-	if (term.warning) label += ` ${theme.fg("warning", theme.symbols.icon("status.warning"))}`;
+	let label = `${activityMarker(cx, "history", term.warning ? "warning" : "muted")} ${term.label ?? ""}`;
+	if (term.warning) label += ` ${theme.fg("warning", "Warning")}`;
 	const hint = `${theme.symbols.symbol("sep.dot").trim()} ${expandKeyLabel(theme)}`;
 	const remaining = cx.width - visibleWidth(`${label} ${hint}`) - 2;
-	if (remaining < 4) return theme.fg("muted", label);
+	if (remaining < 4) return truncate(theme.fg("muted", label), cx.width);
 	const left = Math.floor(remaining / 2);
 	const rule = theme.symbols.box.horizontal;
 	return `${theme.fg("dim", rule.repeat(left))} ${theme.fg("muted", label)} ${theme.fg("dim", hint)} ${theme.fg("dim", rule.repeat(remaining - left))}`;

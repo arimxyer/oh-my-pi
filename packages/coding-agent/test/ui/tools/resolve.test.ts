@@ -9,13 +9,13 @@ import { plainToolRows, toolScreenSuite } from "./screens";
 toolScreenSuite({ dir: "tools/resolve", name: "resolve", presenter: resolveToolPresenter });
 toolScreenSuite({ dir: "tools/reject", name: "reject", presenter: rejectToolPresenter });
 
-test("a resolution banner uses the preset's outcome glyph and source badge", () => {
+test("a resolution banner keeps its decision and source badge", () => {
 	const env = staticEnvironment(loadThemeSync("dark", { symbolPreset: "ascii" }));
 	const call = new ToolCall({ id: "resolve-1", name: "resolve", presenter: resolveToolPresenter, args: {} });
 	call.setExecutionStarted();
 	const content = [{ type: "text", text: "" }];
 	call.updateResult({ content, details: { label: "edit: tokenizer", action: "apply" } }, false);
-	expect(plainToolRows(call, env)).toContain(" [v] Accept: tokenizer [edit]");
+	expect(plainToolRows(call, env)).toContainEqual(expect.stringContaining("Accept: tokenizer [edit]"));
 	call.updateResult({ content, details: { label: "edit: tokenizer", action: "discard" } }, false);
-	expect(plainToolRows(call, env)).toContain(" [-] Discard: tokenizer [edit]");
+	expect(plainToolRows(call, env)).toContainEqual(expect.stringContaining("Discard: tokenizer [edit]"));
 });

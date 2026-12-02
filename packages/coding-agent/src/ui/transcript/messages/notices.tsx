@@ -24,6 +24,7 @@ import type { NotificationRule } from "../../../session/transcript/ttsr-notifica
 import { expandKeyLabel } from "../../keys/hints";
 import { cardExpansion } from "../expansion";
 import { ansiSpans } from "./spans";
+import type { ActivityCategory, ActivityState } from "../../styles/activity-marker";
 
 export type NoticeTone = "info" | "success" | "warning" | "error";
 
@@ -113,6 +114,8 @@ export function NoticeLine(props: { tone: "warning" | "error"; message: string }
 /** One status row: colored parts joined by spaces (absent parts skipped), and its native notice row. */
 export interface StatusRow {
 	readonly parts: readonly ({ readonly text: string; readonly color?: string } | undefined)[];
+	/** Terminal category/state; native notices keep their own icon and layout. */
+	readonly activity?: { readonly category: ActivityCategory; readonly state: ActivityState };
 	/** Cells before the row (and its wrapped continuations); default 1. */
 	readonly indent?: number;
 	readonly native: {
