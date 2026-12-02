@@ -1629,6 +1629,7 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@3df74c1c914b](
 ### Fixed
 
 - Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
+- Expanded tool arguments wrap to the terminal width instead of cutting off long values.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@a9d7650434f5](https://github.com/can1357/oh-my-pi/blob/a9d7650434f582146e5007983ec96c8a520c35be/packages/coding-agent/CHANGELOG.md).
 ## [19.4.1] - 2026-12-01
