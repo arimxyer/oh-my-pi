@@ -26,6 +26,9 @@ export interface ReportPanelProps {
 /** Rows of the panel's chrome around its body (borders, blank rows, the hint). */
 const REPORT_CHROME_ROWS = 5;
 
+/** Smallest panel with its chrome and one readable body row. */
+export const MIN_REPORT_ROWS = REPORT_CHROME_ROWS + 1;
+
 /** Per scroll key: the native request and the terminal's next offset from the current one and the page size. */
 const SCROLL_KEYS: Readonly<Record<string, readonly [ScrollRequest["by"], (at: number, page: number) => number]>> = {
 	pageDown: ["page-down", (at, page) => at + page],
@@ -42,6 +45,16 @@ export function ReportPanel(props: ReportPanelProps): JSXNode {
 	const offset = signal(0);
 	/** Unbounded until the first terminal paint; scrolling past the end must not bank rows an upward scroll pays back. */
 	const geometry: ReportGeometry = { maxOffset: Number.POSITIVE_INFINITY };
+	const scrollByKey = (id: string): boolean => {
+		const scroll = SCROLL_KEYS[id];
+		if (!scroll) return false;
+		const [by, target] = scroll;
+		const viewport = Math.max(1, (untrack(() => props.maxRows?.()) ?? Number.POSITIVE_INFINITY) - REPORT_CHROME_ROWS);
+		const next = target(untrack(offset), Math.max(1, viewport - 1));
+		offset.set(Math.max(0, Math.min(next, geometry.maxOffset)));
+		request.set({ by, n: (untrack(request)?.n ?? 0) + 1 });
+		return true;
+	};
 	return (
 		<col
 			role={() => (nativeRendering() ? undefined : "omp.report")}
@@ -54,24 +67,15 @@ export function ReportPanel(props: ReportPanelProps): JSXNode {
 				geometry,
 			})}
 			onKey={key => {
-				const scroll = SCROLL_KEYS[selectKeyId(key)];
-				if (scroll) {
-					const [by, target] = scroll;
-					const viewport = Math.max(
-						1,
-						(untrack(() => props.maxRows?.()) ?? Number.POSITIVE_INFINITY) - REPORT_CHROME_ROWS,
-					);
-					const next = target(untrack(offset), Math.max(1, viewport - 1));
-					offset.set(Math.max(0, Math.min(next, geometry.maxOffset)));
-					request.set({ by, n: (untrack(request)?.n ?? 0) + 1 });
-					return true;
-				}
+				if (scrollByKey(selectKeyId(key))) return true;
 				if (!matchesSelectCancel(key)) return false;
 				props.onClose();
 				return true;
 			}}
 			onAction={act => {
 				if (act === "close") props.onClose();
+				else if (act === "scroll-up") scrollByKey("up");
+				else if (act === "scroll-down") scrollByKey("down");
 			}}
 		>
 			<col key="body" role="omp.report.body" scroll={request}>
