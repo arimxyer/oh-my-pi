@@ -216,10 +216,8 @@ export class EventStream<T, R = T> implements AsyncIterable<T> {
 }
 
 export class AssistantMessageEventStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
-	/** When each open thinking block's `thinking_start` passed (`performance.now()`), by content index. */
-	readonly #thinkingSince = new Map<number, number>();
-	/** Each ended thinking block's duration (ms), by content index, for the final message. */
-	readonly #thinkingTook = new Map<number, number>();
+	/** Stream receipt clocks, shared by provider events and consumer-side cancellation. */
+	readonly #thinkingClocks = new Map<number, { start: number; startedAt: number; duration?: number }>();
 
 	constructor() {
 		super(
@@ -253,37 +251,68 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 		this.deliver(event);
 	}
 
-	/**
-	 * Stamps each thinking block's {@link ThinkingContent.duration}: every provider's reasoning
-	 * passes here, so the persisted message keeps how long the model thought. The final message
-	 * gets the stamps too, by content index, when the provider built it from fresh blocks.
-	 */
-	#timeThinking(event: AssistantMessageEvent): void {
-		switch (event.type) {
-			case "thinking_start":
-				this.#thinkingSince.set(event.contentIndex, performance.now());
-				return;
-			case "thinking_end": {
-				const since = this.#thinkingSince.get(event.contentIndex);
-				if (since === undefined) return;
-				this.#thinkingSince.delete(event.contentIndex);
-				const took = Math.round(performance.now() - since);
-				this.#thinkingTook.set(event.contentIndex, took);
-				stampThinking(event.partial, event.contentIndex, took);
-				return;
-			}
-			case "done":
-			case "error": {
-				const message = event.type === "done" ? event.message : event.error;
-				for (const [index, took] of this.#thinkingTook) stampThinking(message, index, took);
-				return;
+	/** Close any open thought and retain its measured duration when the consumer stops the stream. */
+	finishThinking(message: AssistantMessage): void {
+		this.#closeThinking();
+		this.#stampThinking(message);
+	}
+
+	#closeThinking(): void {
+		if (this.#thinkingClocks.size === 0) return;
+		const now = performance.now();
+		for (const clock of this.#thinkingClocks.values()) {
+			clock.duration ??= Math.max(0, Math.round(now - clock.start));
+		}
+	}
+
+	#stampThinking(message: AssistantMessage): void {
+		for (const [index, clock] of this.#thinkingClocks) {
+			const block = message.content[index];
+			if (block?.type !== "thinking") continue;
+			if (clock.duration !== undefined) {
+				block.duration ??= clock.duration;
+				delete block.thinkingTiming;
+			} else if (block.duration === undefined) {
+				block.thinkingTiming = { startedAt: clock.startedAt };
 			}
 		}
+	}
+
+	/** Measure once at receipt, including missing boundaries, immutable snapshots and fresh final blocks. */
+	#timeThinking(event: AssistantMessageEvent): void {
+		switch (event.type) {
+			case "start":
+				this.#thinkingClocks.clear();
+				return;
+			case "thinking_start":
+			case "thinking_delta":
+				if (!this.#thinkingClocks.has(event.contentIndex)) {
+					this.#closeThinking();
+					this.#thinkingClocks.set(event.contentIndex, { start: performance.now(), startedAt: Date.now() });
+				}
+				break;
+			case "thinking_end": {
+				const clock = this.#thinkingClocks.get(event.contentIndex);
+				if (clock) clock.duration ??= Math.max(0, Math.round(performance.now() - clock.start));
+				break;
+			}
+			case "text_start":
+			case "toolcall_start":
+			case "image_end":
+				this.#closeThinking();
+				break;
+			case "done":
+			case "error":
+				this.finishThinking(event.type === "done" ? event.message : event.error);
+				return;
+		}
+		if ("partial" in event) this.#stampThinking(event.partial);
 	}
 
 	override end(result?: AssistantMessage): void {
 		this.done = true;
 		if (result !== undefined) {
+			this.finishThinking(result);
 			if (result.stopReason === "error") {
 				AIError.classifyMessage(result);
 			}
@@ -299,12 +328,6 @@ export class AssistantMessageEventStream extends EventStream<AssistantMessageEve
 		}
 		this.endWaiting();
 	}
-}
-
-/** Sets the duration of `message`'s thinking block at `index` when it has none yet. */
-function stampThinking(message: AssistantMessage, index: number, took: number): void {
-	const block = message.content[index];
-	if (block?.type === "thinking" && block.duration === undefined) block.duration = took;
 }
 
 /** Create an assistant-message event stream for legacy extension providers. */

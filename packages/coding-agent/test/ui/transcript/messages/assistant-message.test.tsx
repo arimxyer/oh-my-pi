@@ -457,7 +457,7 @@ describe("merged thinking sections", () => {
 	const timed = (thinking: string, durationMs: number): Content => ({
 		type: "thinking",
 		thinking,
-		thinkingTiming: { startedAt: TS, durationMs },
+		duration: durationMs,
 	});
 	const sections = (node: UiNode): readonly UiNode[] => node.children().filter(child => child.kind === "section");
 	const paint = (node: UiNode): string[] =>
@@ -538,36 +538,47 @@ describe("merged thinking sections", () => {
 		]);
 	});
 
-	test("uses persisted measurements after remount, never request time or a partly measured run", () => {
-		const restored = JSON.parse(JSON.stringify(assistant([timed("one", 2400), timed("two", 3600)], 0)));
-		for (let mount = 0; mount < 2; mount++) {
-			const node = single(
-				<AssistantMessageBlock
-					model={{
-						message: restored,
-						finalized: true,
-						now: () => TS + 999_000,
-						turnUsage: { elapsedMs: 999_000, input: 0, output: 0, cost: 0 },
-					}}
-				/>,
-			);
-			expect(paint(node)).toContain("  ▸ Thought for 6s");
-		}
-		for (const content of [
-			[{ type: "thinking" as const, thinking: "historical" }],
-			[timed("measured", 2400), { type: "thinking" as const, thinking: "unknown" }],
-		]) {
-			const node = single(
-				<AssistantMessageBlock
-					model={{ message: assistant(content, 0), finalized: true, now: () => TS + 999_000 }}
-				/>,
-			);
-			expect(paint(node)).toContain("  ▸ Thought");
-			expect(paint(node).join("\n")).not.toContain("Thought for");
-			const props = sections(node)[0]!.props();
-			expect("took" in props ? props.took : undefined).toBeUndefined();
-		}
-	});
+	test.each(["upstream", "fork"] as const)(
+		"uses persisted %s measurements after remount, never request time or a partly measured run",
+		format => {
+			const content: Content[] = [timed("one", 2400), timed("two", 3600)];
+			if (format === "fork") {
+				for (const block of content) {
+					if (block.type !== "thinking") continue;
+					block.thinkingTiming = { startedAt: TS, durationMs: block.duration };
+					delete block.duration;
+				}
+			}
+			const restored = JSON.parse(JSON.stringify(assistant(content, 0)));
+			for (let mount = 0; mount < 2; mount++) {
+				const node = single(
+					<AssistantMessageBlock
+						model={{
+							message: restored,
+							finalized: true,
+							now: () => TS + 999_000,
+							turnUsage: { elapsedMs: 999_000, input: 0, output: 0, cost: 0 },
+						}}
+					/>,
+				);
+				expect(paint(node)).toContain("  ▸ Thought for 6s");
+			}
+			for (const content of [
+				[{ type: "thinking" as const, thinking: "historical" }],
+				[timed("measured", 2400), { type: "thinking" as const, thinking: "unknown" }],
+			]) {
+				const node = single(
+					<AssistantMessageBlock
+						model={{ message: assistant(content, 0), finalized: true, now: () => TS + 999_000 }}
+					/>,
+				);
+				expect(paint(node)).toContain("  ▸ Thought");
+				expect(paint(node).join("\n")).not.toContain("Thought for");
+				const props = sections(node)[0]!.props();
+				expect("took" in props ? props.took : undefined).toBeUndefined();
+			}
+		},
+	);
 
 	test("keeps the merged live elapsed time across remount and finalizes without a view clock", () => {
 		const message = signal(

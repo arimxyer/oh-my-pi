@@ -2466,26 +2466,6 @@ async function streamAssistantResponse(
 			// yet — re-cloned on every delta because live blocks may be patched
 			// without a paired event (Cursor's silent edit-block merge).
 			const openBlocks = new Set<number>();
-			const thinkingClocks = new Map<number, { startedAt: number; start: number; durationMs?: number }>();
-			const closeThinking = (): void => {
-				if (thinkingClocks.size === 0) return;
-				const end = performance.now();
-				for (const clock of thinkingClocks.values()) {
-					clock.durationMs ??= Math.max(0, end - clock.start);
-				}
-			};
-			const applyThinkingTiming = (message: AssistantMessage): AssistantMessage => {
-				for (const [index, clock] of thinkingClocks) {
-					const block = message.content[index];
-					if (block?.type === "thinking") {
-						block.thinkingTiming = {
-							startedAt: clock.startedAt,
-							...(clock.durationMs !== undefined ? { durationMs: clock.durationMs } : {}),
-						};
-					}
-				}
-				return message;
-			};
 			const completedToolCallIds = new Set<string>();
 			const argStreams = new Map<number, { id: string; stream: AgentToolArgStream }>();
 			const cancelArgStreams = (): void => {
@@ -2510,8 +2490,7 @@ async function streamAssistantResponse(
 			let speculationSettled = false;
 			const responseIterator = response[Symbol.asyncIterator]();
 			const finishAbortedStream = async (): Promise<AssistantMessage> => {
-				closeThinking();
-				if (partialMessage) applyThinkingTiming(partialMessage);
+				if (partialMessage) response.finishThinking(partialMessage);
 				try {
 					const cleanup = responseIterator.return?.();
 					if (cleanup) void cleanup.catch(() => {});
@@ -2563,48 +2542,12 @@ async function streamAssistantResponse(
 					}
 					if (next.done) {
 						providerStreamSettled = true;
-						closeThinking();
 						break;
 					}
 
 					const event = next.value;
-					// Capture before hooks and UI snapshots, independently of the provider and mounted views.
-					if (event.type === "start") thinkingClocks.clear();
-					else if (
-						event.type === "thinking_start" ||
-						event.type === "thinking_delta" ||
-						event.type === "thinking_end"
-					) {
-						let clock = thinkingClocks.get(event.contentIndex);
-						if (!clock && event.type !== "thinking_end") {
-							closeThinking();
-							applyThinkingTiming(event.partial);
-							clock = { startedAt: Date.now(), start: performance.now() };
-							thinkingClocks.set(event.contentIndex, clock);
-						}
-						if (clock) {
-							if (event.type === "thinking_end")
-								clock.durationMs ??= Math.max(0, performance.now() - clock.start);
-							const block = event.partial.content[event.contentIndex];
-							if (block?.type === "thinking") {
-								block.thinkingTiming = {
-									startedAt: clock.startedAt,
-									...(clock.durationMs !== undefined ? { durationMs: clock.durationMs } : {}),
-								};
-							}
-						}
-					} else if (
-						event.type === "text_start" ||
-						event.type === "toolcall_start" ||
-						event.type === "image_end" ||
-						event.type === "done" ||
-						event.type === "error"
-					) {
-						closeThinking();
-						if ("partial" in event) applyThinkingTiming(event.partial);
-					}
 					if (event.type === "done" || event.type === "error") {
-						const result = applyThinkingTiming(await response.result());
+						const result = await response.result();
 						const streamedContent = turnSnapshot?.content;
 						// The shared watchdog can finish with an empty error after the UI
 						// received output. Preserve the last snapshot so recovery sees it.
@@ -2883,7 +2826,7 @@ async function streamAssistantResponse(
 
 			try {
 				let trailing = recoverTransientErrorToolTurn(
-					retainCompletedToolCalls(applyThinkingTiming(await response.result()), completedToolCallIds),
+					retainCompletedToolCalls(await response.result(), completedToolCallIds),
 					context.tools ?? [],
 				);
 				if (harmonyMitigationEnabled) {
