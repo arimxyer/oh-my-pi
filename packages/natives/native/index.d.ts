@@ -3990,6 +3990,26 @@ export interface ProcessWaitOptions {
   signal?: unknown
 }
 
+/** A process holding a listening TCP socket in the selected project. */
+export interface ProjectTcpListener {
+  pid: number
+  startedAt: number
+  command: string
+  address: string
+  port: number
+  family: string
+  exposure: string
+  attribution: string
+}
+
+/** One scoped procfs observation; limitations describe coverage, not ownership. */
+export interface ProjectTcpScan {
+  status: string
+  listeners: Array<ProjectTcpListener>
+  observedAt: number
+  limitations: Array<string>
+}
+
 /** Options for running an executable and argument vector in a PTY session. */
 export interface PtyArgvStartOptions {
   /** Executable name or path. */
@@ -4353,6 +4373,9 @@ export declare function restoreConsoleInputMode(mode: number): boolean
  * their defaults for the run and restored after it.
  */
 export declare function runShellMain(argv: Array<string>): number
+
+/** Discover project TCP listeners without blocking the JavaScript thread. */
+export declare function scanProjectTcpListeners(projectDir: string): Promise<ProjectTcpScan>
 
 /**
  * Search content for a pattern (one-shot, compiles pattern each time).

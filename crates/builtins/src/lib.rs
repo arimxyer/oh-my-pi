@@ -310,3 +310,7 @@ pub use proc_snapshot::{ProcInfo, ProcessStatus};
 	any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 pub use proc_snapshot::sys as proc_sys;
+
+/// Linux procfs socket table parsing shared by lsof and native process discovery.
+#[cfg(target_os = "linux")]
+pub mod proc_net;

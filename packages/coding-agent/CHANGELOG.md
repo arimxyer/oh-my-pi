@@ -332,6 +332,8 @@
 
 - Press Ctrl+B to background a manual `!` command without restarting it. Escape still cancels foreground commands.
 - `/modelpreset status` shows the matching preset or custom configuration, current role assignments, and thinking levels; `/modelpreset list` marks the current match.
+- `/sidebar` adds an optional fullscreen status panel for todos, agents, background jobs, project ports, and session information without duplicating the bottom dock.
+- `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
 
 ### Fixed
 

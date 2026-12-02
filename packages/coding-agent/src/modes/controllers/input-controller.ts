@@ -817,6 +817,7 @@ export class InputController {
 			// A modifier chord, not a bare letter: it sends text into the main session, mid-run if it is working.
 			["app.btw.inject", () => this.ctx.handleBtwInjectKey()],
 			["app.agents.hub", () => this.ctx.showAgentHub({ trayFirst: true })],
+			["app.sidebar.toggle", () => this.ctx.toggleSidebar()],
 			["app.session.observe", () => this.ctx.showAgentHub()],
 		];
 		for (const [action, handler] of actions) if (km.matches(key, action)) return handler;

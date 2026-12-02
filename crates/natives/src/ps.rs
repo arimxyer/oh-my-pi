@@ -17,6 +17,50 @@ pub use omp_shell::proctree::{KILL_SIGNAL, TERM_SIGNAL, TerminationTargets, kill
 
 use crate::{js::into_string, task};
 
+#[cfg(target_os = "linux")]
+mod project_ports;
+
+/// A process holding a listening TCP socket in the selected project.
+#[napi(object)]
+pub struct ProjectTcpListener {
+	pub pid:         i32,
+	pub started_at:  f64,
+	pub command:     String,
+	pub address:     String,
+	pub port:        u32,
+	pub family:      String,
+	pub exposure:    String,
+	pub attribution: String,
+}
+
+/// One scoped procfs observation; limitations describe coverage, not ownership.
+#[napi(object)]
+pub struct ProjectTcpScan {
+	pub status:      String,
+	pub listeners:   Vec<ProjectTcpListener>,
+	pub observed_at: f64,
+	pub limitations: Vec<String>,
+}
+
+/// Discover project TCP listeners without blocking the JavaScript thread.
+#[napi(ts_return_type = "Promise<ProjectTcpScan>")]
+pub fn scan_project_tcp_listeners(
+	project_dir: String,
+) -> napi::bindgen_prelude::AsyncTask<task::Blocking<ProjectTcpScan>> {
+	task::blocking("process.project_tcp_listeners", (), move |ct| {
+		#[cfg(target_os = "linux")]
+		{
+			project_ports::scan(&project_dir, &ct)
+				.map_err(|err| napi::Error::from_reason(err.to_string()))
+		}
+		#[cfg(not(target_os = "linux"))]
+		{
+			let _ = (project_dir, ct);
+			Err(napi::Error::from_reason("Project TCP discovery is supported only on Linux"))
+		}
+	})
+}
+
 #[derive(Default)]
 #[napi(object)]
 pub struct ProcessTerminateOptions<'env> {
@@ -445,7 +489,7 @@ mod scan {
 	}
 
 	/// argv joined by spaces; the command name when argv is unreadable.
-	fn command_line(p: &ProcInfo) -> String {
+	pub(super) fn command_line(p: &ProcInfo) -> String {
 		#[cfg(target_os = "linux")]
 		let args = proc_sys::cmdline(p.pid).unwrap_or_default();
 		#[cfg(target_os = "macos")]

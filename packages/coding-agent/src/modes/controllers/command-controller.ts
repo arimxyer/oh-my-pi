@@ -308,7 +308,7 @@ export class CommandController {
 		this.#clearReport();
 		this.#closeReportSheet();
 		const native = this.ctx.shell.native();
-		const size = this.ctx.shell.size;
+		const size = this.ctx.shell.contentSize;
 		/** `measure` sizes the report at its natural height before it is placed. */
 		const placement = signal<"measure" | "inline" | "bounded" | "page" | "sheet">("measure");
 		const { node, dispose } = createRoot(dispose => ({
@@ -958,7 +958,7 @@ export class CommandController {
 		}
 
 		const now = Date.now();
-		const columns = this.ctx.shell.size().columns;
+		const columns = this.ctx.shell.contentSize().columns;
 		let info = `${currentTheme().fg("dim", "Running:")} ${tree.running.length}\n`;
 		if (tree.running.length === 0 && tree.recent.length === 0) {
 			info += `\n${currentTheme().fg("dim", "No async jobs yet.")}`;

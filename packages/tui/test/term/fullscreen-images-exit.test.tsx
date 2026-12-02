@@ -1,8 +1,9 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { describe, expect, it } from "bun:test";
 import { decodeSixelToPng } from "@oh-my-pi/pi-natives";
-import { signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { createSurface, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { emergencyTerminalRestore } from "@oh-my-pi/pi-tui/driver/session";
+import { joinViewportColumns, rasterDamage } from "@oh-my-pi/pi-tui/driver/images/viewport";
 import { registerBlob, releaseBlob } from "@oh-my-pi/pi-tui/native/blobs";
 import { KittyTerminal } from "kitty-vt-wasm";
 import { memoryHost } from "../helpers/ttui1";
@@ -17,7 +18,12 @@ const blue = Array<number>(6).fill(2);
 const pixels = png(stripes([...Array<number>(6).fill(1), ...blue]));
 const shell = "old shell output\r\npartial> ";
 
-async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = true, placeholders = false) {
+async function session(
+	protocol: "kitty" | "sixel" | "iterm",
+	exitTranscript = true,
+	placeholders = false,
+	sidebar: boolean | "image" = false,
+) {
 	const vt = KittyTerminal.createSync({ columns: 16, rows: 6, scrollback: 100 });
 	vt.write(shell);
 	const tail = signal<readonly string[]>([]);
@@ -25,7 +31,16 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 	const repeat = signal(false);
 	const pinned = signal(false);
 	let head: UiNode | undefined;
+	const sidebarShown = signal(sidebar !== false);
 	const blob = registerBlob(pixels, "image/png");
+	const right = createSurface(() => ({
+		main:
+			sidebar === "image" ? (
+				<image w={72} h={72} blob={blob} max={{ w: "4ch", h: "2lines" }} />
+			) : (
+				<rows lines={["SIDE", "", "", "", "", "BOTTOM"]} />
+			),
+	}));
 	const {
 		term: terminal,
 		host,
@@ -33,8 +48,19 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 	} = await memoryHost(
 		() => ({
 			main: [
-				<rows ref={node => { head = node; }} lines={() => (pinned() ? ["HEAD"] : [])} />,
-				<image w={72} h={72} alt="stripes" blob={blob} />,
+				<rows
+					ref={node => {
+						head = node;
+					}}
+					lines={() => (pinned() ? ["HEAD"] : [])}
+				/>,
+				<image
+					w={72}
+					h={72}
+					alt="stripes"
+					blob={blob}
+					max={sidebar === "image" ? { w: "4ch", h: "2lines" } : undefined}
+				/>,
 				() => (repeat() ? <image w={72} h={72} alt="stripes again" blob={blob} /> : undefined),
 				<rows lines={tail} />,
 			],
@@ -52,6 +78,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 			host: {
 				screen: () => "fullscreen",
 				exitTranscript: () => exitTranscript,
+				sidebar: () => (sidebarShown() ? { nodes: right.main(), width: 6 } : undefined),
 				separator: () => 0,
 				stickyHeader: node => (pinned() && node.kind === "image" ? head : undefined),
 				frameInterval: 0,
@@ -87,6 +114,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 		sheet,
 		repeat,
 		pinned,
+		sidebarShown,
 		resize(columns: number, rows: number) {
 			vt.resize(columns, rows);
 			terminal.resize(columns, rows);
@@ -97,6 +125,7 @@ async function session(protocol: "kitty" | "sixel" | "iterm", exitTranscript = t
 			} finally {
 				releaseBlob(blob);
 				vt.dispose();
+				right.dispose();
 			}
 		},
 	};
@@ -119,6 +148,77 @@ function expectUploadAfterSwitch(bytes: string, change: string): void {
 const bands = (cols: number, rows: number[]): number[][] => rows.map(row => [row, cols, 1]);
 
 describe("fullscreen image frames on a real terminal grid", () => {
+	it.each(["kitty", "sixel", "iterm"] as const)(
+		"keeps %s graphics beside a full-height sidebar through toggles and sheets",
+		async protocol => {
+			await using s = await session(protocol, true, false, true);
+			await s.host.driver.images.whenEncoded();
+			await s.next();
+			expect(s.vt.line(0).slice(10)).toContain("SIDE");
+			expect(s.vt.line(5).slice(10)).toContain("BOTTOM");
+			if (protocol === "kitty") {
+				const visible = s.vt.graphicsPlacements();
+				expect(visible.some(p => p.col === 0 && p.numCols === 8)).toBe(true);
+			}
+			const output = s.terminal.output.join("");
+			if (protocol === "sixel") {
+				const raster = [...output.matchAll(/\x1bP[\d;]*q[\s\S]*?\x1b\\/g)].at(-1)?.[0];
+				expect(raster).toBeDefined();
+				expect(png(raster!)).toEqual(pixels);
+			} else if (protocol === "iterm") {
+				expect(output).toContain("\x1b]1337;File=inline=1;width=8;height=4:");
+			}
+			const shown = await s.next(() => s.sidebarShown.set(false));
+			expect(s.vt.line(0)).not.toContain("SIDE");
+			expect(shown).not.toContain("BOTTOM");
+			await s.next(() => s.sidebarShown.set(true));
+			await s.next(() => s.sheet.set(true));
+			await s.next(() => s.sheet.set(false));
+			expect(s.vt.line(0).slice(10)).toContain("SIDE");
+			expect(s.vt.line(5).slice(10)).toContain("BOTTOM");
+			const exit = await s.stop();
+			expect(exit).not.toContain("SIDE");
+			expect(s.vt.isMainScreen).toBe(true);
+		},
+	);
+
+	it("tracks both same-blob Kitty placements on each row and removes the hidden sidebar's placements", async () => {
+		await using s = await session("kitty", true, false, "image");
+		await s.host.driver.images.whenEncoded();
+		await s.next();
+		const placed = s.vt.graphicsPlacements();
+		const left = placed.find(p => p.row === 0 && p.col === 0);
+		const right = placed.find(p => p.row === 0 && p.col === 10);
+		expect(left).toBeDefined();
+		expect(right).toBeDefined();
+		expect(left?.imageId).toBe(right?.imageId);
+		expect(left?.placementId).not.toBe(right?.placementId);
+		await s.next(() => s.sidebarShown.set(false));
+		expect(s.vt.graphicsPlacements().every(p => p.col === 0)).toBe(true);
+	});
+
+	it.each(["sixel", "iterm"] as const)(
+		"masks both %s anchors when a sheet covers images in both lanes",
+		async protocol => {
+			await using s = await session(protocol, true, false, "image");
+			await s.host.driver.images.whenEncoded();
+			await s.next();
+			const covered = await s.next(() => s.sheet.set(true));
+			const image = protocol === "sixel" ? /\x1bP[\d;]*q/ : /\x1b\]1337;File=/;
+			expect(covered).not.toMatch(image);
+			const uncovered = await s.next(() => s.sheet.set(false));
+			expect(uncovered.match(new RegExp(image.source, "g"))).toHaveLength(2);
+		},
+	);
+
+	it("repaints the full footprint and anchor row of every joined raster", () => {
+		const raster = "\x1bPq~\x1b\\";
+		const joined = joinViewportColumns(`\x1b7\x1b[1A${raster}\x1b8`, `\x1b7\x1b[3A${raster}\x1b8`, 10, 6);
+		const before = ["", "", "", joined];
+		expect(Array.from(rasterDamage(before, ["", "", "", "removed"]) ?? [])).toEqual([1, 1, 1, 1]);
+		expect(rasterDamage(before, ["changed", "", "", joined])?.[3]).toBe(1);
+	});
+
 	it("uploads Kitty images into the destination buffer and retires only hidden bands when scrolling, resizing or opening a sheet", async () => {
 		await using s = await session("kitty");
 		const placed = (): number[][] => {

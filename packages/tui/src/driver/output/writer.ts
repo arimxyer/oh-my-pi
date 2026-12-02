@@ -916,7 +916,7 @@ export class FrameWriter {
 			nextWidths.push(placement ? undefined : entry.width);
 			altGraphics ||= entry.graphics || Boolean(placement);
 			altOsc66 ||= entry.osc66;
-			if (placement) (placements ??= new Set()).add(placement.deletion);
+			if (placement) for (const deletion of placement.deletions) (placements ??= new Set()).add(deletion);
 		}
 		this.#altNormalized = nextNorm;
 		this.#altNormalizedWidth = width;

@@ -4,6 +4,8 @@ import { numberedChipLabel } from "../atoms/format";
 import { isUnsafeSecretName } from "../secrets/detect";
 import { normalizeSecretId } from "../secrets/id";
 import { cfgSecretsEnabled, isSecretsPasteEnabled } from "../secrets/settings";
+import { scanProjectPorts } from "../exec/project-ports";
+import { formatProjectPortsReport } from "./helpers/ports";
 import {
 	formatScheduledConfirmation,
 	formatScheduledList,
@@ -388,6 +390,39 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 		subcommandOptional: true,
 		allowArgs: true,
 		handleTui: handleSecretsTui,
+	},
+	{
+		name: "sidebar",
+		icon: "settings",
+		description: "Toggle the status sidebar with todos, agents, jobs, and project ports",
+		allowArgs: true,
+		inlineHint: "[on|off|focus]",
+		subcommands: subcommands({
+			on: "Show the sidebar, or a temporary panel when it cannot fit",
+			off: "Hide the sidebar and restore the compact dock",
+			focus: "Move keyboard focus into the sidebar",
+		}),
+		handleTui: (command, runtime) => {
+			const arg = command.args.trim().toLowerCase();
+			if (arg && arg !== "on" && arg !== "off" && arg !== "focus") {
+				runtime.ctx.showWarning("Usage: /sidebar [on|off|focus]");
+				return;
+			}
+			clearSubmittedText(runtime);
+			if (arg === "focus") runtime.ctx.focusSidebar();
+			else runtime.ctx.toggleSidebar(arg === "on" ? true : arg === "off" ? false : undefined);
+		},
+	},
+	{
+		name: "ports",
+		icon: "jobs",
+		description: "Show project TCP listening ports and their owning processes",
+		handle: async (_command, runtime) => {
+			const result = await scanProjectPorts(runtime.cwd);
+			const text = formatProjectPortsReport(runtime.cwd, result);
+			if (runtime.report) runtime.report("Project TCP ports", text);
+			else await runtime.output(text);
+		},
 	},
 	{
 		name: "schedule",
