@@ -1006,7 +1006,9 @@ A model preset is a named snapshot of every role assignment plus `defaultThinkin
 /modelpreset save cheap      # save the current roles and thinking level
 /modelpreset switch deep     # apply a saved preset
 /modelpreset                 # pick one from a list (interactive)
-/modelpreset list | delete <name>
+/modelpreset status          # show the matching preset, thinking levels, and role assignments
+/modelpreset list            # list saved presets and mark the current match
+/modelpreset delete <name>
 ```
 
 Start a session on a preset without switching scopes with `omp --preset <name>`. The preset's roles and `defaultThinkingLevel` apply as runtime overrides for that run, nothing is written to config, and `--model`, `--smol`, `--slow` and `--plan` still win for the roles they name. An explicit `--thinking` or selector level outranks the preset's `defaultThinkingLevel`; so does the saved model and effort of a resumed session, which `--preset` does not re-apply. On a fresh session the preset's `defaultThinkingLevel` outranks the model's own default, matching `/modelpreset switch`. A preset defined by a project config routes the run but never widens the per-call model grants only the operator can grant. `--preset` is a reserved built-in flag name, so an extension flag of the same name no longer takes effect. A missing or malformed preset stops the launch with an error, and a bare `--preset` is a usage error.
@@ -1027,6 +1029,10 @@ Switching writes roles the way the model picker does: into the scope chosen by `
 When several config layers define a preset of the same name, the highest layer (command line, then `--config` file, then project config, then global config) wins whole: entries are never merged across layers, so a project `deep` that only sets `default` applies without the global `deep`'s other roles. A `null` entry in a `--config` file (or a command-line override) hides the preset from lists and switches; a `null` entry in a project config is ignored, so the global preset of that name still applies. Saving always writes the named entry to the global config and reports when a higher layer still takes precedence for that name.
 
 Saving captures the effective assignments — including any `--model` session override — and the configured `defaultThinkingLevel`, not the session's live thinking level.
+
+`/modelpreset status` shows the preset matching the effective role assignments and configured `defaultThinkingLevel`. It shows `custom` when no saved preset matches. Like the model hub, it uses the first matching preset by name, not the last preset selected.
+
+The report also shows the session's current model and thinking level separately. Session-only model or thinking changes do not rewrite the preset's role configuration. Role selectors retain aliases and thinking suffixes; unassigned roles use their normal fallback behavior.
 
 Related settings:
 

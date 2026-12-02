@@ -6,6 +6,7 @@ import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
 import { errorMessage, prompt } from "@oh-my-pi/pi-utils";
 import {
 	formatModelString,
+	formatModelStringWithRouting,
 	getModelMatchPreferences,
 	type ResolveCliModelResult,
 	resolveCliModel,
@@ -16,14 +17,16 @@ import type { Settings } from "../config/settings";
 import {
 	applyModelPreset,
 	deleteModelPreset,
+	findActiveModelPreset,
 	formatModelPresetSwitch,
 	getModelPresetNames,
 	isCleanModelPresetSwitch,
 	isValidModelPresetName,
-	type ModelPresetSession,
 	modelPresetSavedMessage,
 	saveModelPreset,
 } from "../config/model-presets";
+import { getKnownRoleIds } from "../config/model-roles";
+import { reportTextView } from "../modes/controllers/command-views";
 import { describeLoopCondition } from "../modes/loop-condition";
 import { describeLoopLimitRuntime } from "../modes/loop-limit";
 import type { InteractiveModeContext } from "../modes/types";
@@ -39,7 +42,7 @@ import { handleSecurityCommand } from "./helpers/security";
 import { replyHandlers, subcommands, thenClear, toggleTarget } from "./helpers/spec-handlers";
 import type { SlashCommandResult, SlashCommandRuntime, SlashCommandSpec, TuiSlashCommandRuntime } from "./types";
 import { cfgComputerEnabled, cfgRatchetEnabled } from "../tools/settings";
-import { cfgPrewalkFrom, cfgPrewalkInto, cfgSkillful } from "../session/settings";
+import { cfgDefaultThinkingLevel, cfgPrewalkFrom, cfgPrewalkInto, cfgSkillful } from "../session/settings";
 import { formatSlowModeResetClock } from "../session/anthropic-slow-mode";
 import { cfgExtendedContext } from "../session/context-settings";
 import { cfgGoalEnabled } from "../goals/settings";
@@ -659,25 +662,26 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
 		name: "modelpreset",
 		icon: "model",
-		description: "Save and switch model presets (role models + thinking level)",
+		description: "Inspect, save, and switch model presets (role models + thinking level)",
 		acpDescription: "Manage model presets",
-		acpInputHint: "[list|save|switch|delete] [name]",
-		inlineHint: "[save|switch|delete|list] [name]",
+		acpInputHint: "[status|list|save|switch|delete] [name]",
+		inlineHint: "[status|list|save|switch|delete] [name]",
 		subcommands: subcommands({
-			list: "List saved presets",
+			status: "Show the current preset and role assignments",
+			list: "List saved presets and mark the current match",
 			save: ["Save the current role models and thinking level", "<name>"],
 			switch: ["Apply a saved preset", "<name>"],
 			delete: ["Delete a saved preset", "<name>"],
 		}),
 		allowArgs: true,
 		getTuiAutocompleteDescription: runtime => {
-			const count = getModelPresetNames(runtime.ctx.settings).length;
-			return count > 0 ? `Presets: ${count} saved` : "Presets: none saved";
+			return `Preset: ${findActiveModelPreset(runtime.ctx.settings) ?? "custom"}`;
 		},
 		handle: async (command, runtime) => {
 			const outcome = await runPresetsCommand(command.args, runtime.settings, runtime.session);
 			if (outcome.usage) return usage(outcome.message, runtime);
-			await runtime.output(outcome.message);
+			if (outcome.reportTitle && runtime.report) runtime.report(outcome.reportTitle, outcome.message);
+			else await runtime.output(outcome.message);
 			if (outcome.switched) await runtime.notifyTitleChanged?.();
 			if (outcome.changedConfig) await runtime.notifyConfigChanged?.();
 		},
@@ -701,7 +705,9 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 				ctx.updateEditorBorderColor();
 			}
 			if (outcome.failed || outcome.usage) ctx.showWarning(outcome.message);
-			else ctx.showStatus(outcome.message);
+			else if (outcome.reportTitle) {
+				ctx.showCommandReport({ title: outcome.reportTitle, body: () => reportTextView(outcome.message) });
+			} else ctx.showStatus(outcome.message);
 		},
 	},
 	{
@@ -805,6 +811,7 @@ const NO_PRESETS_MESSAGE = "No model presets saved. Use /modelpreset save <name>
 
 interface PresetsCommandOutcome {
 	message: string;
+	reportTitle?: string;
 	usage?: boolean;
 	failed?: boolean;
 	switched?: boolean;
@@ -815,16 +822,44 @@ interface PresetsCommandOutcome {
 async function runPresetsCommand(
 	args: string,
 	settings: Settings,
-	session: ModelPresetSession,
+	session: AgentSession,
 ): Promise<PresetsCommandOutcome> {
 	const [sub = "list", ...rest] = args.trim().split(/\s+/).filter(Boolean);
 	const name = rest.join(" ");
-	if (sub === "list") {
-		const names = getModelPresetNames(settings);
-		return { message: names.length > 0 ? `Model presets: ${names.join(", ")}` : NO_PRESETS_MESSAGE };
+	if (sub === "status" || sub === "list") {
+		if (name) return { message: `Usage: /modelpreset ${sub}`, usage: true };
+		const active = findActiveModelPreset(settings);
+		const current = `Current preset: ${active ?? "custom (no saved preset matches)"}`;
+		if (sub === "list") {
+			const names = getModelPresetNames(settings);
+			const saved =
+				names.length > 0
+					? `Saved presets:\n${names.map(preset => `  ${preset}${preset === active ? " (current)" : ""}`).join("\n")}`
+					: NO_PRESETS_MESSAGE;
+			return { message: `${current}\n\n${saved}`, reportTitle: "Model presets" };
+		}
+		const roles = settings.getModelRoles();
+		const assignments = getKnownRoleIds(settings).map(
+			role => `  ${role}: ${roles[role] || "not assigned (uses fallback)"}`,
+		);
+		return {
+			message: [
+				current,
+				`Default thinking: ${cfgDefaultThinkingLevel.get(settings)}`,
+				`Current model: ${session.model ? formatModelStringWithRouting(session.model) : "none"}`,
+				`Current thinking: ${session.configuredThinkingLevel() ?? "model default"}`,
+				"",
+				"Role assignments:",
+				...assignments,
+			].join("\n"),
+			reportTitle: "Model preset status",
+		};
 	}
 	if (sub !== "save" && sub !== "switch" && sub !== "delete") {
-		return { message: "Usage: /modelpreset [list | save <name> | switch <name> | delete <name>]", usage: true };
+		return {
+			message: "Usage: /modelpreset [status | list | save <name> | switch <name> | delete <name>]",
+			usage: true,
+		};
 	}
 	if (!name) return { message: `Usage: /modelpreset ${sub} <name>`, usage: true };
 	if (sub === "save") {
