@@ -55,7 +55,7 @@ describe("startup cache status prediction", () => {
 		expect(store.read("/work/gamma").status?.facts.thinkingLevel).toBe("low");
 	});
 
-	it("remembers the screen mode for the next first frame; older entries start inline", () => {
+	it("remembers screen and activity symbols for the next first frame; older entries still load", () => {
 		const store = open();
 		const older = {
 			quiet: false,
@@ -65,11 +65,13 @@ describe("startup cache status prediction", () => {
 			vim: false,
 			imeSafeCursor: false,
 		} as const;
-		store.write("/work/alpha", { ...older, screen: "fullscreen" }, {});
+		store.write("/work/alpha", { ...older, screen: "fullscreen" }, { activitySymbolPreset: "nerd" });
 		expect(store.read("/work/alpha").preferences?.screen).toBe("fullscreen");
+		expect(store.read("/work/alpha").theme?.activitySymbolPreset).toBe("nerd");
 		// An entry written before the setting existed carries no screen field.
 		store.write("/work/gamma", older as startupCache.StartupPreferences, {});
 		expect(store.read("/work/gamma").preferences?.screen).toBe("inline");
+		expect(store.read("/work/gamma").theme?.activitySymbolPreset).toBeUndefined();
 	});
 
 	it("ignores a stored prediction that names segments the bar does not have", () => {
