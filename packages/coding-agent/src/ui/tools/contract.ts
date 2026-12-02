@@ -60,6 +60,8 @@ export interface ToolView {
 	readonly head?: ToolHead;
 	/** Header spans for views without a structured head (the card fallback's head; the `tool` title when `head` is absent). */
 	readonly label?: TspText;
+	/** Result-aware activity facts shared by compact rows and grouped summaries. */
+	readonly activity?: ToolActivity;
 	/** Body nodes (sections, code, diff, ansi, lists, …). */
 	readonly body?: JSXNode;
 	/** Tone override; otherwise derived from the call status. */
@@ -95,6 +97,8 @@ export interface ToolFigure {
 export interface ToolActivity {
 	readonly label: string;
 	readonly detail?: string;
+	/** Failed background jobs reported by the result, not failure of the tool call itself. */
+	readonly failedJobs?: number;
 }
 
 /**

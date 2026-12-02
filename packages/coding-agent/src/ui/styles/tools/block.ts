@@ -91,7 +91,7 @@ function compactText(props: ToolProps, cx: PaintContext): string {
 }
 
 /** Compact and full tool rows use the same state-aware execution identity. */
-function compactGlyph(_node: UiNode, props: ToolProps, cx: PaintContext, _allocated = false): string {
+function compactGlyph(_node: UiNode | undefined, props: ToolProps, cx: PaintContext, _allocated = false): string {
 	return activityLead(
 		cx,
 		props.term?.activityCategory ?? "execution",
@@ -142,10 +142,7 @@ function paintConcise(props: ToolProps, line: HubRecentLine, cx: PaintContext): 
 		Math.max(1, cx.width - visibleWidth(tail) - 4),
 	);
 	return {
-		rows:
-			cx.height === 0
-				? []
-				: [truncate(`${activityLead(cx, "execution", toolActivityState(props))} ${row}${tail}`, cx.width)],
+		rows: cx.height === 0 ? [] : [truncate(`${compactGlyph(undefined, props, cx)} ${row}${tail}`, cx.width)],
 	};
 }
 

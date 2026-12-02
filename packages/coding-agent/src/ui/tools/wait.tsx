@@ -24,7 +24,7 @@ import { jobDisplayLabel } from "../../async/job-label";
 import type { AgentActivitySnapshot, CoordinationDetails, JobSnapshot } from "../../tools/details/wait";
 import type { FleetView, JobRun } from "../fleet/types";
 import { ErrorText } from "./agent-common";
-import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
+import type { ToolActivity, ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
 import { resultText } from "./default";
 import { type JobTile, JobTiles, type TileClick } from "./jobs/widget";
 import { registerToolPresenter } from "./registry";
@@ -62,6 +62,8 @@ export type WaitTerm =
 			readonly kind: "jobs";
 			readonly jobs: readonly JobSnapshot[];
 			readonly agents: readonly AgentActivitySnapshot[];
+			readonly counts: Readonly<Record<JobSnapshot["status"], number>>;
+			readonly interrupted?: boolean;
 			readonly meta?: CoordinationDetails["meta"];
 	  };
 
@@ -175,41 +177,61 @@ function waitHead(...parts: (TspSpan | undefined)[]): TspSpan[] {
 }
 
 function resultView(result: ToolResult<CoordinationDetails>, state: ToolViewState): ToolView {
-	const details = result.details;
-	const jobs = details?.jobs ?? [];
-	const agents = details?.agents ?? [];
+	const snapshot = jobsTerm(result);
+	const jobs = snapshot.kind === "jobs" ? snapshot.jobs : [];
+	const agents = snapshot.kind === "jobs" ? snapshot.agents : [];
+	const activity: ToolActivity = {
+		label: "Wait",
+		detail:
+			snapshot.kind === "jobs"
+				? [
+						snapshot.interrupted ? "interrupted by message" : undefined,
+						waitTitle(jobs, agents),
+						snapshot.counts.failed > 0 ? `${snapshot.counts.failed} failed` : undefined,
+						snapshot.counts.cancelled > 0 ? `${snapshot.counts.cancelled} cancelled` : undefined,
+					]
+						.filter(Boolean)
+						.join(" · ")
+				: snapshot.kind === "interrupted"
+					? "interrupted by message"
+					: plainText(snapshot.text),
+		...(snapshot.kind === "jobs" ? { failedJobs: snapshot.counts.failed } : {}),
+	};
 	const spinning = state.isPartial;
 	if (result.isError) {
 		return {
 			label: waitHead(),
+			activity,
 			tone: "error",
 			body: <ErrorText message={resultText(result)} />,
 			inline: false,
-			term: { look: "wait", spinning, wait: jobsTerm(result) },
+			term: { look: "wait", spinning, wait: snapshot },
 		};
 	}
-	if (details?.interrupted) {
+	if (snapshot.kind === "interrupted") {
 		return {
 			label: waitHead({ t: " " }, { s: "muted", t: "interrupted by message" }),
+			activity,
 			tone: "info",
-			term: { look: "wait", spinning, wait: { kind: "interrupted" } satisfies WaitTerm },
+			term: { look: "wait", spinning, activityState: "interrupted", wait: snapshot },
 		};
 	}
 	if (jobs.length === 0 && agents.length === 0) {
 		return {
 			label: waitHead(),
+			activity,
 			tone: "warning",
 			body: <text spans={[{ s: "dim", t: plainText(resultText(result) || "No jobs to process") }]} />,
 			inline: false,
-			term: { look: "wait", spinning, wait: jobsTerm(result) },
+			term: { look: "wait", spinning, wait: snapshot },
 		};
 	}
-	const counts = { completed: 0, failed: 0, cancelled: 0, running: 0 };
-	for (const job of jobs) counts[job.status]++;
+	const counts = snapshot.kind === "jobs" ? snapshot.counts : { completed: 0, failed: 0, cancelled: 0, running: 0 };
 	const head: TspSpan[] = [{ s: "toolTitle strong", t: waitTitle(jobs, agents) }];
 	if (counts.completed > 0) head.push({ s: "success", t: ` ${counts.completed} done` });
 	if (counts.failed > 0) head.push({ s: "error", t: ` ${counts.failed} failed` });
 	if (counts.cancelled > 0) head.push({ s: "warning", t: ` ${counts.cancelled} cancelled` });
+	if (snapshot.kind === "jobs" && snapshot.interrupted) head.push({ s: "muted", t: " interrupted by message" });
 	const sorted = sortJobs(jobs);
 	const shown = sorted.slice(0, TILES_SHOWN);
 	const rest = sorted.length - TILES_SHOWN;
@@ -224,9 +246,17 @@ function resultView(result: ToolResult<CoordinationDetails>, state: ToolViewStat
 			...(open.exitCode === undefined ? {} : { exitCode: open.exitCode }),
 			durationMs: open.durationMs,
 		});
-	const tone: TspTone = counts.failed > 0 ? "warning" : counts.running > 0 || agents.length > 0 ? "info" : "success";
+	const tone: TspTone =
+		counts.failed > 0
+			? "error"
+			: counts.running > 0 || agents.length > 0
+				? "info"
+				: counts.cancelled > 0
+					? "warning"
+					: "success";
 	return {
 		label: head,
+		activity,
 		tone,
 		// The tiles are what a wait shows: clamping the body by lines would cut them.
 		preview: "children",
@@ -254,7 +284,7 @@ function resultView(result: ToolResult<CoordinationDetails>, state: ToolViewStat
 			) : undefined,
 			...agents.map(agent => <AgentRow agent={agent} live={state.isPartial} />),
 		],
-		term: { look: "wait", spinning, wait: jobsTerm(result) },
+		term: { look: "wait", spinning, wait: snapshot },
 	};
 }
 
@@ -263,9 +293,13 @@ function jobsTerm(result: ToolResult<CoordinationDetails>): WaitTerm {
 	const details = result.details;
 	const jobs = details?.jobs ?? [];
 	const agents = details?.agents ?? [];
-	if (jobs.length === 0 && agents.length === 0)
+	if (jobs.length === 0 && agents.length === 0) {
+		if (details?.interrupted && !result.isError) return { kind: "interrupted" };
 		return { kind: "empty", text: resultText(result) || "No jobs to process" };
-	return { kind: "jobs", jobs, agents, meta: details?.meta };
+	}
+	const counts = { completed: 0, failed: 0, cancelled: 0, running: 0 };
+	for (const job of jobs) counts[job.status]++;
+	return { kind: "jobs", jobs, agents, counts, interrupted: details?.interrupted, meta: details?.meta };
 }
 
 export const waitPresenter: ToolPresenter<Record<string, unknown>, CoordinationDetails> = {
