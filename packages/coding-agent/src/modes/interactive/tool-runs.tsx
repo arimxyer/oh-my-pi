@@ -326,19 +326,19 @@ export class ToolRuns {
 		const label = `${shown ? "▾" : "▸"} ${countsLabel}`;
 		const names = [...counts].map(([name, count]) => (count === 1 ? name : `${name} ×${count}`)).join(", ");
 		const newest = latestRunning ?? latest;
-		const detail = [
-			names,
+		const failure = [
 			failed > 0 ? `${failed} failed` : undefined,
 			failedJobs > 0 ? `${failedJobs} job${failedJobs === 1 ? "" : "s"} failed` : undefined,
-			newest,
 		]
 			.filter(Boolean)
 			.join(" · ");
+		const detail = [names, newest].filter(Boolean).join(" · ");
 		return (
 			<tool
 				key="tool-run"
 				name="tool-run"
 				title={label}
+				badges={failure ? [{ text: failure, tone: "error" }] : undefined}
 				status={running ? "running" : "done"}
 				frame="inline"
 				collapsible
@@ -346,16 +346,15 @@ export class ToolRuns {
 				role="omp.tool.run"
 				term={{
 					compact: "bare",
-					activity: { label, detail },
+					activity: { label, detail, failure },
 					activityCategory: calls > 0 ? "execution" : thoughts > 0 ? "thinking" : "completion",
-					activityState:
-						failed > 0 || failedJobs > 0
+					activityState: running
+						? "running"
+						: failed > 0 || failedJobs > 0
 							? "error"
-							: running
-								? "running"
-								: calls === 0 && thoughts > 0
-									? "muted"
-									: "success",
+							: calls === 0 && thoughts > 0
+								? "muted"
+								: "success",
 					running,
 					spinning: running,
 					expanded: shown,
