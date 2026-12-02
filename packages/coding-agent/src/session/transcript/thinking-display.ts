@@ -377,7 +377,8 @@ export function thinkingSections(content: AssistantMessage["content"], proseOnly
 			const text = raw !== undefined ? block.thinking : formatThinkingForDisplay(block.thinking, proseOnly);
 			if (hasDisplayableThinking(raw ?? block.thinking, text)) texts.push(text.trim());
 			const timing = block.thinkingTiming;
-			if (timing?.durationMs !== undefined) elapsedMs += timing.durationMs;
+			const duration = block.duration ?? timing?.durationMs;
+			if (duration !== undefined) elapsedMs += duration;
 			else {
 				measured = false;
 				startedAt = timing?.startedAt;

@@ -24,14 +24,17 @@ async function capture(steps: TimedEvent[], final: AssistantMessage) {
 	const context: AgentContext = { systemPrompt: [], messages: [], tools: [] };
 	const model = createMockModel().model;
 	const response = new AssistantMessageEventStream();
-	response.end(final);
-	// Advance the receipt clock only when the loop asks for the next provider event.
+	// Deliver real stream events when the consumer requests them, keeping receipt times deterministic.
 	response[Symbol.asyncIterator] = async function* () {
 		for (const step of steps) {
 			now = step.at;
 			if (step.abort) controller.abort();
-			if (step.event) yield step.event;
+			if (step.event) {
+				response.push(step.event);
+				yield step.event;
+			}
 		}
+		if (!response.done) response.end(final);
 	};
 	try {
 		const events: AgentEvent[] = [];
@@ -66,7 +69,7 @@ function snapshot(content: AssistantMessage["content"]): AssistantMessage {
 }
 
 function timings(message: AssistantMessage) {
-	return message.content.flatMap(block => (block.type === "thinking" ? [block.thinkingTiming] : []));
+	return message.content.flatMap(block => (block.type === "thinking" ? [block.duration] : []));
 }
 
 describe("provider-independent measured thinking timing", () => {
@@ -103,21 +106,22 @@ describe("provider-independent measured thinking timing", () => {
 			],
 			final,
 		);
-		expect(timings(assistant)).toEqual([
-			{ startedAt: EPOCH - 1000, durationMs: 2400 },
-			{ startedAt: EPOCH - 5000, durationMs: 3600 },
-		]);
+		expect(timings(assistant)).toEqual([2400, 3600]);
 		const starts = events.filter(
 			event => event.type === "message_update" && event.assistantMessageEvent.type === "thinking_start",
 		);
-		expect(starts[0]?.type === "message_update" && timings(starts[0].message as AssistantMessage)[0]).toEqual({
-			startedAt: EPOCH - 1000,
-		});
+		const firstStart = starts[0];
+		const firstThought =
+			firstStart?.type === "message_update" ? (firstStart.message as AssistantMessage).content[0] : undefined;
+		expect(firstThought?.type === "thinking" && firstThought.thinkingTiming).toEqual({ startedAt: EPOCH - 1000 });
 		const replay = JSON.parse(JSON.stringify(assistant)) as AssistantMessage;
 		expect(timings(replay)).toEqual(timings(assistant));
 		const [outbound] = normalizeMessagesForProvider([assistant], model);
-		expect(outbound?.role === "assistant" && timings(outbound)).toEqual([undefined, undefined]);
-		expect(timings(assistant)[0]?.durationMs).toBe(2400);
+		expect(
+			outbound?.role === "assistant" &&
+				outbound.content.flatMap(block => (block.type === "thinking" ? [block.thinkingTiming] : [])),
+		).toEqual([undefined, undefined]);
+		expect(timings(assistant)[0]).toBe(2400);
 	});
 
 	it("stops an unclosed thought when answer text starts, not when the request finishes", async () => {
@@ -132,7 +136,7 @@ describe("provider-independent measured thinking timing", () => {
 			],
 			final,
 		);
-		expect(timings(assistant)).toEqual([{ startedAt: EPOCH - 1000, durationMs: 3500 }]);
+		expect(timings(assistant)).toEqual([3500]);
 	});
 
 	for (const ending of ["done", "error", "trailing", "abort"] as const) {
@@ -155,7 +159,7 @@ describe("provider-independent measured thinking timing", () => {
 				});
 			} else steps.push({ at: 4800 });
 			const { assistant } = await capture(steps, final);
-			expect(timings(assistant)).toEqual([{ startedAt: EPOCH - 1000, durationMs: 3800 }]);
+			expect(timings(assistant)).toEqual([3800]);
 		});
 	}
 
@@ -197,10 +201,7 @@ it("closes a preceding unended block at the next thought's start", async () => {
 		],
 		final,
 	);
-	expect(timings(assistant)).toEqual([
-		{ startedAt: EPOCH - 1000, durationMs: 1000 },
-		{ startedAt: EPOCH - 2000, durationMs: 2000 },
-	]);
+	expect(timings(assistant)).toEqual([1000, 2000]);
 });
 
 it("measures from the first observed thinking delta when the provider omits its start event", async () => {
@@ -216,5 +217,5 @@ it("measures from the first observed thinking delta when the provider omits its 
 		],
 		final,
 	);
-	expect(timings(assistant)).toEqual([{ startedAt: EPOCH - 1000, durationMs: 3000 }]);
+	expect(timings(assistant)).toEqual([3000]);
 });
