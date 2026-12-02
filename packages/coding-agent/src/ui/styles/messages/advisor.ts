@@ -6,7 +6,7 @@ import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import type { AdvisorNote } from "../../../session/transcript/messages";
 import { COLLAPSED_ADVISOR_NOTES, noteAuthor } from "../../transcript/messages/advisor-message";
 import { termOf } from "./fill";
-import { activityMarker } from "../activity-marker";
+import { activityGlyph } from "../activity-marker";
 
 /** Widest a note's text runs. */
 const NOTE_LINE_WIDTH = 110;
@@ -63,7 +63,7 @@ function paintAdvisor(node: UiNode, cx: PaintContext): Block {
 	const [sole] = authors;
 	if (authors.size === 1 && sole) meta.unshift(replaceTabs(sole));
 	if (blockers > 0) meta.push(theme.fg("error", `${blockers} blocker${blockers === 1 ? "" : "s"}`));
-	const tag = `${activityMarker(cx, "message", "info")} ${theme.fg("customMessageLabel", "\x1b[1mAdvisor\x1b[22m")}`;
+	const tag = theme.fg("customMessageLabel", `${activityGlyph(theme, "message")} \x1b[1mAdvisor\x1b[22m`);
 	const rows = [truncate(`${tag} ${theme.fg("dim", meta.join(" · "))}`, inner)];
 	const shown = term.expanded ? notes : notes.slice(0, COLLAPSED_ADVISOR_NOTES);
 	const body: string[] = [];

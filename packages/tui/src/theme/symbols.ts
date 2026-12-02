@@ -61,6 +61,8 @@ export function presetSymbols(preset: SymbolPreset): SymbolTable {
 /** Options a theme file gives its symbols. */
 export interface SymbolOptions {
 	readonly preset: SymbolPreset;
+	/** Preset for `activity.*` only; unset preserves the global preset and theme overrides. */
+	readonly activityPreset?: SymbolPreset;
 	readonly overrides?: Readonly<Record<string, string>>;
 	readonly spinnerFrames?: SpinnerFramesOverride;
 	/** How the terminal draws emoji-capable glyphs (default {@link CONSERVATIVE_EMOJI}). */
@@ -104,8 +106,11 @@ export class ThemeSymbols implements SymbolSet {
 			else logger.debug("Invalid symbol key in override", { key });
 		}
 		const emoji = options.emoji ?? CONSERVATIVE_EMOJI;
-		// A theme's override is drawn as written: the rule only picks forms of the preset's own glyphs.
-		for (const key in table) if (!(key in overrides)) table[key] = emojiForm(key, table[key]!, emoji);
+		// Explicit activity selection wins over theme overrides; inherited glyphs stay as written.
+		for (const key in table) {
+			if (options.activityPreset && key.startsWith("activity.")) table[key] = PRESETS[options.activityPreset][key]!;
+			else if (!(key in overrides)) table[key] = emojiForm(key, table[key]!, emoji);
+		}
 		// `status.done` aliases `status.success` unless a theme overrides it.
 		if (!("status.done" in overrides)) table["status.done"] = table["status.success"]!;
 		this.#table = table;

@@ -6,6 +6,8 @@ import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { loadThemeJsonSync } from "@oh-my-pi/pi-tui/theme/loader";
 import type { SymbolPreset } from "@oh-my-pi/pi-tui/theme/schema";
 import { createTheme } from "@oh-my-pi/pi-tui/theme/theme";
+import { presetSymbols } from "@oh-my-pi/pi-tui/theme/symbols";
+import { activityGlyph } from "../../../src/ui/styles/activity-marker";
 import { ActivityBranch } from "../../../src/ui/transcript/activity-tree";
 import { ExecRun, ExecRunBlock } from "../../../src/ui/transcript/exec-run";
 import { asyncResultRows } from "../../../src/ui/transcript/messages/async-cards";
@@ -18,6 +20,7 @@ function render(
 	view: () => JSXNode,
 	options: {
 		preset?: SymbolPreset;
+		activityPreset?: SymbolPreset;
 		width?: number;
 		now?: number;
 		reduceMotion?: boolean;
@@ -26,10 +29,13 @@ function render(
 		styled?: boolean;
 	} = {},
 ): string[] {
-	const theme = createTheme({
-		...loadThemeJsonSync("dark"),
-		symbols: { preset: options.preset ?? "ascii", overrides: options.overrides },
-	});
+	const theme = createTheme(
+		{
+			...loadThemeJsonSync("dark"),
+			symbols: { preset: options.preset ?? "ascii", overrides: options.overrides },
+		},
+		{ activitySymbolPreset: options.activityPreset },
+	);
 	return createRoot(dispose => {
 		try {
 			const node = resolveChildren(view())()[0]!;
@@ -111,6 +117,39 @@ describe("unified terminal activity markers", () => {
 		expect(visibleWidth(wide.slice(0, wide.indexOf("Run")))).toBe(4);
 		const invalid = render(view, { overrides: { "activity.execution": "too wide" } })[0]!;
 		expect(invalid).toStartWith("[X] Run");
+	});
+
+	test("activity-only presets select all categories without changing global icons or status colors", () => {
+		const json = {
+			...loadThemeJsonSync("dark"),
+			symbols: { preset: "unicode" as const, overrides: { "activity.message": "界", "tool.irc": "@" } },
+		};
+		const inherited = createTheme(json);
+		expect(activityGlyph(inherited, "message")).toBe("界 ");
+		for (const activitySymbolPreset of ["nerd", "unicode", "ascii"] as const) {
+			const theme = createTheme(json, { activitySymbolPreset });
+			expect(theme.symbols.preset).toBe("unicode");
+			expect(theme.symbols.symbol("tool.irc")).toBe("@");
+			expect(theme.symbols.spinnerFrames).toEqual(inherited.symbols.spinnerFrames);
+			for (const category of ["thinking", "execution", "completion", "notice", "message", "history"] as const) {
+				const glyph = activityGlyph(theme, category);
+				expect(glyph.trim()).toBe(presetSymbols(activitySymbolPreset)[`activity.${category}`]!);
+				expect(visibleWidth(glyph)).toBe(3);
+			}
+			for (const [status, name, color] of [
+				["running", "custom", "accent"],
+				["done", "custom", "success"],
+				["error", "custom", "error"],
+				["running", "ask", "warning"],
+				["cancelled", "custom", "muted"],
+			] as const) {
+				const row = render(
+					() => <tool role="omp.tool.custom" name={name} title="Run" status={status} term={{ compact: "bare" }} />,
+					{ preset: "unicode", activityPreset: activitySymbolPreset, now: 600, styled: true },
+				)[0]!;
+				expect(row).toStartWith(theme.fg(color, activityGlyph(theme, "execution")));
+			}
+		}
 	});
 
 	test("narrow nested rows retain the viewport bound in every symbol preset", () => {

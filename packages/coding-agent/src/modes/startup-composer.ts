@@ -95,6 +95,7 @@ function startFrame(options: PrepaintComposerOptions) {
 	const theme = { ...cached.theme, ...options.theme };
 	initTheme({
 		symbolPreset: theme.symbolPreset,
+		activitySymbolPreset: theme.activitySymbolPreset,
 		colorBlindMode: theme.colorBlindMode,
 		dark: theme.darkTheme,
 		light: theme.lightTheme,

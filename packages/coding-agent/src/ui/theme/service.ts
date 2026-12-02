@@ -27,13 +27,14 @@ export type { ThemeCapabilities } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { ColorValue, SymbolPreset, ThemeJson } from "@oh-my-pi/pi-tui/theme/schema";
 import { type ResolvedTheme, resolveColorValue } from "@oh-my-pi/pi-tui/theme/theme";
 
-/** Theme preferences (the `theme.dark`, `theme.light`, `symbolPreset` and `colorBlindMode` settings). */
+/** Theme preferences, including global symbols and the separate activity-only preset. */
 export interface ThemePreferences {
 	/** Theme for dark terminals in auto mode (default `dark`). */
 	readonly dark?: string;
 	/** Theme for light terminals in auto mode (default `light`). */
 	readonly light?: string;
 	readonly symbolPreset?: SymbolPreset;
+	readonly activitySymbolPreset?: SymbolPreset;
 	readonly colorBlindMode?: boolean;
 }
 
@@ -219,6 +220,12 @@ export async function setTerminalSymbolPreset(preset: SymbolPreset | undefined):
 	if (preset === terminalSymbolPreset) return;
 	terminalSymbolPreset = preset;
 	await controller?.setSymbolPreset(preset ?? preferences.symbolPreset);
+}
+
+/** Activity-only preset (`activitySymbolPreset`); unset inherits the theme's resolved symbols. */
+export async function setActivitySymbolPreset(preset: SymbolPreset | undefined): Promise<void> {
+	preferences = { ...preferences, activitySymbolPreset: preset };
+	await controller?.setActivitySymbolPreset(preset);
 }
 
 /** Color-blind mode (`colorBlindMode`): diff additions shift from green toward blue. */
