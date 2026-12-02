@@ -19,12 +19,15 @@ import {
 import { outputRate } from "../../../utils/token-rate";
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
 import "../../styles/panels/usage-row";
+import { formatCost } from "./usage-dashboard-model";
 
 export interface UsageRowProps extends RequestUsage {
 	/** The terminal's clock; 24-hour when unset. */
 	readonly hour12?: Reactive<boolean | undefined>;
 	/** The step's caption (`display.stepSummaries`), set once the caption model answers. */
 	readonly summary?: Reactive<string | undefined>;
+	/** Present only for an activity group's combined request summary. */
+	readonly requests?: number;
 }
 
 /** One metric of the terminal strip: an optional icon (symbol key) and its value. */
@@ -65,6 +68,8 @@ function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: nu
 function sharedMetrics(props: RequestUsage): (UsageMetric & { readonly label?: string })[] {
 	const { usage, turnElapsedMs, ttftMs, items } = props;
 	const metrics: (UsageMetric & { readonly label?: string })[] = [];
+	if (props.requests !== undefined)
+		metrics.push({ value: `${props.requests} request${props.requests === 1 ? "" : "s"}` });
 	if (items.has("request.delta") && turnElapsedMs !== undefined && turnElapsedMs > 0)
 		metrics.push({ value: `Δ ${formatDuration(Math.round(turnElapsedMs))}` });
 	if (items.has("request.duration") && props.durationMs !== undefined && props.durationMs > 0)

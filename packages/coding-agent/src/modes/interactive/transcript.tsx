@@ -65,10 +65,11 @@ import { toolEditMode } from "../../ui/tools/edit";
 import { legacyPresenter, type LegacyToolRenderer } from "../../ui/tools/legacy";
 import { toolPresenter } from "../../ui/tools/registry";
 import type { ToolCommandMounted } from "../../ui/tools/tool-command";
-import { UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
+import type { UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import type { BlockOptions, Shell, TranscriptBlock, ViewList } from "../../ui/shell";
 import { holdSettle, mountNode } from "../../ui/shell";
 import { type ExecRun, ExecRunBlock } from "../../ui/transcript/exec-run";
+import { ActivityBranch } from "../../ui/transcript/activity-tree";
 import type { FleetView } from "../../ui/fleet/types";
 import { cardExpansion } from "../../ui/transcript/expansion";
 import { PresentedBlock, presentedMode } from "../../ui/transcript/figures/presented-block";
@@ -499,6 +500,8 @@ export class TranscriptPresenter {
 			expandThinking: display.expandThinkingBlocks,
 			proseOnlyThinking: display.proseOnlyThinking.peek(),
 			foldThinking: () => this.#toolRuns.folded(self()),
+			activityEdge: () => this.#toolRuns.edge(self()),
+			activityFooter: () => this.#toolRuns.footer(self()),
 			showImages: display.showImages,
 			renderSvg: display.renderSvg,
 			renderEmbeds: display.renderEmbeds,
@@ -553,6 +556,7 @@ export class TranscriptPresenter {
 		let sawFinal = message !== undefined;
 		let finalRecovery = message?.retryRecovery;
 		const factory = () => {
+			this.#toolRuns.watch(self);
 			// The reply settles once nothing streams into it any more.
 			effect(() => {
 				if (!signals.finalized()) return;
@@ -592,7 +596,10 @@ export class TranscriptPresenter {
 				</col>
 			);
 		};
-		const block = this.#mount(factory, { before: options?.before });
+		const block = this.#mount(factory, {
+			before: options?.before,
+			compact: () => this.#toolRuns.edge(self()) !== undefined,
+		});
 		self.set(block);
 		const view: AssistantView = {
 			block,
@@ -624,6 +631,7 @@ export class TranscriptPresenter {
 			thinking: computed(
 				() => thinkingSections(signals.message()?.content ?? [], display.proseOnlyThinking()).length,
 			),
+			visible: () => !display.hideThinking(),
 			endsRun: () => {
 				const message = signals.message();
 				return (
@@ -701,11 +709,15 @@ export class TranscriptPresenter {
 			: face.face;
 		const factory = self
 			? () => {
+					this.#toolRuns.watch(self);
 					onCleanup(() => this.#toolRuns.remove(untrack(self)));
 					return (
 						<col role="omp.tool.slot">
 							{() => this.#toolRuns.summary(self())}
-							<col hidden={() => this.#toolRuns.folded(self())}>{contentFactory()}</col>
+							<ActivityBranch edge={() => this.#toolRuns.edge(self())}>
+								<col hidden={() => this.#toolRuns.folded(self())}>{contentFactory()}</col>
+							</ActivityBranch>
+							{() => this.#toolRuns.footer(self())}
 						</col>
 					);
 				}
@@ -778,12 +790,9 @@ export class TranscriptPresenter {
 		const self = signal<TranscriptBlock | undefined>(undefined);
 		const block = this.#mount(
 			() => {
+				this.#toolRuns.watch(self);
 				onCleanup(() => this.#toolRuns.remove(untrack(self)));
-				return (
-					<col hidden={() => this.#toolRuns.folded(self())}>
-						<UsageRow {...props} />
-					</col>
-				);
+				return () => this.#toolRuns.usageRow(self(), props);
 			},
 			{ compact: () => this.#host.display.toolActivity() === "grouped" },
 		);
@@ -793,7 +802,7 @@ export class TranscriptPresenter {
 			running: () => false,
 			failed: () => 0,
 			latest: () => undefined,
-			usage: true,
+			usage: props,
 		});
 		this.#settle(block);
 		return block;
@@ -969,6 +978,7 @@ export class TranscriptPresenter {
 		const factory = () => {
 			// The call is made outside the block's scope: it goes when the block does.
 			onCleanup(() => call.dispose());
+			this.#toolRuns.watch(self);
 			if (striking) {
 				const facts = call.facts;
 				holdSettle(() => striking() && facts.activityVisible() && facts.presentation() === "full");
@@ -1018,18 +1028,25 @@ export class TranscriptPresenter {
 			const slot = (
 				<col role="omp.tool.slot">
 					{() => this.#toolRuns.summary(self())}
-					<col role="omp.tool.child" term={() => ({ nested: display.toolActivity() === "grouped" })}>
-						<ToolBlock call={call} />
-					</col>
+					<ActivityBranch edge={() => this.#toolRuns.edge(self())}>
+						<col role="omp.tool.child" term={() => ({ nested: display.toolActivity() === "grouped" })}>
+							<ToolBlock call={call} />
+						</col>
+					</ActivityBranch>
+					{() => this.#toolRuns.footer(self())}
 				</col>
 			);
 			return [slot, notice];
 		};
-		const block = this.#mount(factory, { before, compact: () => call.facts.presentation() !== "full" });
+		const block = this.#mount(factory, {
+			before,
+			compact: () => display.toolActivity() === "grouped" || call.facts.presentation() !== "full",
+		});
 		if (striking) (block as EntryTagged)[kToolStrike] = striking.peek;
 		self.set(block);
 		this.#toolRuns.add(block, {
 			names: () => [call.name],
+			visible: () => call.facts.presentation() !== "hidden",
 			running: () => call.facts.running(),
 			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
 			latest: () => {
@@ -1214,6 +1231,7 @@ export class TranscriptPresenter {
 			onCleanup(() => {
 				for (const memo of answers.values()) memo.scope.dispose();
 			});
+			this.#toolRuns.watch(self);
 			effect(() => {
 				const value = display.toolOutputExpanded();
 				untrack(() => group.setExpanded(value));
@@ -1237,15 +1255,24 @@ export class TranscriptPresenter {
 			const slot = (
 				<col role="omp.tool.slot">
 					{() => this.#toolRuns.summary(self())}
-					{ReadGroupBlock({ group, nested: () => display.toolActivity() === "grouped" })}
+					{ReadGroupBlock({
+						group,
+						nested: () => display.toolActivity() === "grouped",
+						edge: () => this.#toolRuns.edge(self()),
+					})}
+					{() => this.#toolRuns.footer(self())}
 				</col>
 			);
 			return [slot, notices];
 		};
-		const block = this.#mount(factory, { before: options?.before, compact: group.compact });
+		const block = this.#mount(factory, {
+			before: options?.before,
+			compact: () => display.toolActivity() === "grouped" || group.compact(),
+		});
 		self.set(block);
 		this.#toolRuns.add(block, {
 			names: () => group.entries().map(() => "read"),
+			visible: () => group.entries().some(entry => group.presentation(entry) !== "hidden"),
 			running: () => group.entries().some(entry => entry.status === "pending"),
 			failed: () => group.entries().filter(entry => entry.status === "error").length,
 			latest: () => {

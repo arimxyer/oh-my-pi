@@ -36,6 +36,7 @@ import { readPeek } from "./messages/read-gallery";
 import { providerDisplayData } from "./provider-text";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
 import { type CompactRow, conciseActivityLine, sameToolResult, type ToolPresentation } from "./tool-block";
+import { ActivityBranch, type ActivityEdge } from "./activity-tree";
 
 /** A read's state in the group. */
 export type ReadStatus = "pending" | "success" | "warning" | "error";
@@ -1310,6 +1311,7 @@ function readLayout(entries: readonly ReadEntry[], shown: readonly ToolPresentat
 export function ReadGroupBlock(props: {
 	readonly group: ReadGroup;
 	readonly nested?: Accessor<boolean>;
+	readonly edge?: Accessor<ActivityEdge | undefined>;
 }): Accessor<JSXNode> {
 	const { group } = props;
 	const shown = computed(() => group.entries().map(entry => group.presentation(entry)));
@@ -1329,6 +1331,10 @@ export function ReadGroupBlock(props: {
 						const presentation = (): ToolPresentation | undefined =>
 							shown()[group.entries().findIndex(entry => entry.id === id)];
 						return (
+							<ActivityBranch edge={() => {
+								const edge = props.edge?.();
+								return edge === undefined ? undefined : id === plan.ids.at(-1) ? edge : "branch";
+							}}>
 							<col role="omp.tool.child" term={{ nested: true }}>
 								<GroupNode
 									group={group}
@@ -1347,6 +1353,7 @@ export function ReadGroupBlock(props: {
 									onToggle={toggle(`c${id}`)}
 								/>
 							</col>
+							</ActivityBranch>
 						);
 					})}
 				</col>
