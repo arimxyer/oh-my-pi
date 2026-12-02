@@ -9,7 +9,7 @@ import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { batch, createRoot, resolveChildren, signal } from "@oh-my-pi/pi-tui";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { styledSpans } from "@oh-my-pi/pi-tui/text/styled-spans";
-import { sliceCells } from "@oh-my-pi/pi-tui/text/width";
+import { sliceCells, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { CORPUS_NOW } from "@oh-my-pi/pi-tui/testing/corpus";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";

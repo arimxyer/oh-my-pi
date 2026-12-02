@@ -1023,7 +1023,7 @@ export interface ThinkingContent {
 	thinking: string;
 	thinkingSignature?: string; // e.g., for OpenAI responses, the reasoning item ID
 	itemId?: string; // item.id from output_item.added, used to match output_item.done
-	/** Local stream timing, persisted for display but excluded from provider requests. */
+	/** Live epoch start; older fork sessions also stored durationMs here. Completed streams use duration. */
 	thinkingTiming?: {
 		/** Epoch milliseconds when this block first streamed. */
 		startedAt: number;
@@ -1049,10 +1049,9 @@ export interface ThinkingContent {
 	 */
 	narration?: boolean;
 	/**
-	 * How long the model spent on this block (ms), from its `thinking_start` to its
-	 * `thinking_end` on the stream ({@link AssistantMessageEventStream} stamps it), so a
-	 * transcript replayed from history still reads the time. Unset for a block cut off
-	 * before it ended, or recorded before it was measured. Never sent to a provider.
+	 * Measured thinking time (ms), retained for transcript replay and never sent to a provider.
+	 * The shared stream closes incomplete blocks at the next content boundary or interruption.
+	 * Unset when no thinking event was observed, including older unmeasured recordings.
 	 */
 	duration?: number;
 }
