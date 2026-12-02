@@ -24,6 +24,8 @@ export interface ToolRunMember {
 	readonly names: Accessor<readonly string[]>;
 	readonly running: Accessor<boolean>;
 	readonly failed: Accessor<number>;
+	/** Failed background work is separate from a failed tool call. */
+	readonly failedJobs?: Accessor<number>;
 	readonly latest: Accessor<string | undefined>;
 	readonly thinking?: Accessor<number>;
 	readonly completions?: number;
@@ -136,6 +138,7 @@ export class ToolRuns {
 							member.visible?.(),
 							member.running(),
 							member.failed(),
+							member.failedJobs?.(),
 						].join(":")
 					: "";
 			if (previous !== undefined && previous !== key && current) {
@@ -292,6 +295,7 @@ export class ToolRuns {
 		let thoughts = 0;
 		let completions = 0;
 		let failed = 0;
+		let failedJobs = 0;
 		let latest: string | undefined;
 		let latestRunning: string | undefined;
 		for (const member of run) {
@@ -303,6 +307,7 @@ export class ToolRuns {
 			const live = info.running();
 			if (live) running = true;
 			failed += info.failed();
+			failedJobs += info.failedJobs?.() ?? 0;
 			const title = info.latest();
 			latest = title ?? latest;
 			if (live) latestRunning = title ?? latestRunning;
@@ -321,7 +326,14 @@ export class ToolRuns {
 		const label = `${shown ? "▾" : "▸"} ${countsLabel}`;
 		const names = [...counts].map(([name, count]) => (count === 1 ? name : `${name} ×${count}`)).join(", ");
 		const newest = latestRunning ?? latest;
-		const detail = [names, failed > 0 ? `${failed} failed` : undefined, newest].filter(Boolean).join(" · ");
+		const detail = [
+			names,
+			failed > 0 ? `${failed} failed` : undefined,
+			failedJobs > 0 ? `${failedJobs} job${failedJobs === 1 ? "" : "s"} failed` : undefined,
+			newest,
+		]
+			.filter(Boolean)
+			.join(" · ");
 		return (
 			<tool
 				key="tool-run"
@@ -337,7 +349,13 @@ export class ToolRuns {
 					activity: { label, detail },
 					activityCategory: calls > 0 ? "execution" : thoughts > 0 ? "thinking" : "completion",
 					activityState:
-						failed > 0 ? "error" : running ? "running" : calls === 0 && thoughts > 0 ? "muted" : "success",
+						failed > 0 || failedJobs > 0
+							? "error"
+							: running
+								? "running"
+								: calls === 0 && thoughts > 0
+									? "muted"
+									: "success",
 					running,
 					spinning: running,
 					expanded: shown,

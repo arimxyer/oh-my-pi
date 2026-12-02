@@ -39,7 +39,7 @@ import {
 } from "../../tools/wait";
 import { styledModelBadge } from "./agent-common";
 import { spinnerGlyph, statusIcon, statusLine } from "./frame";
-import { activityLead } from "../activity-marker";
+import { activityLead, toolActivityState } from "../activity-marker";
 import { jobTileRows } from "./jobs/widget";
 import { defineToolLook, toolProps } from "./look";
 
@@ -67,6 +67,7 @@ const STATUS_COLOR: Record<JobSnapshot["status"], string> = {
 
 interface WaitPaint {
 	readonly cx: PaintContext;
+	readonly failed: boolean;
 	readonly theme: Theme;
 	readonly width: number;
 	readonly expanded: boolean;
@@ -314,20 +315,25 @@ function runRows(cx: PaintContext, run: WaitRun, expanded: boolean): string[] {
 
 function jobsRows(paint: WaitPaint, term: WaitTermJobs, runMeta: readonly string[]): string[] {
 	const { theme, cx } = paint;
-	const { jobs, agents } = term;
-	const counts = { completed: 0, failed: 0, cancelled: 0, running: 0 };
-	for (const job of jobs) counts[job.status]++;
+	const { jobs, agents, counts } = term;
 	const meta: string[] = [];
 	if (counts.completed > 0) meta.push(theme.fg("success", `${counts.completed} done`));
 	if (counts.failed > 0) meta.push(theme.fg("error", `${counts.failed} failed`));
 	if (counts.cancelled > 0) meta.push(theme.fg("warning", `${counts.cancelled} cancelled`));
+	if (term.interrupted) meta.push(theme.fg("muted", "interrupted by message"));
 	if (agents.length > 0 && jobs.length > 0)
 		meta.push(theme.fg("accent", `${agents.length} agent${agents.length === 1 ? "" : "s"}`));
 	meta.push(...runMeta);
 	const glyph = activityLead(
 		cx,
 		"execution",
-		counts.failed > 0 ? "error" : counts.running > 0 || agents.length > 0 ? "running" : "success",
+		paint.failed || counts.failed > 0
+			? "error"
+			: counts.running > 0 || agents.length > 0
+				? "running"
+				: counts.cancelled > 0
+					? "warning"
+					: "success",
 	);
 	const header = statusLine(theme, { glyph, title: waitTitle(jobs, agents), meta });
 	const rootMeta = term.meta;
@@ -371,13 +377,17 @@ function paintWait(node: UiNode, cx: PaintContext): Block {
 	if (wait.kind === "empty")
 		return {
 			rows: [
-				line(activityLead(cx, "execution", "warning")),
+				line(activityLead(cx, "execution", toolActivityState(props))),
 				...reports,
-				truncate(`${statusIcon(cx, "warning")} ${theme.fg("muted", replaceTabs(wait.text))}`, width),
+				truncate(
+					`${statusIcon(cx, props.status === "error" ? "error" : "warning")} ${theme.fg("muted", replaceTabs(wait.text))}`,
+					width,
+				),
 			],
 		};
 	const paint: WaitPaint = {
 		cx,
+		failed: props.status === "error",
 		theme,
 		width,
 		expanded,
