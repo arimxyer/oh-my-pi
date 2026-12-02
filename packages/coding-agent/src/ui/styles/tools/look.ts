@@ -34,8 +34,8 @@ export interface ToolTerm {
 	readonly compact?: "label" | "bare" | "concise";
 	/** The concise row: the call in the Agent Hub's recent-activity format. */
 	readonly activityLine?: HubRecentLine;
-	/** The compact row's summary: bold label, muted detail. */
-	readonly activity?: { readonly label: string; readonly detail?: string };
+	/** The compact row's summary: bold label, reserved error badge, muted detail. */
+	readonly activity?: { readonly label: string; readonly detail?: string; readonly failure?: string };
 	readonly activityCategory?: ActivityCategory;
 	readonly activityState?: ActivityState;
 	/** Still executing (no settled result, not sealed): compact rows spin (animated looks) and count seconds. */
