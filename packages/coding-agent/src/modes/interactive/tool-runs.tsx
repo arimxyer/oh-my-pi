@@ -351,7 +351,7 @@ export class ToolRuns {
 					activityState: running
 						? "running"
 						: failed > 0 || failedJobs > 0
-							? "error"
+							? "muted"
 							: calls === 0 && thoughts > 0
 								? "muted"
 								: "success",
