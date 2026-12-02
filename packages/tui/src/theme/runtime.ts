@@ -40,6 +40,8 @@ export interface ThemeSettings {
 	readonly light?: string;
 	/** Symbol preset override; unset uses the theme file's preset, then unicode. */
 	readonly symbolPreset?: SymbolPreset;
+	/** Activity-only preset; unset inherits the global symbols and theme overrides. */
+	readonly activitySymbolPreset?: SymbolPreset;
 	readonly colorBlindMode?: boolean;
 }
 
@@ -81,6 +83,7 @@ export class ThemeController {
 	#darkName: string;
 	#lightName: string;
 	#symbolPreset: SymbolPreset | undefined;
+	#activitySymbolPreset: SymbolPreset | undefined;
 	#colorBlindMode: boolean;
 	#depth: ColorDepth = "truecolor";
 	#appearance: "dark" | "light" = "dark";
@@ -103,6 +106,7 @@ export class ThemeController {
 		this.#darkName = settings.dark ?? "dark";
 		this.#lightName = settings.light ?? "light";
 		this.#symbolPreset = settings.symbolPreset;
+		this.#activitySymbolPreset = settings.activitySymbolPreset;
 		this.#colorBlindMode = settings.colorBlindMode ?? false;
 		this.#publish = publish;
 		this.#name = this.#darkName;
@@ -134,6 +138,7 @@ export class ThemeController {
 		return {
 			depth: this.#depth,
 			symbolPreset: this.#symbolPreset,
+			activitySymbolPreset: this.#activitySymbolPreset,
 			colorBlindMode: this.#colorBlindMode,
 			emoji: this.#emoji,
 			styledUnderlines: this.#styledUnderlines,
@@ -239,6 +244,11 @@ export class ThemeController {
 
 	async setSymbolPreset(preset: SymbolPreset | undefined): Promise<void> {
 		this.#symbolPreset = preset;
+		await this.#reload("settings");
+	}
+
+	async setActivitySymbolPreset(preset: SymbolPreset | undefined): Promise<void> {
+		this.#activitySymbolPreset = preset;
 		await this.#reload("settings");
 	}
 

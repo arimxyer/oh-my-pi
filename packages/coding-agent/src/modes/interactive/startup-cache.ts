@@ -113,9 +113,11 @@ function parseUi(
 	) {
 		return undefined;
 	}
-	const { symbolPreset, colorBlindMode, darkTheme, lightTheme } = value.theme;
+	const { symbolPreset, activitySymbolPreset, colorBlindMode, darkTheme, lightTheme } = value.theme;
 	if (
 		(symbolPreset !== undefined && (typeof symbolPreset !== "string" || !SYMBOL_PRESETS[symbolPreset])) ||
+		(activitySymbolPreset !== undefined &&
+			(typeof activitySymbolPreset !== "string" || !SYMBOL_PRESETS[activitySymbolPreset])) ||
 		(colorBlindMode !== undefined && typeof colorBlindMode !== "boolean") ||
 		(darkTheme !== undefined && typeof darkTheme !== "string") ||
 		(lightTheme !== undefined && typeof lightTheme !== "string")
@@ -133,7 +135,7 @@ function parseUi(
 			// Caches written before the setting existed start inline.
 			screen: (typeof screen === "string" ? SCREEN_MODES[screen] : undefined) ?? "inline",
 		},
-		theme: { symbolPreset, colorBlindMode, darkTheme, lightTheme } as ComposerThemePreferences,
+		theme: { symbolPreset, activitySymbolPreset, colorBlindMode, darkTheme, lightTheme } as ComposerThemePreferences,
 	};
 }
 

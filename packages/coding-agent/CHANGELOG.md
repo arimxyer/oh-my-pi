@@ -1636,6 +1636,8 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@3df74c1c914b](
 - Todo headings align with sibling tool markers inside activity trees.
 - Wait rows can be expanded and collapsed repeatedly, including interrupted waits.
 - Collapsed waits and activity groups keep failed background jobs visible.
+- Advisor message markers match their heading color instead of using the IRC accent color.
+- Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@a9d7650434f5](https://github.com/can1357/oh-my-pi/blob/a9d7650434f582146e5007983ec96c8a520c35be/packages/coding-agent/CHANGELOG.md).
 ## [19.4.1] - 2026-12-01
