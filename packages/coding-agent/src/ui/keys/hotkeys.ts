@@ -83,7 +83,8 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 			rows: [
 				{
 					keys: [act("app.tools.toggleVisibility")],
-					action: "Cycle tool activity: detailed → concise (one row per call) → grouped (one summary per run) → hidden",
+					action:
+						"Cycle tool activity: detailed → concise (one row per call) → grouped (one summary per run) → hidden",
 				},
 				{
 					keys: [act("app.tools.expand")],
@@ -91,7 +92,8 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 				},
 				{
 					keys: [act("app.tools.toggleLatest")],
-					action: "Fold or unfold the newest tool card; in grouped mode, open its group and full card or refold the group",
+					action:
+						"Fold or unfold the newest tool card; in grouped mode, open its group and full card or refold the group",
 				},
 				{
 					keys: [act("app.tools.toggleRuns")],
@@ -122,6 +124,7 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 				},
 				{ keys: [act("app.transcript.search")], action: "Find text in the fullscreen transcript" },
 				{ keys: [act("app.transcript.copySelection")], action: "Copy selected fullscreen transcript text" },
+				{ keys: [act("app.sidebar.toggle")], action: "Toggle the project status sidebar" },
 				{ keys: [act("app.thinking.cycle")], action: "Cycle thinking level" },
 				{ keys: [act("app.model.cycleForward")], action: "Cycle role models (slow/default/smol)" },
 				{ keys: [act("app.model.cycleBackward")], action: "Cycle role models (backward)" },

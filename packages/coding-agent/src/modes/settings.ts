@@ -479,6 +479,19 @@ export const cfgTuiScreen = register({
 	},
 });
 
+export const cfgTuiSidebar = register({
+	id: "tui.sidebar",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Status Sidebar",
+		description:
+			"Show todos, agents, jobs, project ports, and session information beside the fullscreen conversation when space permits",
+	},
+});
+
 export const cfgTuiCopyOnSelect = register({
 	id: "tui.copyOnSelect",
 	type: "boolean",

@@ -6,7 +6,6 @@
 use std::{
 	collections::{HashMap, HashSet},
 	fs, io,
-	net::{IpAddr, Ipv4Addr, Ipv6Addr},
 	os::unix::{ffi::OsStrExt, fs::MetadataExt},
 	path::Path,
 };
@@ -14,7 +13,7 @@ use std::{
 use rustix::fs::{AtFlags, Statx, StatxAttributes, StatxFlags};
 
 use super::{Device, Entry, Fd, Inet, Listing, Node, Proto};
-use crate::{host::strip_errno, proc_snapshot::ProcInfo};
+use crate::{host::strip_errno, proc_net::parse_inet_line, proc_snapshot::ProcInfo};
 
 /// Kernel TCP state names in `st` code order (1-based), as lsof prints them.
 pub(super) const TCP_STATES: &[&str] = &[
@@ -384,53 +383,23 @@ fn fd_info(pid: i32, fd: i32) -> (u64, Option<u32>, Option<u64>) {
 	(position, flags, mount)
 }
 
-/// `ADDR:PORT` in `/proc/net` hex: the address as native-endian 32-bit words.
-fn parse_address(text: &str, v6: bool) -> Option<(IpAddr, u16)> {
-	let (address, port) = text.split_once(':')?;
-	let port = u16::from_str_radix(port, 16).ok()?;
-	let address = if v6 {
-		if address.len() != 32 {
-			return None;
-		}
-		let mut bytes = [0u8; 16];
-		for (index, chunk) in bytes.chunks_exact_mut(4).enumerate() {
-			let word = u32::from_str_radix(address.get(index * 8..index * 8 + 8)?, 16).ok()?;
-			chunk.copy_from_slice(&word.to_ne_bytes());
-		}
-		IpAddr::V6(Ipv6Addr::from(bytes))
-	} else {
-		IpAddr::V4(Ipv4Addr::from(u32::from_str_radix(address, 16).ok()?.to_ne_bytes()))
-	};
-	Some((address, port))
-}
-
 fn read_inet(sockets: &mut HashMap<u64, Socket>, path: &str, proto: Proto, v6: bool) {
 	let Ok(text) = fs::read_to_string(path) else {
 		return;
 	};
 	for line in text.lines().skip(1) {
-		let fields: Vec<&str> = line.split_whitespace().collect();
-		if fields.len() < 10 {
-			continue;
-		}
-		let (Some(local), Some(remote)) = (parse_address(fields[1], v6), parse_address(fields[2], v6)) else {
+		let Some(socket) = parse_inet_line(line, v6) else {
 			continue;
 		};
-		let Ok(inode) = fields[9].parse::<u64>() else {
-			continue;
-		};
-		if inode == 0 {
+		if socket.inode == 0 {
 			continue;
 		}
-		let mut inet = Inet::new(proto, local, remote);
-		inet.state = u8::from_str_radix(fields[3], 16)
-			.ok()
-			.and_then(|code| TCP_STATES.get(usize::from(code).checked_sub(1)?))
+		let mut inet = Inet::new(proto, socket.local, socket.remote);
+		inet.state = TCP_STATES
+			.get(usize::from(socket.state).wrapping_sub(1))
 			.copied();
-		inet.queues = fields[4].split_once(':').and_then(|(send, receive)| {
-			Some((u64::from_str_radix(receive, 16).ok()?, u64::from_str_radix(send, 16).ok()?))
-		});
-		sockets.insert(inode, Socket::Inet { v6, inet });
+		inet.queues = socket.queues;
+		sockets.insert(socket.inode, Socket::Inet { v6, inet });
 	}
 }
 
@@ -544,27 +513,9 @@ fn read_locks() -> HashMap<(i32, u32, u32, u64), char> {
 
 #[cfg(test)]
 mod tests {
-	use std::{
-		net::{IpAddr, Ipv4Addr, Ipv6Addr},
-		os::fd::AsRawFd,
-		path::Path,
-	};
+	use std::{os::fd::AsRawFd, path::Path};
 
-	use super::{
-		fd_info, is_mountinfo_point, major, makedev, minor, mount_id, mount_root, parse_address,
-	};
-
-	#[test]
-	fn proc_net_addresses_are_native_endian_words() {
-		let local = u32::from_ne_bytes([127, 0, 0, 1]);
-		assert_eq!(
-			parse_address(&format!("{local:08X}:1F90"), false),
-			Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 8080))
-		);
-		let one = u32::from_ne_bytes([0, 0, 0, 1]);
-		let text = format!("000000000000000000000000{one:08X}:0050");
-		assert_eq!(parse_address(&text, true), Some((IpAddr::V6(Ipv6Addr::LOCALHOST), 80)));
-	}
+	use super::{fd_info, is_mountinfo_point, major, makedev, minor, mount_id, mount_root};
 
 	#[test]
 	fn device_numbers_round_trip() {

@@ -165,6 +165,7 @@ export const repairHeredocContinuations = nativeBindings.repairHeredocContinuati
 export const resolveSnapcompactFont = nativeBindings.resolveSnapcompactFont ?? missingNativeExport("resolveSnapcompactFont");
 export const restoreConsoleInputMode = nativeBindings.restoreConsoleInputMode ?? missingNativeExport("restoreConsoleInputMode");
 export const runShellMain = nativeBindings.runShellMain ?? missingNativeExport("runShellMain");
+export const scanProjectTcpListeners = nativeBindings.scanProjectTcpListeners ?? missingNativeExport("scanProjectTcpListeners");
 export const search = nativeBindings.search ?? missingNativeExport("search");
 export const setHangulCompatJamoWidthOverride = nativeBindings.setHangulCompatJamoWidthOverride ?? missingNativeExport("setHangulCompatJamoWidthOverride");
 export const shellBuiltins = nativeBindings.shellBuiltins ?? missingNativeExport("shellBuiltins");

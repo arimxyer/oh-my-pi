@@ -58,6 +58,7 @@ import {
 } from "../config/model-resolver";
 import { layoutCell } from "@oh-my-pi/pi-tui/driver/images/fit";
 import { notifyTerminal } from "@oh-my-pi/pi-tui/driver/session";
+import { findActiveModelPreset } from "../config/model-presets";
 import { isSettingsInitialized, Settings, settings } from "../config/settings";
 import type {
 	AutocompleteProviderFactory,
@@ -364,6 +365,7 @@ import {
 	cfgTerminalShowImages,
 	cfgTuiHyperlinks,
 	cfgTuiMaxFps,
+	cfgTuiSidebar,
 	cfgTuiImeSafeCursor,
 	cfgTuiMaxInlineImages,
 	cfgTuiAutoGraph,
@@ -471,6 +473,7 @@ import type { TurnAct } from "../session/transcript/transcript-actions";
 import type { Composer } from "../ui/composer";
 import type { DialogVim } from "../ui/composer/vim-editor";
 import { enabledMagicKeywords } from "../ui/composer/magic-keywords";
+import { workingLabel } from "../ui/dock/working";
 import {
 	deferredMaxRows,
 	jobLines,
@@ -509,6 +512,7 @@ import { NoticeLine } from "../ui/transcript/messages/notices";
 import { applyFileLinkSetting } from "../utils/file-links";
 import { openPath } from "../utils/open";
 import { AppFrame } from "./interactive/frame";
+import { followSidebar } from "../ui/sidebar/controller";
 import { SessionStatusLine } from "./interactive/status-line";
 import type { MessageFaceEnv } from "./interactive/messages";
 import { type DisplayFlags, TranscriptPresenter } from "./interactive/transcript";
@@ -2014,6 +2018,51 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.hud.tangents,
 		);
 		this.#eventBusUnsubscribers.push(() => this.#tangents.dispose());
+		this.#frame.sidebar.source.set({
+			facts: this.statusLine.facts,
+			preset: () => findActiveModelPreset(this.settings) ?? "custom",
+			agents: () => {
+				const root = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionFile();
+				return getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global())
+					.list()
+					.filter(
+						ref => ref.id !== MAIN_AGENT_ID && ref.id !== this.focusedAgentId && isSessionTreeRef(ref, root),
+					);
+			},
+			jobs: () => this.viewSession.getAsyncJobTree() ?? undefined,
+			openJobs: id => this.showJobsSheet(id),
+			openAgents: () => this.showAgentHub(),
+			focusAgent: id => {
+				const ref = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).get(id);
+				if (this.collabGuest || ref?.kind === "advisor" || ref?.status === "aborted") this.showAgentHub();
+				else this.#focusSubagentFromHud(id);
+			},
+			openSession: () => void this.handleSessionCommand(),
+			activity: () => {
+				const main = this.#trayMain.state(id => runsInlineAgent(this.#observerRegistry.getSessions(), id));
+				const row = this.hud.status.current();
+				return this.viewSession === this.session && row?.kind === "working" ? workingLabel(row.spec) : main;
+			},
+			toggleSidebar: () => this.toggleSidebar(),
+		});
+		this.#eventBusUnsubscribers.push(followSidebar(this.#frame.sidebar));
+		this.#effect(() => {
+			const visible = this.#frame.sidebarVisible();
+			const unobscured = !this.shell.overlays.open();
+			const sheetVisible = this.#frame.sidebarSheetVisible();
+			untrack(() => {
+				this.#frame.sidebar.visible.set(visible && unobscured);
+				this.#frame.sidebar.overlay.set(sheetVisible);
+				this.hud.status.suppressTodo.set(visible);
+				if (visible) this.#frame.closeSidebarSheet();
+				else this.#frame.releaseSidebarFocus();
+			});
+		});
+		this.#eventBusUnsubscribers.push(() => {
+			this.#frame.sidebar.visible.set(false);
+			this.#frame.closeSidebarSheet();
+			this.#frame.releaseSidebarFocus();
+		});
 		// A draft that starts with an agent's mention shows (and goes to) that agent.
 		this.composer.setAddressee(id => (this.isAddressable(id) ? this.#fleet.addressee(id) : undefined));
 		this.#effect(() => this.composer.setPlaceholder(this.#composerHint()));
@@ -2166,6 +2215,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#frame.spinnerInterval.set(motion.spinnerInterval);
 		this.#frame.reduceMotion.set(!motion.effects);
 		this.#frame.screen.set(cfgTuiScreen.get(this.settings));
+		this.#frame.sidebar.requested.set(cfgTuiSidebar.get(this.settings));
 		this.#frame.copyOnSelect.set(cfgTuiCopyOnSelect.get(this.settings));
 		this.#frame.wheelLines.set(cfgTuiWheelLines.get(this.settings));
 		this.#frame.scrollbar.set(cfgTuiScrollbar.get(this.settings));
@@ -2179,6 +2229,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Follow the started host: terminal appearance, mouse, link routing, the tray, frame settings. */
 	#bindShellHost(): void {
 		this.#eventBusUnsubscribers.push(cfgTuiMaxFps.listen(this.settings, () => this.#syncFrameSettings()));
+		this.#eventBusUnsubscribers.push(cfgTuiSidebar.listen(this.settings, () => this.#syncFrameSettings()));
 		this.shell.transcript.onSelect = href => this.#onTranscriptSelect(href);
 		// Fleet buttons (an unfolded agent's, a job thread's, a receipt's, a wait tile) act on their item.
 		this.shell.transcript.onAction = (act, value) => {
@@ -7089,6 +7140,26 @@ export class InteractiveMode implements InteractiveModeContext {
 				jsx(SpotlightSheet, { spotlight, original, reduced, onClose: () => this.#spotlightSheetHandle?.close() }),
 			{ onClose: () => this.#onSheetClosed("spotlight") },
 		);
+	}
+
+	/** Toggle the requested layout; automatic width fallback does not change this preference. */
+	toggleSidebar(enabled?: boolean): void {
+		const next = enabled ?? !cfgTuiSidebar.get(this.settings);
+		cfgTuiSidebar.override(this.settings, next);
+		this.#frame.sidebar.requested.set(next);
+		if (!next) {
+			this.#frame.closeSidebarSheet();
+			this.#frame.releaseSidebarFocus();
+		} else if (!this.#frame.sidebarVisible()) this.#frame.showSidebarSheet();
+	}
+
+	/** Take sidebar keyboard focus only on an explicit request. */
+	focusSidebar(): void {
+		if (!cfgTuiSidebar.get(this.settings)) {
+			cfgTuiSidebar.override(this.settings, true);
+			this.#frame.sidebar.requested.set(true);
+		}
+		this.#frame.focusSidebar();
 	}
 
 	showSessionInfo(info: string, context?: ContextUsage): void {

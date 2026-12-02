@@ -245,6 +245,10 @@ export function drawRow(row: string, width: number, covered = 0, knownWidth?: nu
 		if (covered > 0) return `\r${SGR_RESET}${right(covered)}${ERASE_LINE_RIGHT}`;
 		return `\r${ERASE_LINE}`;
 	}
+	// Side-by-side regions can draw beside a scaled glyph's continuation. Their row starts with
+	// an absolute column, not padding over the covered prefix; clear only the free cells first.
+	if (covered > 0 && row.startsWith("\x1b[") && /^\x1b\[\d+G/.test(row))
+		return `\r${SGR_RESET}${right(covered)}${ERASE_LINE_RIGHT}${row}`;
 	if (hasGraphics(row)) return `\r${ERASE_LINE}${row}`;
 	if (covered === 0) {
 		if (!row.includes("\x1b")) {

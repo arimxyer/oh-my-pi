@@ -428,7 +428,7 @@ describe("interactive /usage account visibility", () => {
 			keybindings: { keysFor: () => ["escape"] },
 			shell: {
 				native: () => false,
-				size: () => ({ columns: 120, rows: 30 }),
+				contentSize: () => ({ columns: 120, rows: 30 }),
 				dock: { slot: () => ({ set: (factory: () => JSXNode) => (report = factory), clear: () => {} }) },
 			},
 			session: {

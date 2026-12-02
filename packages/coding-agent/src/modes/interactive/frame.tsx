@@ -62,6 +62,10 @@ import {
 } from "../../ui/dock";
 import { actionKey, activeKeyStyle, formatTooltipKey } from "../../ui/keys/hints";
 import { holdSettle, type Shell, Shell as ShellClass, type TranscriptBlock, ViewList } from "../../ui/shell";
+import { mountNode, type OverlayHandle, type ViewEntry, within } from "../../ui/shell";
+import { showSheet } from "../../ui/overlays/sheet";
+import { SidebarModel, sidebarFits, SIDEBAR_WIDTH } from "../../ui/sidebar/model";
+import { Sidebar } from "../../ui/sidebar/view";
 import {
 	type ComposerBarAction,
 	type ComposerBarRoutes,
@@ -183,6 +187,21 @@ export class AppFrame {
 	readonly scrollbar: Signal<boolean> = signal(true);
 	readonly exitTranscript: Signal<boolean> = signal(true);
 	readonly fullscreenMouse: Signal<boolean> = signal(true);
+	readonly sidebar = new SidebarModel();
+	readonly sidebarVisible: Accessor<boolean> = computed(
+		() =>
+			this.sidebar.requested() &&
+			sidebarFits(this.screen() === "fullscreen", this.shell.native(), this.shell.size().columns),
+	);
+	#sidebarView: ViewEntry | undefined;
+	#sidebarSheet: OverlayHandle | undefined;
+	readonly #sidebarSheetNode = signal<UiNode | undefined>(undefined);
+	/** A covered temporary sheet stays mounted but does not refresh its data. */
+	readonly sidebarSheetVisible: Accessor<boolean> = () => {
+		const node = this.#sidebarSheetNode();
+		return node !== undefined && this.shell.overlays.top()?.node === node;
+	};
+	#sidebarPreviousFocus: UiNode | null = null;
 	readonly #shape: Signal<string>;
 	readonly #quiet: Signal<boolean>;
 	/** Tip rolls, latched when the frame is built so the tip stays put for the session. */
@@ -256,6 +275,19 @@ export class AppFrame {
 			tray: new TrayModel(),
 			tangents: new TangentsModel(),
 		};
+		this.#sidebarView = mountNode(
+			() => (
+				<Sidebar
+					model={this.sidebar}
+					todo={this.hud.todo}
+					subagents={this.hud.subagents}
+					rows={() => this.shell.size().rows}
+					lane
+					onEscape={() => this.releaseSidebarFocus()}
+				/>
+			),
+			"sidebar",
+		);
 		this.#mountDock();
 		if (!options.quiet) this.showWelcome();
 	}
@@ -289,6 +321,10 @@ export class AppFrame {
 			scrollbar: this.scrollbar,
 			exitTranscript: this.exitTranscript,
 			fullscreenMouse: this.fullscreenMouse,
+			sidebar: () =>
+				this.sidebarVisible() && !this.sidebar.overlay() && this.#sidebarView
+					? { nodes: [this.#sidebarView.node], width: SIDEBAR_WIDTH }
+					: undefined,
 			...(this.#terminal?.clock ? { clock: this.#terminal.clock } : {}),
 			// A fresh screen is an inline concern: the fullscreen session leaves the shell's scrollback alone.
 			...(options.clearHistory && this.screen.peek() === "inline" ? { clear: true } : {}),
@@ -303,6 +339,71 @@ export class AppFrame {
 				untrack(() => void setTerminalSymbolPreset(preset));
 			}),
 		);
+	}
+
+	/** An explicit narrow/inline request opens a focused temporary sheet; automatic updates never open it. */
+	showSidebarSheet(focus = true): void {
+		if (this.sidebarVisible()) {
+			if (focus) this.focusSidebar();
+			return;
+		}
+		if (this.#sidebarSheet) {
+			if (focus)
+				this.shell.focus(
+					this.shell.native()
+						? (this.#sidebarSheet.node.children()[0] ?? this.#sidebarSheet.node)
+						: this.#sidebarSheet.node,
+				);
+			return;
+		}
+		this.#sidebarSheet = showSheet(
+			this.shell,
+			{ title: "Session sidebar", size: "md", modal: true },
+			() => (
+				<Sidebar
+					model={this.sidebar}
+					todo={this.hud.todo}
+					subagents={this.hud.subagents}
+					rows={() => Math.max(1, this.shell.size().rows - 2)}
+					onEscape={() => this.closeSidebarSheet()}
+				/>
+			),
+			{
+				focus,
+				onClose: () => {
+					this.#sidebarSheet = undefined;
+					this.#sidebarSheetNode.set(undefined);
+					this.sidebar.overlay.set(false);
+				},
+			},
+		);
+		this.#sidebarSheetNode.set(this.#sidebarSheet.node);
+	}
+
+	focusSidebar(): void {
+		if (!this.sidebarVisible() || !this.#sidebarView) {
+			this.showSidebarSheet(true);
+			return;
+		}
+		this.closeSidebarSheet();
+		if (this.shell.focused() !== this.#sidebarView.node) this.#sidebarPreviousFocus = this.shell.focused();
+		this.shell.focus(this.#sidebarView.node);
+	}
+
+	releaseSidebarFocus(): void {
+		const node = this.#sidebarView?.node;
+		const focused = this.shell.focused();
+		if (!node || !focused || (focused !== node && !within(focused, node))) return;
+		const previous = this.#sidebarPreviousFocus;
+		this.#sidebarPreviousFocus = null;
+		const roots = [...this.shell.surface.main(), ...this.shell.surface.dock(), ...this.shell.surface.layer()];
+		this.shell.focus(
+			previous && roots.some(root => previous === root || within(previous, root)) ? previous : this.composer.field,
+		);
+	}
+
+	closeSidebarSheet(): void {
+		this.#sidebarSheet?.close();
 	}
 
 	/** The composer shape (`composer.shape`, or an extension's). */
@@ -602,8 +703,10 @@ export class AppFrame {
 		const hud = this.hud;
 		dock.slot("pendingShell").set(() => <PendingShellRuns runs={this.pendingShellRuns} />);
 		dock.slot("pendingMessages").set(() => <QueuedMessages model={hud.queue} />);
-		dock.slot("todo").set(() => <TodoHud model={hud.todo} />);
-		dock.slot("subagents").set(() => <SubagentHud model={hud.subagents} />);
+		dock.slot("todo").set(() => () => (this.sidebarVisible() ? undefined : <TodoHud model={hud.todo} />));
+		dock
+			.slot("subagents")
+			.set(() => () => (this.sidebarVisible() ? undefined : <SubagentHud model={hud.subagents} />));
 		dock.slot("modelCycle").set(() => <ModelCycleTrack model={hud.modelCycle} />);
 		dock.slot("deferredCommand").set(() => <DeferredCommand model={hud.deferred} />);
 		dock.slot("progress").set(() => <ProgressHud model={hud.progress} />);

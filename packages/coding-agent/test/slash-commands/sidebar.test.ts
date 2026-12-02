@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, it, vi } from "bun:test";
+import * as projectPorts from "../../src/exec/project-ports";
+import { acpSlash, tuiSlash } from "../helpers/codingagen-29";
+
+const noPorts: projectPorts.ProjectPortsResult = {
+	status: "ok",
+	listeners: [],
+	observedAt: 1,
+	limitations: [],
+};
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("/sidebar", () => {
+	it("toggles, explicitly hides, and focuses without running a model turn", async () => {
+		let requested = false;
+		let focused = false;
+		const h = tuiSlash({
+			toggleSidebar: (enabled?: boolean) => {
+				requested = enabled ?? !requested;
+			},
+			focusSidebar: () => {
+				focused = true;
+			},
+		});
+		expect(await h.run("/sidebar")).toBe(true);
+		expect(requested).toBe(true);
+		await h.run("/sidebar off");
+		expect(requested).toBe(false);
+		await h.run("/sidebar on");
+		expect(requested).toBe(true);
+		await h.run("/sidebar focus");
+		expect(focused).toBe(true);
+	});
+
+	it("keeps the draft and sidebar state when arguments are invalid", async () => {
+		const toggleSidebar = vi.fn();
+		const h = tuiSlash({ toggleSidebar, focusSidebar: vi.fn() });
+		await h.run("/sidebar on extra");
+		expect(toggleSidebar).not.toHaveBeenCalled();
+		expect(h.composer.setText).not.toHaveBeenCalled();
+		expect(h.showWarning.mock.calls[0]?.[0]).toContain("/sidebar");
+	});
+});
+
+describe("/ports", () => {
+	it("formats a project listener with its IPv6 bind, PID, and scan limitations", async () => {
+		vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue({
+			status: "partial",
+			observedAt: 1,
+			limitations: ["A process did not permit inspection."],
+			listeners: [
+				{
+					pid: 123,
+					startedAt: 1,
+					command: "bun\nrun\tdev",
+					address: "::1",
+					port: 3000,
+					family: "ipv6",
+					exposure: "loopback",
+					attribution: "cwd",
+				},
+			],
+		});
+		const h = acpSlash({}, { cwd: "/tmp/project" });
+		expect(await h.run("/ports")).toEqual({ consumed: true });
+		expect(h.printed()).toContain("[::1]:3000");
+		expect(h.printed()).toContain("PID 123");
+		expect(h.printed()).toContain("bun run dev");
+		expect(h.printed()).toContain("Partial scan");
+		expect(h.printed()).toContain("did not permit inspection");
+	});
+
+	it("does not describe an unavailable scan as an empty project", async () => {
+		vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue({
+			status: "unavailable",
+			reason: "Process table is inaccessible.",
+		});
+		const h = acpSlash({}, { cwd: "/tmp/project" });
+		await h.run("/ports");
+		expect(h.printed()).toContain("Unavailable");
+		expect(h.printed()).not.toContain("No matching listeners");
+	});
+
+	it("reports an observed empty result separately from unsupported discovery", async () => {
+		const scan = vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue(noPorts);
+		const h = acpSlash({}, { cwd: "/tmp/project" });
+		await h.run("/ports");
+		expect(h.printed()).toContain("No matching listeners");
+		h.output.mockClear();
+		scan.mockResolvedValue({ status: "unsupported", reason: "This platform has no listener scanner." });
+		await h.run("/ports");
+		expect(h.printed()).toContain("Not supported");
+		expect(h.printed()).not.toContain("No matching listeners");
+	});
+});

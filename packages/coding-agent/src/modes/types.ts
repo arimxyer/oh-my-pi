@@ -1114,6 +1114,10 @@ export interface InteractiveModeContext {
 
 	// Selector handling
 	showSettingsSelector(): void;
+	/** Toggle the requested sidebar state; narrow terminals open a temporary status panel. */
+	toggleSidebar(enabled?: boolean): void;
+	/** Focus the visible sidebar, or open its temporary panel when no side lane fits. */
+	focusSidebar(): void;
 	/** Open the fullscreen `/usage` dashboard overlay for the given reports. */
 	showUsageDashboard(reports: UsageReport[], sessionAiu?: AiuTotals): void;
 	showAdvisorConfigure(): void;
