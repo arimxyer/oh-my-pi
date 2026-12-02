@@ -16,7 +16,7 @@ import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { ReadTerm } from "../../tools/read";
 import { codeCellRows, markdownCellRows } from "./code-cell";
 import { fileLink } from "./file-common";
-import { bracketed, frameInner, frameRows, outcomeBg, statusIcon, statusLine } from "./frame";
+import { bracketed, frameInner, frameRows, outcomeBg, statusGlyph, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 
 function paintRead(node: UiNode, cx: PaintContext): Block {
@@ -35,7 +35,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 	if (phase === "call") {
 		return {
 			rows: wrap(
-				statusLine(theme, { glyph: statusIcon(cx, "pending"), title: "Read", description: display || "…" }),
+				statusLine(theme, { glyph: statusGlyph(node, cx), title: "Read", description: display || "…" }),
 				width,
 			),
 		};
@@ -43,7 +43,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 	if (phase === "error") {
 		return {
 			rows: frameRows(theme, width, {
-				head: statusLine(theme, { glyph: statusIcon(cx, "error"), title: display ? `Read ${display}` : "Read" }),
+				head: statusLine(theme, { glyph: statusGlyph(node, cx), title: display ? `Read ${display}` : "Read" }),
 				sections: [{ lines: displayLines(term?.error ?? "").map(line => theme.fg("error", line)) }],
 				border: "error",
 				bg: outcomeBg("error"),
@@ -61,7 +61,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 		return {
 			rows: frameRows(theme, width, {
 				head: statusLine(theme, {
-					glyph: statusIcon(cx, term?.correctedFrom ? "warning" : "success"),
+					glyph: statusGlyph(node, cx),
 					title: "Read",
 					description: `${display}${correction}`,
 				}),

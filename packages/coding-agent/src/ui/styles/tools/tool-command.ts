@@ -6,19 +6,15 @@ import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import type { ToolCommandTerm } from "../../tools/tool-command";
 import { defaultCard, defaultCardRows, tint } from "./default";
 import { paintLegacyParts } from "./legacy";
-import { statusGlyph, statusIcon, statusLine, toolIcon } from "./frame";
+import { statusGlyph, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolLook, toolProps } from "./look";
-
-/** A nested command's glyph: its tool's icon, muted as eval's call rows draw it, or the error glyph when it failed. */
-function commandGlyph(cx: PaintContext, term: ToolCommandTerm): string {
-	return term.exitCode === 0 ? cx.theme.fg("muted", toolIcon(cx.theme, term.icon)) : statusIcon(cx, "error");
-}
+import { activityLead } from "../activity-marker";
 
 /** The `--help` row. */
 function helpRow(cx: PaintContext, term: ToolCommandTerm, width: number): string {
 	const theme = cx.theme;
 	const line = statusLine(theme, {
-		glyph: commandGlyph(cx, term),
+		glyph: activityLead(cx, "execution", term.exitCode === 0 ? "success" : "error"),
 		title: term.commandLabel,
 		description: theme.fg("dim", "--help"),
 	});
@@ -39,7 +35,7 @@ export function toolCommandBlock(node: UiNode, cx: PaintContext, width: number, 
 		rows: defaultCardRows(
 			cx.theme,
 			{
-				glyph: commandGlyph(cx, term),
+				glyph: activityLead(cx, "execution", term.exitCode === 0 ? "success" : "error"),
 				title: term.commandLabel,
 				args: term.args,
 				expanded,

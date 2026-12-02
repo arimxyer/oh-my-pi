@@ -6,7 +6,7 @@ import { wrap } from "@oh-my-pi/pi-tui/text/width";
 import { formatFullOutputReference } from "../../../tools/output-meta-format";
 import type { ReadUrlTerm } from "../../tools/read-url";
 import { webLink } from "./file-common";
-import { expandHint, frameRows, outcomeBg, statusIcon, statusLine } from "./frame";
+import { expandHint, frameRows, outcomeBg, statusGlyph, statusIcon, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 
 function paintReadUrl(node: UiNode, cx: PaintContext): Block {
@@ -17,7 +17,7 @@ function paintReadUrl(node: UiNode, cx: PaintContext): Block {
 	const description = term?.description ? webLink(cx, term.description, term.link) : undefined;
 	if (!term || term.phase === "call") {
 		const line = statusLine(theme, {
-			glyph: statusIcon(cx, "pending"),
+			glyph: statusGlyph(node, cx),
 			title: "Read",
 			...(description ? { description } : {}),
 			...(term?.raw ? { meta: ["raw"] } : {}),
@@ -28,7 +28,7 @@ function paintReadUrl(node: UiNode, cx: PaintContext): Block {
 		return {
 			rows: frameRows(theme, width, {
 				head: statusLine(theme, {
-					glyph: statusIcon(cx, "error"),
+					glyph: statusGlyph(node, cx),
 					title: "Read",
 					...(description ? { description } : {}),
 				}),
@@ -64,7 +64,7 @@ function paintReadUrl(node: UiNode, cx: PaintContext): Block {
 	return {
 		rows: frameRows(theme, width, {
 			head: statusLine(theme, {
-				glyph: statusIcon(cx, truncated ? "warning" : "success"),
+				glyph: statusGlyph(node, cx),
 				title: "Read",
 				...(description ? { description } : {}),
 			}),
