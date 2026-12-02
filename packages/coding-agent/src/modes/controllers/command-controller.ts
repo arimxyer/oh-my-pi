@@ -110,7 +110,7 @@ import { formatRemainingOnlyTotal, isUsedOnlyAbsoluteAmount } from "../../slash-
 import { requestUsageReports } from "../../slash-commands/helpers/usage-report";
 import type { UnavailableUsageAccount } from "../view-model/overlays/usage-dashboard";
 
-import { cfgTerminalShowImages } from "../settings";
+import { cfgTerminalShowImages, cfgTuiScreen } from "../settings";
 import { cfgProviderAppendOnlyContext } from "../../session/settings";
 import { cfgShareRedactSecrets, cfgShareServerUrl, cfgShareStore } from "../../commands/settings";
 import { flagConsumesValue, restartArgv } from "../../cli/flag-tables";
@@ -128,6 +128,7 @@ import { appInterruptKeys } from "../../config/keybindings/matchers";
 import { buildHotkeysMarkdown } from "../../ui/keys/hotkeys";
 import { actionKey } from "../../ui/keys/hints";
 import { ContextViewerModel, contextHead } from "../../ui/overlays/panels/context-viewer";
+import { MIN_REPORT_ROWS } from "../../ui/overlays/panels/report-panel";
 import type { OverlayHandle } from "../../ui/shell/overlays";
 import { ExecRun } from "../../ui/transcript/exec-run";
 import {
@@ -212,7 +213,9 @@ function hasForkApiKeyOverride(argv: string[]): boolean {
 
 export class CommandController {
 	/** The report shown: docked above the composer, or a focused sheet/page (`sheet`). */
-	#report: { readonly dispose: () => void; readonly sheet?: OverlayHandle } | undefined;
+	#report:
+		| { readonly dispose: () => void; readonly sheet?: OverlayHandle; readonly restoreFocus?: () => void }
+		| undefined;
 	/** Bumped when a report opens or the transcript resets; a report built across an await opens only if it is unchanged. */
 	#reportEpoch = 0;
 	#forkTerminalDependencies: ForkTerminalDependencies;
@@ -256,6 +259,7 @@ export class CommandController {
 		const report = this.#report;
 		if (!report || report.sheet) return false;
 		this.#report = undefined;
+		report.restoreFocus?.();
 		this.ctx.shell.dock.slot("report").clear();
 		report.dispose();
 		return true;
@@ -294,15 +298,11 @@ export class CommandController {
 	}
 
 	/**
-	 * Show a read-only report, replacing the previous one. In text mode one that
-	 * fits the rows above the editor shows there like `/btw`: the editor keeps
-	 * focus and its Esc takes the report away. A taller one (any one in
-	 * fullscreen mode, which leaves it no rows there) opens as a
-	 * full-screen page on the terminal's alternate screen, scrolled with the
-	 * arrow/page keys and the wheel, so the main screen is never touched and
-	 * Esc returns to it as it was. Natively it is a focused sheet like
-	 * `/usage`, its body scrolled by the terminal once it is long, closed by
-	 * Esc or Close.
+	 * Show a read-only report, replacing the previous one. Inline reports that fit above the
+	 * editor keep its focus; taller ones open a full-screen page. Fullscreen mode uses a bounded
+	 * panel above the editor instead, focused so arrow/page keys scroll its body. A terminal too
+	 * short for the panel opens a page. Esc closes either and restores the previous focus.
+	 * Natively the report remains a focused sheet like `/usage`.
 	 */
 	showCommandReport(options: { title: string; head?: TspText; body: () => JSXNode }): void {
 		this.#clearReport();
@@ -310,19 +310,26 @@ export class CommandController {
 		const native = this.ctx.shell.native();
 		const size = this.ctx.shell.size;
 		/** `measure` sizes the report at its natural height before it is placed. */
-		const placement = signal<"measure" | "inline" | "page" | "sheet">("measure");
+		const placement = signal<"measure" | "inline" | "bounded" | "page" | "sheet">("measure");
 		const { node, dispose } = createRoot(dispose => ({
 			dispose,
 			node: reportPanelView({
 				title: options.title,
 				body: options.body(),
 				closeKey: actionKey("app.interrupt", this.ctx.keybindings),
-				focused: () => placement() === "page" || placement() === "sheet",
+				focused: () => placement() === "bounded" || placement() === "page" || placement() === "sheet",
 				maxRows: () => {
 					const at = placement();
-					return at === "page" ? size().rows : at === "inline" ? this.ctx.commandReportRows() : undefined;
+					return at === "page"
+						? size().rows
+						: at === "inline" || at === "bounded"
+							? this.ctx.commandReportRows()
+							: undefined;
 				},
-				onClose: () => this.#closeReportSheet(),
+				onClose: () => {
+					this.#clearReport();
+					this.#closeReportSheet();
+				},
 			}) as UiNode,
 		}));
 		if (native) {
@@ -332,15 +339,26 @@ export class CommandController {
 		}
 		const { columns, rows } = untrack(size);
 		const inline = this.ctx.commandReportRows() ?? rows;
-		const height = renderBlock(node, columns, { env: staticEnvironment(currentTheme()) }).rows.length;
-		if (height > inline) {
+		const bounded = cfgTuiScreen.get(this.ctx.settings) === "fullscreen" && inline >= MIN_REPORT_ROWS;
+		if (!bounded && renderBlock(node, columns, { env: staticEnvironment(currentTheme()) }).rows.length > inline) {
 			placement.set("page");
 			this.#showSheet(node, dispose, { page: true, focus: node });
 			return;
 		}
-		placement.set("inline");
+		placement.set(bounded ? "bounded" : "inline");
 		this.ctx.shell.dock.slot("report").set(() => node);
-		this.#report = { dispose };
+		if (bounded) {
+			const previous = this.ctx.shell.focused();
+			this.#report = {
+				dispose,
+				restoreFocus: () => {
+					if (this.ctx.shell.focused() === node) this.ctx.shell.focus(previous);
+				},
+			};
+			this.ctx.shell.focus(node);
+		} else {
+			this.#report = { dispose };
+		}
 		this.#reportEpoch++;
 	}
 

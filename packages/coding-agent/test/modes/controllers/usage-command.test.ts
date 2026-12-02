@@ -424,6 +424,7 @@ describe("interactive /usage account visibility", () => {
 		let report: (() => JSXNode) | undefined;
 		const ctx = {
 			commandReportRows: () => 20,
+			settings: Settings.isolated(),
 			keybindings: { keysFor: () => ["escape"] },
 			shell: {
 				native: () => false,

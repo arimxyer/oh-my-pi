@@ -24,6 +24,7 @@ import type { JobWidgetRegistry } from "../job-widgets/types";
 import { type TrackSegment } from "./view-model/chrome/segment-track";
 import { actionKey } from "../ui/keys/hints";
 import type { UsageRowProps } from "../ui/overlays/panels/usage-row";
+import { MIN_REPORT_ROWS } from "../ui/overlays/panels/report-panel";
 
 import { flattenRichText, type RichText, type RichTextPart, type TspText } from "@oh-my-pi/pi-wire";
 import { legacyTextToRichText, obfuscateRichText, richTextToPlainCopy, shiftImageAtoms } from "../atoms";
@@ -7696,8 +7697,11 @@ export class InteractiveMode implements InteractiveModeContext {
 	commandReportRows(): number | undefined {
 		const below = this.shell.rowsBelow("report");
 		if (below === undefined) return undefined;
-		// Fullscreen keeps the screen for the transcript: every report opens as a page there.
-		return this.#frame.screen() === "fullscreen" ? 0 : this.shell.size().rows - below;
+		const available = Math.max(0, this.shell.size().rows - below);
+		// Keep the conversation visible above fullscreen command reports.
+		return this.#frame.screen() === "fullscreen"
+			? Math.min(available, Math.max(MIN_REPORT_ROWS, Math.floor(available / 2)))
+			: available;
 	}
 
 	cycleThinkingLevel(): void {

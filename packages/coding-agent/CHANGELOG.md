@@ -345,6 +345,7 @@
 - Advisor message markers match their heading color instead of using the IRC accent color.
 - Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
 - Activity groups separate current work from failure history, with neutral finished markers, red failure counts and unchanged failed-step details.
+- Fullscreen command reports such as `/mcp list` and `/jobs` open in a bounded, scrollable panel above the input; Escape closes it.
 
 ## [19.4.1] - 2026-12-01
 

@@ -1155,10 +1155,10 @@ export interface InteractiveModeContext {
 	hasActiveCleanse(): boolean;
 	handleCleanseEscape(): boolean;
 	/**
-	 * Show a read-only command report outside the transcript: in the `report` slot above the
-	 * composer like `/btw` (a full-screen page when taller, and always in fullscreen mode) in text
-	 * mode, a `/usage`-style sheet natively. `body` builds the report's content (runs once, in the
-	 * report's root). Replaces the report already shown.
+	 * Show a read-only command report outside the transcript: above the composer in text mode,
+	 * bounded and scrollable in fullscreen mode, or a `/usage`-style sheet natively. Inline mode
+	 * uses a full-screen page when the report is taller than the space above the composer.
+	 * `body` builds the content once in the report's root. Replaces the report already shown.
 	 */
 	showCommandReport(options: { title: string; head?: TspText; body: () => JSXNode }): void;
 	/** The jobs sheet (the jobs pill's), on job `selected` when it lists it. */
@@ -1170,8 +1170,8 @@ export interface InteractiveModeContext {
 	/** Clear the docked command report; false when none was shown (Esc falls through). */
 	dismissCommandReport(): boolean;
 	/**
-	 * Screen rows a report above the editor may take: all of them but the editor and the chrome
-	 * under it, none in fullscreen mode; undefined natively.
+	 * Screen rows a report above the editor may take: the space above the composer in inline
+	 * mode, bounded to half that space in fullscreen mode; undefined natively or before start.
 	 */
 	commandReportRows(): number | undefined;
 	cycleThinkingLevel(): void;
