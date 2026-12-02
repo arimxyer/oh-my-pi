@@ -272,7 +272,7 @@ describe("grouped tool activity", () => {
 			const header = groupHeader(ctx);
 			expect(header.props()).toMatchObject({
 				status: settled ? "done" : "running",
-				term: { activityState: settled ? "error" : "running" },
+				term: { activityState: settled ? "muted" : "running" },
 			});
 			expect(describeTree(header, env)).toMatchObject({
 				p: { badges: [{ text: "1 failed", tone: "error" }] },
@@ -280,6 +280,7 @@ describe("grouped tool activity", () => {
 			for (const width of [20, 24, 32, 40, 80, 160]) {
 				const [row] = paintNode(env, header, width).rows;
 				expect(row).toContain(env.theme().fg("error", "1 failed"));
+				expect(row!.startsWith(env.theme().fg("error", "\0").split("\0")[0]!)).toBe(false);
 				expect(stripEscapes(row!)).toContain("▸");
 				expect(stripEscapes(row!)).not.toContain("Failed");
 				expect(visibleWidth(row!)).toBeLessThanOrEqual(width);
