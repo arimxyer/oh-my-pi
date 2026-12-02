@@ -77,17 +77,25 @@ function withPictures(node: UiNode, cx: PaintContext, block: Block): Block {
 	return { ...block, rows, ...(hits.length > 0 ? { hits } : {}) };
 }
 
-/** The compact summary text: bold label, muted ` · detail`, dim live seconds while running. */
-function compactText(props: ToolProps, cx: PaintContext): string {
+/** The compact summary text: bold label, reserved error badge, muted detail and dim live seconds. */
+function compactText(props: ToolProps, cx: PaintContext, width = Math.max(1, cx.width - 4)): string {
 	const theme = cx.theme;
 	const term = props.term;
 	const label = term?.activity?.label ?? styledText(theme, props.title);
 	const detail = term?.activity?.detail ? oneLine(term.activity.detail) : "";
 	let text = theme.style("toolTitle strong", oneLine(label));
-	if (detail) text += theme.fg("muted", ` · ${detail}`);
+	if (term?.activity?.failure) {
+		const failure = oneLine(term.activity.failure);
+		const badge = theme.fg("error", failure);
+		const labelWidth = width - visibleWidth(failure) - 3;
+		text = labelWidth > 0 ? `${truncate(text, labelWidth)} · ${badge}` : truncate(badge, width);
+	}
+	let tail = detail ? theme.fg("muted", ` · ${detail}`) : "";
 	if (term?.running && term.startedAt !== undefined)
-		text += theme.fg("dim", ` ${Math.max(0, Math.floor((cx.now() - term.startedAt) / 1000))}s`);
-	return truncate(text, Math.max(1, cx.width - 4));
+		tail += theme.fg("dim", ` ${Math.max(0, Math.floor((cx.now() - term.startedAt) / 1000))}s`);
+	return term?.activity?.failure
+		? text + truncate(tail, Math.max(0, width - visibleWidth(text)))
+		: truncate(text + tail, width);
 }
 
 /** Compact and full tool rows use the same state-aware execution identity. */
@@ -113,13 +121,11 @@ function paintAllocated(node: UiNode, cx: PaintContext, rows: number): Block {
 	if (cut) return cut;
 	const props = toolProps(node);
 	const theme = cx.theme;
-	const text = compactText(props, cx);
-	if (rows === 1)
-		return {
-			rows: [truncate(`${compactGlyph(node, props, cx, true)} ${text}`, cx.width)],
-		};
+	const prefix = rows === 1 ? `${compactGlyph(node, props, cx, true)} ` : `${theme.fg("dim", "╭─")} `;
+	const text = compactText(props, cx, Math.max(0, cx.width - visibleWidth(prefix)));
+	if (rows === 1) return { rows: [truncate(`${prefix}${text}`, cx.width)] };
 	return {
-		rows: [truncate(`${theme.fg("dim", "╭─")} ${text}`, cx.width), theme.fg("dim", "╰")],
+		rows: [truncate(`${prefix}${text}`, cx.width), theme.fg("dim", "╰")],
 	};
 }
 
@@ -211,7 +217,9 @@ function paintCompact(node: UiNode, cx: PaintContext): Block {
 	if (props.term?.compact === "concise" && line) return paintConcise(props, line, cx);
 	const glyph = compactGlyph(node, props, cx);
 	const withLabel = props.term?.compact === "label";
-	const shown = withLabel ? styledText(cx.theme, props.target) : compactText(props, cx);
+	const shown = withLabel
+		? styledText(cx.theme, props.target)
+		: compactText(props, cx, Math.max(0, cx.width - visibleWidth(glyph) - 1));
 	const rows = [truncate(`${glyph} ${shown}`, cx.width)];
 	if (withLabel) rows.push(...paintPresenterRows(bodySpans(node), cx));
 	const limit = cx.height;

@@ -5,6 +5,12 @@
 import { describe, expect, it } from "bun:test";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+import type { UiNode } from "@oh-my-pi/pi-tui";
+import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
+import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
+import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
 import type { CoordinationDetails, JobSnapshot } from "../../../src/tools/details/wait";
 import {
 	attachTerminal,
@@ -25,6 +31,27 @@ function bash(ctx: InteractiveModeContext, id: string, output: string, isError =
 	pending.setExecutionStarted(id);
 	pending.updateResult({ content: [{ type: "text", text: output }], isError }, false, id);
 	pending.seal();
+}
+
+function groupHeader(ctx: InteractiveModeContext): UiNode {
+	const find = (nodes: readonly UiNode[]): UiNode | undefined => {
+		for (const node of nodes) {
+			if (node.props().role === "omp.tool.run") return node;
+			const found = find(node.children());
+			if (found) return found;
+		}
+		return undefined;
+	};
+	const node = find(ctx.shell.transcript.nodes());
+	if (!node) throw new Error("missing activity group");
+	return node;
+}
+
+function failureEnvironment() {
+	return staticEnvironment({
+		...PLAIN_THEME,
+		fg: (color, text) => (color === "error" ? `\x1b[31m${text}\x1b[0m` : text),
+	});
 }
 
 function reply(text: string): AssistantMessage {
@@ -128,6 +155,14 @@ describe("grouped tool activity", () => {
 			"wait",
 		);
 		const term = attachTerminal(ctx, { columns: 160, rows: 60 });
+		const env = failureEnvironment();
+		const expectFailureBadge = () => {
+			const header = groupHeader(ctx);
+			expect(paintNode(env, header, 40).rows[0]).toContain(env.theme().fg("error", "1 job failed"));
+			expect(describeTree(header, env)).toMatchObject({
+				p: { badges: [{ text: "1 job failed", tone: "error" }] },
+			});
+		};
 		try {
 			const screen = () => term.screen().join("\n");
 			const clickGroup = () =>
@@ -146,14 +181,18 @@ describe("grouped tool activity", () => {
 					action: "press",
 					mods: [],
 				});
-			expect(screen()).toContain("Failed");
+			expect(term.screen().find(line => line.includes("tool call"))).not.toContain("Failed");
+			expectFailureBadge();
 			expect(screen()).toContain("1 failed");
 			expect(screen()).toContain("1 job failed");
 			clickGroup();
+			expectFailureBadge();
+			expect(screen()).toContain("Failed");
 			expect(screen()).toContain("waiting on 1 of 2 jobs");
 			clickWait();
 			expect(screen()).toContain("build error");
 			clickGroup();
+			expectFailureBadge();
 			expect(screen()).not.toContain("build error");
 			clickGroup();
 			expect(screen()).toContain("build error");
@@ -181,6 +220,7 @@ describe("grouped tool activity", () => {
 			term.render();
 			expect(screen()).toContain("▸ 1 tool call");
 			expect(screen()).toContain("Failed");
+			expectFailureBadge();
 			expect(screen()).toContain("1 failed");
 		} finally {
 			term.dispose();
@@ -198,9 +238,25 @@ describe("grouped tool activity", () => {
 		expect(row).not.toContain("echo first");
 	});
 
-	it("names the call still running over a newer one that already finished", () => {
+	it("keeps live activity primary and its failure badge visible through long names and settlement", () => {
 		const ctx = createInteractiveModeContext();
-		contextDisplay(ctx).toolActivity.set("grouped");
+		const display = contextDisplay(ctx);
+		display.toolActivity.set("grouped");
+		const failed = ctx.presentToolCall({
+			id: "failed",
+			name: `long_tool_${"name_".repeat(40)}`,
+			args: {},
+			tool: undefined,
+			cwd: "/",
+		});
+		failed.setArgsComplete("failed");
+		failed.setExecutionStarted("failed");
+		failed.updateResult(
+			{ content: [{ type: "text", text: "original failure output" }], isError: true },
+			false,
+			"failed",
+		);
+		failed.seal();
 		const slow = ctx.presentToolCall({
 			id: "slow",
 			name: "bash",
@@ -211,10 +267,38 @@ describe("grouped tool activity", () => {
 		slow.setArgsComplete("slow");
 		slow.setExecutionStarted("slow");
 		bash(ctx, "fast", "ok");
-
-		const [row] = renderTranscript(ctx, 160).filter(line => line.includes("tool call"));
+		const env = failureEnvironment();
+		const expectBadge = (settled: boolean) => {
+			const header = groupHeader(ctx);
+			expect(header.props()).toMatchObject({
+				status: settled ? "done" : "running",
+				term: { activityState: settled ? "error" : "running" },
+			});
+			expect(describeTree(header, env)).toMatchObject({
+				p: { badges: [{ text: "1 failed", tone: "error" }] },
+			});
+			for (const width of [20, 24, 32, 40, 80, 160]) {
+				const [row] = paintNode(env, header, width).rows;
+				expect(row).toContain(env.theme().fg("error", "1 failed"));
+				expect(stripEscapes(row!)).toContain(settled ? "Failed" : "▸");
+				if (!settled) expect(stripEscapes(row!)).not.toContain("Failed");
+				expect(visibleWidth(row!)).toBeLessThanOrEqual(width);
+			}
+			for (let width = 1; width < 20; width++)
+				expect(visibleWidth(paintNode(env, header, width).rows[0]!)).toBeLessThanOrEqual(width);
+		};
+		expectBadge(false);
+		const [row] = renderTranscript(ctx, 320).filter(line => line.includes("tool call"));
 		expect(row).toContain("echo slow");
 		expect(row).not.toContain("echo fast");
+		slow.updateResult({ content: [{ type: "text", text: "slow success output" }] }, false, "slow");
+		slow.seal();
+		expectBadge(true);
+		display.toolOutputExpanded.set(true);
+		const expanded = renderTranscript(ctx, 160).join("\n");
+		expect(expanded).toContain("original failure output");
+		expect(expanded).toContain("slow success output");
+		expect(failed.call?.status()).toBe("error");
 	});
 
 	it("opens every run while ctrl+o expands all, and a click still folds one", () => {
