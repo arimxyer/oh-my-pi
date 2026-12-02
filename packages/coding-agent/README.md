@@ -15,6 +15,14 @@ Package-specific references:
 - [MCP server/tool authoring](../../docs/mcp-server-tool-authoring.md)
 - [DEVELOPMENT](./DEVELOPMENT.md)
 
+## Manual shell commands
+
+Run `!command` from the composer. Use `!!command` to exclude its output from model context.
+
+While a command runs, press **Ctrl+B** to send it to background jobs. The same process continues, and the composer becomes available. Open `/jobs` to inspect or stop it. **Escape** still cancels the foreground command.
+
+The shortcut is configurable as `app.bash.background`. Backgrounding does not restart the command or send a prompt to the model.
+
 ## Bash visualization
 
 Embedded-shell calls default to Python-like **Pseudo**; switch to **Raw** for the original command. Syntax appears incrementally as the shell compiles it. Active commands retain their colors while inactive code fades; only failures get `×`. Values appear beside each variable's latest observed setter.
