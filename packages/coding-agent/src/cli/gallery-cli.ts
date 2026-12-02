@@ -23,7 +23,13 @@ import {
 import { GALLERY_NOW } from "./gallery-fixtures/status-facts";
 import { captureGalleryScreenshots } from "./gallery-screenshot";
 
-import { cfgColorBlindMode, cfgSymbolPreset, cfgThemeDark, cfgThemeLight } from "../modes/settings";
+import {
+	cfgActivitySymbolPresetResolved,
+	cfgColorBlindMode,
+	cfgSymbolPreset,
+	cfgThemeDark,
+	cfgThemeLight,
+} from "../modes/settings";
 import { initTheme } from "../ui/theme/service";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { bold } from "@oh-my-pi/pi-tui/theme/theme";
@@ -251,6 +257,7 @@ export async function runGalleryCommand(args: GalleryCommandArgs): Promise<void>
 	if (args.screenshot) process.env.COLORTERM = "truecolor";
 	initTheme({
 		symbolPreset: cfgSymbolPreset.get(settingsInstance),
+		activitySymbolPreset: cfgActivitySymbolPresetResolved.get(settingsInstance),
 		colorBlindMode: cfgColorBlindMode.get(settingsInstance),
 		dark: cfgThemeDark.get(settingsInstance),
 		light: cfgThemeLight.get(settingsInstance),
