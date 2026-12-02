@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import type { AsyncJobSnapshotItem } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -11,6 +12,7 @@ const WIDTH = 60;
 async function renderFullJobs(running: AsyncJobSnapshotItem[]): Promise<string[]> {
 	let report: (() => JSXNode) | undefined;
 	const ctx = {
+		settings: Settings.isolated(),
 		shell: {
 			native: () => false,
 			size: () => ({ columns: WIDTH, rows: 200 }),
