@@ -35,6 +35,7 @@ import { readPeek } from "./messages/read-gallery";
 import { providerDisplayData } from "./provider-text";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
 import { type CompactRow, conciseActivityLine, sameToolResult, type ToolPresentation } from "./tool-block";
+import { ActivityBranch, type ActivityEdge } from "./activity-tree";
 
 /** A read's state in the group. */
 export type ReadStatus = "pending" | "success" | "warning" | "error";
@@ -1270,6 +1271,7 @@ function readActivityLine(group: ReadGroup, entry: ReadEntry): HubRecentLine {
 export function ReadGroupBlock(props: {
 	readonly group: ReadGroup;
 	readonly nested?: Accessor<boolean>;
+	readonly edge?: Accessor<ActivityEdge | undefined>;
 }): Accessor<JSXNode> {
 	const { group } = props;
 	return computed(() => {
@@ -1278,6 +1280,7 @@ export function ReadGroupBlock(props: {
 		const hidden = !group.activityVisible() ? true : undefined;
 		const toggle = (key: string) => (collapsed: boolean) => group.toggle(key, collapsed);
 		const shown = entries.map(entry => group.presentation(entry));
+		const lastVisible = shown.findLastIndex(presentation => presentation !== "hidden");
 		if (props.nested?.()) {
 			return (
 				<col role="omp.tool.read" hidden={hidden}>
@@ -1285,19 +1288,26 @@ export function ReadGroupBlock(props: {
 						const presentation = shown[index]!;
 						if (presentation === "hidden") return undefined;
 						return (
-							<col role="omp.tool.child" term={{ nested: true }}>
-								<GroupNode
-									group={group}
-									entries={[entry]}
-									nodeKey={`c${entry.id}`}
-									nested
-									{...(presentation !== "full"
-										? { compact: typeof presentation === "object" ? presentation.compact : {} }
-										: {})}
-									{...(presentation === "concise" ? { activityLine: readActivityLine(group, entry) } : {})}
-									onToggle={toggle(`c${entry.id}`)}
-								/>
-							</col>
+							<ActivityBranch
+								edge={() => {
+									const edge = props.edge?.();
+									return edge === undefined ? undefined : index === lastVisible ? edge : "branch";
+								}}
+							>
+								<col role="omp.tool.child" term={{ nested: true }}>
+									<GroupNode
+										group={group}
+										entries={[entry]}
+										nodeKey={`c${entry.id}`}
+										nested
+										{...(presentation !== "full"
+											? { compact: typeof presentation === "object" ? presentation.compact : {} }
+											: {})}
+										{...(presentation === "concise" ? { activityLine: readActivityLine(group, entry) } : {})}
+										onToggle={toggle(`c${entry.id}`)}
+									/>
+								</col>
+							</ActivityBranch>
 						);
 					})}
 				</col>

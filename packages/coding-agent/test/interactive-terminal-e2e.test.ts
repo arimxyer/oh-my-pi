@@ -259,4 +259,63 @@ describe("libkitty end-to-end", () => {
 		await term.waitFor(screen => !screen.some(row => row.includes("Option 7")));
 		expect(misplaced()).toEqual([]);
 	});
+
+	it("moves a growing activity tree's usage footer after earlier rows enter inline scrollback", async () => {
+		fixture.start({ columns: 100, rows: 12 });
+		const { mode, term } = fixture;
+		await mode.init({ suppressWelcomeIntro: true });
+		void mode.getUserInput();
+		mode.toolActivity = "grouped";
+		mode.toolOutputExpanded = true;
+		const append = (id: string, output: number): void => {
+			const pending = mode.presentToolCall({
+				id,
+				name: "bash",
+				args: { command: `echo LIVE_${id}` },
+				tool: undefined,
+				cwd: "/",
+			});
+			pending.setExecutionStarted(id);
+			pending.updateResult(
+				{ content: [{ type: "text", text: Array.from({ length: 24 }, (_, i) => `BODY_${id}_${i}`).join("\n") }] },
+				false,
+				id,
+			);
+			pending.seal();
+			mode.presentUsage({ usage: { input: 1000, output, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		};
+		append("one", 20);
+		await term.waitFor(() => term.scrollback().some(row => row.includes("BODY_one")));
+		await term.waitFor(() => buffer().some(row => row.includes("1 request")));
+		append("two", 30);
+		await term.waitFor(() => term.scrollback().some(row => row.includes("BODY_two")));
+		await term.waitFor(() => buffer().some(row => row.includes("2 requests")));
+		await term.settle();
+		let rows = buffer();
+		expect(rows.filter(row => row.includes("1 request"))).toHaveLength(0);
+		expect(rows.filter(row => row.includes("2 requests"))).toHaveLength(1);
+		const summary = rows.findIndex(row => row.includes("2 requests"));
+		expect(summary).toBeGreaterThan(rows.findIndex(row => row.includes("BODY_two_23")));
+		expect(rows[summary]).toContain("50");
+		expect(rows.find(row => row.includes("bash") && row.startsWith("├"))).toBeDefined();
+		expect(rows.find(row => row.includes("bash") && row.startsWith("└"))).toBeDefined();
+		mode.addMessageToChat({
+			role: "custom",
+			customType: "async-result",
+			content: "",
+			display: true,
+			timestamp: Date.now(),
+			details: { jobs: [{ jobId: "LIVE_COMPLETION", type: "bash", durationMs: 1000 }] },
+		});
+		await term.waitFor(() => buffer().some(row => row.includes("LIVE_COMPLETION")));
+		await term.settle();
+		rows = buffer();
+		expect(rows.filter(row => row.includes("2 requests"))).toHaveLength(1);
+		expect(rows.findIndex(row => row.includes("2 requests"))).toBeGreaterThan(
+			rows.findIndex(row => row.includes("LIVE_COMPLETION")),
+		);
+		mode.toolOutputExpanded = false;
+		await term.waitFor(() => !buffer().some(row => row.includes("BODY_one")));
+		expect(buffer().filter(row => row.includes("2 requests"))).toHaveLength(1);
+	});
 });

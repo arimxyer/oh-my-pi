@@ -230,6 +230,34 @@ function imageRows(cx: PaintContext, image: UiNode): Block {
 	};
 }
 
+/** A thought owns its header hit and body, so an activity branch can paint it at a narrower width. */
+function paintThinking(node: UiNode, cx: PaintContext): Block {
+	const term = termOf<SectionTerm>(node);
+	if (term.hidden) return { rows: [] };
+	const section = propsOf<{ collapsed?: boolean }>(node);
+	const head = node.children()[0];
+	const header = head ? cx.paint(head, cx.width).rows.join(" ").trim() : "Thought";
+	const rows = [truncate(`  ${cx.theme.fg("muted", `${section.collapsed ? "▸" : "▾"} ${header}`)}`, cx.width)];
+	let stable = 0;
+	if (!section.collapsed) {
+		const body = node.children().find(child => child.kind === "md");
+		if (body) {
+			const frame = markdownRows(body, cx, true);
+			if (propsOf<{ stream: boolean }>(body).stream) stable = rows.length + frame.stable;
+			rows.push(...frame.rows);
+		}
+	}
+	if (term.spaceAfter) rows.push("");
+	return {
+		rows,
+		...(stable > 0 ? { stable } : {}),
+		hits: [{ row: 0, col: 2, width: Math.max(1, cx.width - 2), height: 1, node, toggle: true }],
+	};
+}
+
+defineRolePainter("section", "omp.thinking", paintThinking);
+defineRolePainter("section", "omp.thinking.live", paintThinking);
+
 function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	const theme = cx.theme;
 	const rows: string[] = [];
@@ -240,6 +268,7 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	let pulsed = false;
 	let afterFigure = false;
 	let deferredAt = Number.POSITIVE_INFINITY;
+	let afterActivity = false;
 	const dots = termOf<AssistantTerm>(node).thinkingDots;
 	const pulse = (): void => {
 		if (pulsed) return;
@@ -259,6 +288,16 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 	for (const child of node.children()) {
 		const role = propsOf<{ role: string }>(child).role ?? "";
 		const key = child.key() ?? "";
+		const activity = role === "omp.activity.branch" || role === "omp.activity.usage";
+		if (afterActivity && !activity && rows.at(-1) !== "") rows.push("");
+		afterActivity = activity;
+		if (activity) {
+			const block = cx.paint(child, cx.width);
+			if (block.stable !== undefined) stable = rows.length + block.stable;
+			append(block);
+			rendered ||= block.rows.length > 0;
+			continue;
+		}
 		if (role === "omp.figure.chart.pending") {
 			// A late chart goes here, not after prose already committed to scrollback.
 			deferredAt = Math.min(deferredAt, rows.length);
@@ -288,31 +327,10 @@ function paintAssistant(node: UiNode, cx: PaintContext): Block {
 			streamed(frame, propsOf<{ stream: boolean }>(child).stream === true);
 			rendered ||= frame.rows.length > 0;
 		} else if (child.kind === "section" && role.startsWith("omp.thinking")) {
-			const term = termOf<SectionTerm>(child);
-			if (term.hidden) continue;
-			const section = propsOf<{ collapsed?: boolean }>(child);
-			const head = child.children()[0];
-			const header = head ? cx.paint(head, cx.width).rows.join(" ").trim() : "Thought";
-			const pad = "  ";
-			const row = rows.length;
-			rows.push(truncate(`${pad}${theme.fg("muted", `${section.collapsed ? "▸" : "▾"} ${header}`)}`, cx.width));
-			hits.push({
-				row,
-				col: 2,
-				width: Math.max(1, cx.width - 2),
-				height: 1,
-				node: child,
-				toggle: true,
-			});
-			rendered = true;
-			if (!section.collapsed) {
-				const body = child.children().find(c => c.kind === "md");
-				if (body) {
-					const frame = markdownRows(body, cx, true);
-					streamed(frame, propsOf<{ stream: boolean }>(body).stream === true);
-				}
-			}
-			if (term.spaceAfter) rows.push("");
+			const block = paintThinking(child, cx);
+			if (block.stable !== undefined) stable = rows.length + block.stable;
+			append(block);
+			rendered ||= block.rows.length > 0;
 		} else if (role === "omp.thinking.extension") {
 			// Extension thinking renderers draw under their thinking block.
 			const extension = cx.paint(child, cx.width).rows;

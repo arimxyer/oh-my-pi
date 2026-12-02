@@ -12,11 +12,14 @@ import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { STEP_CAPTION_MAX_WIDTH, STEP_SUMMARY_MARKER } from "../../../utils/caption";
 import { sanitizeStatusText } from "../../../modes/view-model/chrome/shared";
 import "../../styles/panels/usage-row";
+import { formatCost } from "./usage-dashboard-model";
 
 /** Below this a rate means nothing (cached or instant responses). */
 const MIN_RATE_DURATION_MS = 100;
 
-export type UsageRowUsage = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite">;
+export type UsageRowUsage = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite"> & {
+	readonly cost?: Pick<Usage["cost"], "total">;
+};
 
 export interface UsageRowProps {
 	readonly usage: UsageRowUsage;
@@ -32,6 +35,8 @@ export interface UsageRowProps {
 	readonly hour12?: Reactive<boolean | undefined>;
 	/** The step's caption (`display.stepSummaries`), set once the caption model answers. */
 	readonly summary?: Reactive<string | undefined>;
+	/** Present only for an activity group's combined request summary. */
+	readonly requests?: number;
 }
 
 /** One metric of the terminal strip: an optional icon (symbol key) and its value. */
@@ -68,6 +73,8 @@ function stamped(props: UsageRowProps): props is UsageRowProps & { timestamp: nu
 function sharedMetrics(props: UsageRowProps): (UsageMetric & { readonly label?: string })[] {
 	const { usage, turnElapsedMs, ttftMs } = props;
 	const metrics: (UsageMetric & { readonly label?: string })[] = [];
+	if (props.requests !== undefined)
+		metrics.push({ value: `${props.requests} request${props.requests === 1 ? "" : "s"}` });
 	if (turnElapsedMs !== undefined && turnElapsedMs > 0)
 		metrics.push({ value: `Δ ${formatDuration(Math.round(turnElapsedMs))}` });
 	metrics.push({ label: "in", icon: "icon.input", value: formatNumber(usage.input + usage.cacheWrite) });
@@ -75,6 +82,7 @@ function sharedMetrics(props: UsageRowProps): (UsageMetric & { readonly label?: 
 	if (usage.cacheRead > 0) metrics.push({ label: "cache", icon: "icon.cache", value: formatNumber(usage.cacheRead) });
 	if (ttftMs && ttftMs > 0)
 		metrics.push({ label: "ttft", icon: "icon.time", value: `${(ttftMs / 1000).toFixed(1)}s` });
+	if (props.requests !== undefined && usage.cost !== undefined) metrics.push({ value: formatCost(usage.cost.total) });
 	return metrics;
 }
 
