@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { Agent } from "@oh-my-pi/pi-agent-core";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
@@ -78,6 +79,8 @@ describe("AgentSession bash session ownership", () => {
 		sessionManager: SessionManager = SessionManager.inMemory(tempDir.path()),
 		extensionRunner?: ExtensionRunner,
 		responseContent: () => string[] = () => ["Done"],
+		asyncJobs?: AsyncJobManager,
+		agentId?: string,
 	): AgentSession {
 		const model = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!model) throw new Error("Expected claude-sonnet-4-5 model to exist");
@@ -93,6 +96,8 @@ describe("AgentSession bash session ownership", () => {
 			settings: Settings.isolated({ "compaction.enabled": false }),
 			modelRegistry: new ModelRegistry(authStorage, path.join(tempDir.path(), "models.yml")),
 			extensionRunner,
+			ownedAsyncJobManager: asyncJobs,
+			agentId,
 		});
 		return session;
 	}
@@ -170,6 +175,74 @@ describe("AgentSession bash session ownership", () => {
 		await running;
 		return artifactId;
 	}
+
+	it("cancels promoted manual jobs on session replacement and records excluded output only on its original owner", async () => {
+		const delivered = vi.fn();
+		const asyncJobs = new AsyncJobManager({ onJobComplete: delivered });
+		createSession(SessionManager.create(tempDir.path(), sessionsDir()), undefined, undefined, asyncJobs, "Main");
+		await session.prompt("seed");
+		await session.waitForIdle();
+		const oldSessionFile = session.sessionFile!;
+		const completion = Promise.withResolvers<typeof bashResult>();
+		vi.spyOn(bashExecutor, "executeBash").mockImplementation((_command, options) => {
+			options?.signal?.addEventListener("abort", () => completion.resolve({ ...bashResult, cancelled: true }), {
+				once: true,
+			});
+			return completion.promise;
+		});
+		const recorded = vi.fn();
+		const running = session.executeBash("private server", undefined, {
+			excludeFromContext: true,
+			onRecorded: recorded,
+		});
+		const id = session.backgroundBash()!;
+		expect(session.isBashRunning).toBe(false);
+		session.abortBash();
+		expect(asyncJobs.getJob(id)?.status).toBe("running");
+
+		await session.newSession();
+		expect((await running).cancelled).toBe(true);
+		await asyncJobs.getJob(id)?.promise;
+		expect(recorded).toHaveBeenCalledTimes(1);
+		expect(hasBashMessage("private server")).toBe(false);
+		const previous = await openSession(oldSessionFile);
+		expect(findBashEntry(previous.getEntries(), "private server")).toMatchObject({
+			message: { excludeFromContext: true, cancelled: true },
+		});
+		expect(asyncJobs.getJob(id)?.status).toBe("cancelled");
+		expect(delivered).not.toHaveBeenCalled();
+		expect(session.backgroundBash()).toBeUndefined();
+	});
+
+	it.each([undefined, "Main"])(
+		"drains manual jobs before clearing context without cancelling another owner (%p)",
+		async agentId => {
+			const delivered = vi.fn();
+			const asyncJobs = new AsyncJobManager({ onJobComplete: delivered });
+			createSession(undefined, undefined, undefined, asyncJobs, agentId);
+			const unrelatedCompletion = Promise.withResolvers<string>();
+			const unrelatedId = asyncJobs.register("bash", "another owner", () => unrelatedCompletion.promise, {
+				ownerId: "Other",
+			});
+			const completion = Promise.withResolvers<typeof bashResult>();
+			vi.spyOn(bashExecutor, "executeBash").mockImplementation((_command, options) => {
+				options?.signal?.addEventListener("abort", () => completion.resolve({ ...bashResult, cancelled: true }), {
+					once: true,
+				});
+				return completion.promise;
+			});
+			const running = session.executeBash("old context");
+			const id = session.backgroundBash()!;
+			expect(await session.resetSessionContext()).toMatchObject({ droppedCount: 0 });
+			expect((await running).cancelled).toBe(true);
+			await asyncJobs.getJob(id)?.promise;
+			expect(session.messages).toEqual([]);
+			expect(asyncJobs.getJob(unrelatedId)?.status).toBe("running");
+			expect(delivered).not.toHaveBeenCalled();
+			unrelatedCompletion.resolve("other output");
+			await asyncJobs.getJob(unrelatedId)?.promise;
+		},
+	);
 
 	it("does not flush a pending bash result into a replacement session", async () => {
 		createSession();

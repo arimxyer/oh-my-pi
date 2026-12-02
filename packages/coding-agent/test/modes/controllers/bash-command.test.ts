@@ -2,12 +2,15 @@ import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { BashPtyOptions, BashResult } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
 import { CommandController } from "@oh-my-pi/pi-coding-agent/modes/controllers/command-controller";
+import type { BashExecuteOptions } from "@oh-my-pi/pi-coding-agent/session/bash-runner";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import type { KeyEvent } from "@oh-my-pi/pi-tui";
 import type { InputEvent } from "@oh-my-pi/pi-tui/driver/contract";
+import { actionKey } from "../../../src/ui/keys/hints";
 import { printRows } from "../../../src/ui/print-rows";
 import "../../../src/ui/styles/transcript/exec-run";
 import { type ExecRun, ExecRunBlock } from "../../../src/ui/transcript/exec-run";
@@ -44,7 +47,7 @@ function createCwdContext(sourceDir: string, options: { streaming?: boolean; sho
 		gateHeld: false,
 	};
 	const executeBash = vi.fn(
-		async (command: string, _onChunk?: (chunk: string) => void, _options?: { pty?: BashPtyOptions }) => {
+		async (command: string, _onChunk?: (chunk: string) => void, _options?: BashExecuteOptions) => {
 			state.executedCwds.push(state.cwd);
 			return bashResult(state.cwd, { output: command === "pwd" ? `${state.cwd}\n` : "ok" });
 		},
@@ -53,9 +56,10 @@ function createCwdContext(sourceDir: string, options: { streaming?: boolean; sho
 	const statusRefresh = vi.fn();
 	/** Every `!` run shown, and whether it waited for the turn to end. */
 	const runs: { run: ExecRun; deferred: boolean }[] = [];
+	const recorded = vi.fn();
 	const presentExecRun = vi.fn((run: ExecRun, options?: { deferred?: boolean }) => {
 		runs.push({ run, deferred: options?.deferred === true });
-		return { record: vi.fn() };
+		return { record: recorded };
 	});
 	const ctx = {
 		session: {
@@ -78,6 +82,7 @@ function createCwdContext(sourceDir: string, options: { streaming?: boolean; sho
 			}),
 		},
 		settings: Settings.isolated({ "terminal.showImages": options.showImages ?? true }),
+		keybindings: KeybindingsManager.inMemory(),
 		shell: { size: () => ({ columns: 80, rows: 24 }) },
 		toolOutputExpanded: false,
 		presentExecRun,
@@ -117,7 +122,7 @@ function createCwdContext(sourceDir: string, options: { streaming?: boolean; sho
 			Promise.resolve(),
 		);
 	const controller = new CommandController(ctx);
-	return { ctx, executeBash, presentExecRun, runs, state, statusRefresh, expectUnmoved, run };
+	return { ctx, controller, executeBash, presentExecRun, recorded, runs, state, statusRefresh, expectUnmoved, run };
 }
 
 /** Runs `body` with a temp source directory holding a `child` directory. */
@@ -135,7 +140,177 @@ async function withDirs(body: (sourceDir: string, childDir: string) => Promise<v
 /** The output a finished run shows. */
 const finalOutput = (run: ExecRun | undefined) => run?.completion()?.output ?? "";
 
-describe("bash shortcut command", () => {
+describe("background shell shortcut", () => {
+	/** A foreground PTY and the composer interception it installs. */
+	function ptyContext() {
+		const t = createCwdContext("/tmp");
+		const field = {};
+		let passthrough = false;
+		let interceptors: ((event: InputEvent) => boolean)[] = [];
+		const written: string[] = [];
+		Object.assign(t.ctx, {
+			composer: { field, setKeyPassthrough: (on: boolean) => (passthrough = on) },
+			shell: { size: () => ({ columns: 80, rows: 24 }), focused: () => field },
+			interceptInput: (handler: (event: InputEvent) => boolean) => {
+				interceptors.unshift(handler);
+				return () => {
+					interceptors = interceptors.filter(entry => entry !== handler);
+				};
+			},
+		});
+		return {
+			...t,
+			written,
+			write: (data: string) => written.push(data),
+			passthrough: () => passthrough,
+			press: (id: string, raw = id) => interceptors.some(handler => handler({ type: "key", key: key(id, raw) })),
+		};
+	}
+
+	it.each([
+		["success", 0, false, false],
+		["failure", 7, false, true],
+		["cancellation", undefined, true, false],
+	] as const)(
+		"keeps the same %s execution after promotion and never reclaims a newer PTY",
+		async (_outcome, exitCode, cancelled, excluded) => {
+			const t = ptyContext();
+			t.ctx.keybindings.setUserBindings({ "app.bash.background": "alt+shift+b" });
+			const first = Promise.withResolvers<BashResult>();
+			const second = Promise.withResolvers<BashResult>();
+			let firstOptions: BashExecuteOptions | undefined;
+			const background = vi.fn(() => "bg-manual");
+			Object.assign(t.ctx.session, { backgroundBash: background });
+			t.executeBash.mockImplementationOnce(async (_command, onChunk, options) => {
+				firstOptions = options;
+				options?.pty?.onStdin?.(t.write);
+				onChunk?.("started\n");
+				const result = await first.promise;
+				options?.onRecorded?.({
+					role: "bashExecution",
+					command: "serve",
+					...result,
+					timestamp: 0,
+					excludeFromContext: excluded,
+				});
+				return result;
+			});
+			t.executeBash.mockImplementationOnce(async (_command, _onChunk, options) => {
+				options?.pty?.onStdin?.(t.write);
+				return second.promise;
+			});
+			const foreground = t.controller.handleBashCommand("serve", excluded);
+			const originalExecution = t.executeBash.mock.results[0]!.value;
+			const firstRun = t.runs[0]!.run;
+			const shown = () => Bun.stripANSI(printRows(() => ExecRunBlock({ run: firstRun }), 100).join("\n"));
+			expect(shown()).toContain(`${actionKey("app.bash.background", t.ctx.keybindings)} to background`);
+			expect(t.passthrough()).toBe(true);
+			expect(t.press("alt+shift+b", "\x1b[66;4u")).toBe(false);
+			expect(t.written).toEqual([]);
+			t.controller.handleBackgroundBashCommand();
+			await foreground;
+			expect(t.passthrough()).toBe(false);
+			expect(t.ctx.bashRun).toBeUndefined();
+			expect(firstRun.status()).toBe("running");
+			expect(firstRun.backgroundJobId()).toBe("bg-manual");
+			expect(firstRun.excluded).toBe(excluded);
+			expect(firstOptions?.excludeFromContext).toBe(excluded);
+			expect(t.statusRefresh).not.toHaveBeenCalled();
+			firstOptions?.pty?.onStdin?.(t.write);
+			expect(t.press("x")).toBe(false);
+			expect(t.passthrough()).toBe(false);
+			expect(shown()).toContain("You · Background bg-manual");
+			expect(shown()).toContain("Running in background");
+			expect(shown()).not.toContain("to cancel");
+
+			const next = t.controller.handleBashCommand("read answer");
+			const nextRun = t.runs[1]!.run;
+			first.resolve(bashResult(undefined, { output: "original output", exitCode, cancelled }));
+			await originalExecution;
+			expect(firstRun.status()).toBe(cancelled ? "cancelled" : exitCode ? "error" : "complete");
+			expect(finalOutput(firstRun)).toBe("original output");
+			expect(t.recorded).toHaveBeenCalledTimes(1);
+			expect(t.ctx.bashRun).toBe(nextRun);
+			expect(t.passthrough()).toBe(true);
+			expect(t.press("y")).toBe(true);
+			expect(t.written).toEqual(["y"]);
+			if (exitCode) expect(shown()).toContain("exit 7");
+			if (cancelled) expect(shown()).toContain("Cancelled");
+			second.resolve(bashResult(undefined));
+			await next;
+			expect(t.passthrough()).toBe(false);
+			expect(t.executeBash).toHaveBeenCalledTimes(2);
+			expect(background).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each(["capacity", "cancel won"] as const)(
+		"keeps keyboard ownership when promotion fails because %s",
+		async failure => {
+			const t = ptyContext();
+			const result = Promise.withResolvers<BashResult>();
+			Object.assign(t.ctx.session, {
+				backgroundBash: () => {
+					if (failure === "capacity") throw new Error("Background job limit reached");
+					return undefined;
+				},
+			});
+			t.executeBash.mockImplementationOnce(async (_command, _onChunk, options) => {
+				options?.pty?.onStdin?.(t.write);
+				return result.promise;
+			});
+			const pending = t.controller.handleBashCommand("serve");
+			t.controller.handleBackgroundBashCommand();
+			expect(t.runs[0]!.run.backgroundJobId()).toBeUndefined();
+			expect(t.passthrough()).toBe(true);
+			expect(t.press("x")).toBe(true);
+			if (failure === "capacity") expect(t.ctx.showError).toHaveBeenCalledWith(expect.stringContaining("job limit"));
+			result.resolve(bashResult(undefined, { cancelled: true, exitCode: undefined }));
+			await pending;
+			expect(t.runs[0]!.run.status()).toBe("cancelled");
+			expect(t.passthrough()).toBe(false);
+		},
+	);
+
+	it("does not promote a run after completion and shows runner errors as failures", async () => {
+		const t = ptyContext();
+		const background = vi.fn(() => "bg-too-late");
+		Object.assign(t.ctx.session, { backgroundBash: background });
+		t.executeBash.mockRejectedValueOnce(new Error("PTY failed"));
+		await t.controller.handleBashCommand("serve");
+		t.controller.handleBackgroundBashCommand();
+		expect(background).not.toHaveBeenCalled();
+		expect(t.runs[0]!.run.status()).toBe("error");
+		const shown = Bun.stripANSI(printRows(() => ExecRunBlock({ run: t.runs[0]!.run }), 100).join("\n"));
+		expect(shown).toContain("PTY failed");
+		expect(shown).toContain("Failed");
+		expect(shown).not.toContain("exit undefined");
+	});
+
+	it("releases the cwd migration gate after promotion without relocating a newer session", async () => {
+		await withDirs(async (sourceDir, childDir) => {
+			const t = createCwdContext(sourceDir);
+			const started = Promise.withResolvers<void>();
+			const result = Promise.withResolvers<BashResult>();
+			Object.assign(t.ctx.session, { backgroundBash: () => "bg-cd" });
+			t.executeBash.mockImplementationOnce(async () => {
+				started.resolve();
+				return result.promise;
+			});
+			const pending = t.controller.handleBashCommand("cd child");
+			await started.promise;
+			const execution = t.executeBash.mock.results[0]!.value;
+			expect(t.state.gateHeld).toBe(true);
+			t.controller.handleBackgroundBashCommand();
+			await pending;
+			expect(t.state.gateHeld).toBe(false);
+			result.resolve(bashResult(childDir));
+			await execution;
+			expect(t.ctx.session.moveSession).not.toHaveBeenCalled();
+			t.expectUnmoved();
+		});
+	});
+
 	it("has the context meter count the run once it is recorded, not before", async () => {
 		const { executeBash, statusRefresh, run } = createCwdContext("/tmp");
 		const running = Promise.withResolvers<void>();
@@ -239,7 +414,7 @@ describe("bash shortcut command", () => {
 		let focused: unknown = field;
 		Object.assign(ctx, {
 			composer: { field, setKeyPassthrough: (on: boolean) => (passthrough = on) },
-			keybindings: { matches: (event: KeyEvent, id: string) => id === "app.interrupt" && event.id === "escape" },
+			keybindings: KeybindingsManager.inMemory(),
 			shell: { size: () => ({ columns: 80, rows: 24 }), focused: () => focused },
 			interceptInput: (handler: (event: InputEvent) => boolean) => {
 				interceptors = [handler, ...interceptors];
