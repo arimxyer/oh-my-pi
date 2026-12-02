@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, vi } from "bun:test";
 import { jsx } from "@oh-my-pi/pi-tui";
+import { cfgTuiScreen } from "../src/modes/settings";
 import { useModeHarness } from "./helpers/ucodingagen28";
 
 const ROWS = 32;
@@ -112,5 +113,119 @@ describe("text-mode command reports on a real terminal core", () => {
 		expect(rowOf(h.term.screen(), last)).toBe(lastRow);
 		const buffer = [...h.term.scrollback(), ...h.term.screen()];
 		expect(shows(buffer, title)).toBe(false);
+	});
+});
+
+describe("fullscreen command reports on a real terminal core", () => {
+	const h = useModeHarness("@pi-command-report-fullscreen-", ROWS);
+	afterEach(() => vi.restoreAllMocks());
+
+	async function mountTranscript(): Promise<void> {
+		cfgTuiScreen.set(h.mode.settings, "fullscreen");
+		await h.mode.init({ suppressWelcomeIntro: true });
+		void h.mode.getUserInput();
+		for (let i = 0; i < 40; i++) h.mode.present(() => jsx("text", { text: `TRANSCRIPT ${i}` }));
+		await h.term.waitFor(screen => shows(screen, "TRANSCRIPT 39"));
+		await h.term.settle();
+	}
+
+	it.each([
+		["/mcp list", "MCP Servers"],
+		["/jobs", "Background Jobs"],
+	])(
+		"keeps `%s` above the input with the conversation visible, then Esc restores the prompt",
+		async (command, title) => {
+			await mountTranscript();
+			if (command === "/jobs") {
+				vi.spyOn(h.session, "getAsyncJobTree").mockReturnValue({ running: [], recent: [], agents: [] });
+			}
+			const blocks = h.mode.shell.transcript.blocks();
+			h.term.type(command);
+			h.term.press("enter");
+			await h.term.waitFor(screen => shows(screen, title));
+			expect(h.mode.shell.dock.slot("report").occupied()).toBe(true);
+			expect(h.mode.shell.overlays.open()).toBe(false);
+			expect(shows(h.term.screen(), "TRANSCRIPT 39")).toBe(true);
+			expect(h.mode.shell.transcript.blocks()).toEqual(blocks);
+
+			h.term.press("escape");
+			await h.term.waitFor(() => !h.mode.shell.dock.slot("report").occupied());
+			expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+			h.term.type("next prompt");
+			await h.term.waitFor(screen => shows(screen, "next prompt"));
+			expect(h.mode.shell.transcript.blocks()).toEqual(blocks);
+		},
+	);
+
+	it("scrolls long reports inside the bounded panel after resizing, without scrolling the conversation", async () => {
+		await mountTranscript();
+		const before = h.term.screen().filter(row => row.includes("TRANSCRIPT "));
+		h.mode.showCommandReport({
+			title: "Long report",
+			body: () => jsx("text", { text: Array.from({ length: 80 }, (_, i) => `REPORT ${i}`).join("\n") }),
+		});
+		await h.term.waitFor(screen => shows(screen, "REPORT 0"));
+		expect(h.term.engine.isMainScreen).toBe(false);
+		const top = h.term.screen().findIndex(row => row.includes("Long report"));
+		const bottom = h.term.screen().findIndex(row => row.includes("PgUp/PgDn scroll"));
+		expect(bottom - top + 2).toBeLessThanOrEqual(h.mode.commandReportRows()!);
+		expect(shows(h.term.screen(), "TRANSCRIPT 39")).toBe(true);
+		expect(h.mode.shell.overlays.open()).toBe(false);
+		h.term.mouse({ x: 4, y: top + 2, button: "wheel-down" });
+		await h.term.waitFor(screen => !shows(screen, "REPORT 0"));
+		expect(shows(h.term.screen(), "TRANSCRIPT 39")).toBe(true);
+		h.term.mouse({ x: 4, y: top + 2, button: "wheel-up" });
+		await h.term.waitFor(screen => shows(screen, "REPORT 0"));
+
+		h.term.press("pagedown");
+		await h.term.waitFor(screen => !shows(screen, "REPORT 0"));
+		expect(shows(h.term.screen(), "TRANSCRIPT 39")).toBe(true);
+		h.term.resize(80, 24);
+		await h.term.settle();
+		expect(h.mode.shell.dock.slot("report").occupied()).toBe(true);
+		h.term.press("end");
+		await h.term.waitFor(screen => shows(screen, "REPORT 79"));
+		const resizedTop = h.term.screen().findIndex(row => row.includes("Long report"));
+		h.term.mouse({ x: 4, y: resizedTop + 2, button: "wheel-down" });
+		await h.term.settle();
+		h.term.mouse({ x: 4, y: resizedTop + 2, button: "wheel-up" });
+		await h.term.waitFor(screen => !shows(screen, "REPORT 79"));
+		h.term.press("home");
+		await h.term.waitFor(screen => shows(screen, "REPORT 0"));
+
+		h.term.resize(120, ROWS);
+		await h.term.settle();
+		h.term.press("escape");
+		await h.term.waitFor(() => !h.mode.shell.dock.slot("report").occupied());
+		await h.term.settle();
+		expect(h.term.screen().filter(row => row.includes("TRANSCRIPT "))).toEqual(before);
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+	});
+
+	it("replaces and resets focused reports without leaving keyboard focus on removed content", async () => {
+		await mountTranscript();
+		h.mode.showCommandReport({ title: "First report", body: () => jsx("text", { text: "first" }) });
+		await h.term.waitFor(screen => shows(screen, "First report"));
+		h.mode.showCommandReport({ title: "Second report", body: () => jsx("text", { text: "second" }) });
+		await h.term.waitFor(screen => shows(screen, "Second report"));
+		expect(shows(h.term.screen(), "First report")).toBe(false);
+		h.mode.resetTranscript();
+		await h.term.waitFor(() => !h.mode.shell.dock.slot("report").occupied());
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+	});
+
+	it("uses a dismissible page when a tiny terminal cannot fit the report chrome above the input", async () => {
+		await mountTranscript();
+		h.term.resize(80, 7);
+		await h.term.settle();
+		h.mode.showCommandReport({
+			title: "Tiny terminal report",
+			body: () => jsx("text", { text: Array.from({ length: 20 }, (_, i) => `ROW ${i}`).join("\n") }),
+		});
+		await h.term.waitFor(screen => shows(screen, "Tiny terminal report"));
+		expect(h.mode.shell.overlays.open()).toBe(true);
+		h.term.press("escape");
+		await h.term.waitFor(() => !h.mode.shell.overlays.open());
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 	});
 });
