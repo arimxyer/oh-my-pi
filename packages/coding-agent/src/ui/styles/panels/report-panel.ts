@@ -1,5 +1,6 @@
 /** The report panel: a titled box with its scrolled body and key hint, cut to the panel's rows. */
 import { type Block, defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
+import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { boxRows, termOf } from "./common";
 
@@ -47,5 +48,18 @@ defineRolePainter("col", "omp.report", (node, cx): Block => {
 	const hint = `${overflow ? "PgUp/PgDn scroll · " : ""}${term.closeKey ?? "Esc"} to close`;
 	const content = ["", ...rows, "", theme.fg("muted", hint)];
 	const box = boxRows(theme, (term.title ?? "").replace(/\s*\n\s*/g, " "), content, cx.width);
-	return { rows: term.maxRows === undefined ? box : box.slice(0, Math.max(0, term.maxRows)) };
+	const shown = term.maxRows === undefined ? box : box.slice(0, Math.max(0, term.maxRows));
+	return overflow
+		? { rows: shown, hits: [{ row: 0, col: 0, width: cx.width, height: shown.length, node }] }
+		: { rows: shown };
+});
+
+defineRoleWidget("col", "omp.report", {
+	mouse(_node, mouse, _at, cx) {
+		if (mouse.action !== "press") return false;
+		const act = mouse.button === "wheel-up" ? "scroll-up" : mouse.button === "wheel-down" ? "scroll-down" : undefined;
+		if (!act) return false;
+		cx.emit({ type: "action", key: cx.keypath, act, mods: mouse.mods });
+		return true;
+	},
 });
