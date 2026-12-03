@@ -430,6 +430,7 @@ import type {
 	UsageFallbackConfirmer,
 } from "./agent-session-types";
 import { SHUTDOWN_CONSOLIDATE_BUDGET_MS } from "./agent-session-types";
+import { acceptPromptReceipt, copyPromptReceipt } from "./prompt-receipt";
 import { writeArtifact } from "./artifacts";
 import { type PowerAssertionHandle, startPowerAssertion } from "./power-assertion-backend";
 import { renderAttachmentSourceNotice, renderAudioAttachmentSourceNotice } from "./attachment-source-notice";
@@ -5597,6 +5598,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 * the recovery wait always sees the in-flight handler and blocks until it — and
 	 * everything it schedules — settles. */
 	#dispatchAgentEvent = async (event: AgentEvent): Promise<void> => {
+		// External transcript-only events (including interrupted queue records) are not sends.
+		if (
+			event.type === "message_start" &&
+			event.message.role === "user" &&
+			!this.agent.isEmittingExternalEvent &&
+			this.agent.state.isStreaming &&
+			this.agent.state.streamMessage === event.message
+		) {
+			void acceptPromptReceipt(event.message, this);
+		}
 		// Revoke before the first await: delayed end-of-turn maintenance must
 		// never revoke a foreground-control grant acquired by a later prompt.
 		const computerControlRevocation =
@@ -11393,13 +11404,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			audioRefs = bound.audioRefs;
 		}
 		const display = richTextToPlainCopy(richText ?? parts);
-		return {
+		const input = {
 			richText,
 			display,
 			imageRefs,
 			audioRefs,
 			model: richText ? richTextToLlmText(richText, { obfuscator }) : display,
 		};
+		if (typeof document === "object") {
+			copyPromptReceipt(document, richText);
+			copyPromptReceipt(document, input);
+		}
+		return input;
 	}
 
 	async #dispatchPrompt(
@@ -11647,6 +11663,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					attribution: promptAttribution,
 					timestamp: submittedAt,
 				};
+		if (!options?.synthetic) copyPromptReceipt(options?.richText, message);
 
 		if (this.activeVoiceCall) markDuringLiveCall(message);
 
@@ -13125,6 +13142,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				timestamp: timestamp ?? Date.now(),
 			};
 			if (this.activeVoiceCall) markDuringLiveCall(userMessage);
+			copyPromptReceipt(options?.preparedInput ?? options?.richText, userMessage);
 			this.#queuedMessageRawText.set(userMessage, rawText);
 			records.push(userMessage);
 			this.#irc.queueAside(records);
@@ -13147,6 +13165,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			rawText,
 			richText,
 		);
+		copyPromptReceipt(options?.preparedInput ?? options?.richText, queued.at(-1));
 		options?.onPromptQueued?.(queued);
 		options?.onPromptAdmitted?.();
 		// joinActiveTurn admission must never start an autonomous turn: the
@@ -13180,6 +13199,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			attribution,
 			timestamp,
 		};
+		copyPromptReceipt(richText, userMessage);
 		if (this.activeVoiceCall) markDuringLiveCall(userMessage);
 		this.#queuedMessageRawText.set(userMessage, rawText);
 		const group = [...companions, userMessage];
@@ -13208,6 +13228,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				const authorized = item.richText && this.#authorizeMentions(item.richText, this.sessionId);
 				const bound = this.#atomRefs.bindSubmission(authorized, item.images);
 				const rich = bound.richText;
+				copyPromptReceipt(item.richText, rich);
 				const text = rich ? richTextToLlmText(rich, { obfuscator: this.#obfuscator }) : item.modelText;
 				const notice = this.#takeQueuedSessionAgentNotice(text, "followUp");
 				const attachments = this.#createAttachmentSourceNotices(item.images, timestamp, bound.imageRefs);
