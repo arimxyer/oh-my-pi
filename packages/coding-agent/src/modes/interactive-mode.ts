@@ -160,6 +160,8 @@ import {
 } from "../session/session-worktree";
 import type { SessionWorktree } from "../worktree/backend";
 import { BUILTIN_SLASH_COMMAND_RESERVED_NAMES, buildTuiBuiltinSlashCommands } from "../slash-commands/builtin-registry";
+import { scanProjectPorts, type ProjectPortsResult } from "../exec/project-ports";
+import { formatProjectPortsReport } from "../slash-commands/helpers/ports";
 import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
 import { type DictationTarget, MicCursor, type SttCallbacks, STTController, type SttState } from "../stt";
 import type { SpaceHoldHandler } from "../config/keybindings/space-hold";
@@ -514,9 +516,10 @@ import { setActiveTodoDescriptions } from "../ui/tools/todo";
 import { PlanReviewModel } from "../ui/overlays/panels/plan-review-model";
 import { PLAN_SAVE_SHEET, PlanSave } from "../ui/overlays/panels/plan-save";
 import { SESSION_INFO_SHEET, SessionInfo } from "../ui/overlays/panels/session-info";
+import { ReportPanel } from "../ui/overlays/panels/report-panel";
 import { JOBS_SHEET, JobsPanel, jobsRowsSheet } from "../ui/overlays/pickers/jobs-panel";
 import { hasExtensionLinks, LinkBrowser, type LinkReply } from "../ui/overlays/pickers/link-browser";
-import { composerLane, showSheet } from "../ui/overlays/sheet";
+import { composerLane, composerRowsSheet, showSheet } from "../ui/overlays/sheet";
 import {
 	type BlockOptions,
 	type InputInterceptor,
@@ -1494,6 +1497,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#sessionInfoOverlayHandle: OverlayHandle | undefined;
 	#spotlightSheetHandle: OverlayHandle | undefined;
 	#jobsSheetHandle: OverlayHandle | undefined;
+	#portsSheetHandle: OverlayHandle | undefined;
 	#jobsSheetTimer: NodeJS.Timeout | undefined;
 	/** The last frame presented (seeds a new recorder or stream viewer). */
 	#lastFrame: PresentedFrame | undefined;
@@ -1689,6 +1693,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	clearTransientSessionUi(options?: { viewOnly?: boolean; sessionReplaced?: boolean }): void {
 		this.#stashController.cancel();
+		this.#portsSheetHandle?.close();
 		this.#hideSessionInfo();
 		this.#working.clear();
 		this.#presenter.noteActivity();
@@ -2130,6 +2135,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			stash: () =>
 				!this.collabGuest && this.viewSession === this.session ? this.#stashController.sidebar() : undefined,
 			openStash: (sessionId, id) => void this.#stashController.open(sessionId, id),
+			openPorts: () => void this.#showPortsSheet(),
 			openAgents: () => this.showAgentHub(),
 			focusAgent: id => {
 				const ref = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).get(id);
@@ -2146,6 +2152,14 @@ export class InteractiveMode implements InteractiveModeContext {
 			focusSidebar: () => this.focusSidebar(),
 		});
 		this.#eventBusUnsubscribers.push(followSidebar(this.#frame.sidebar));
+		let portsOwner = this.statusLine.identity();
+		this.#effect(() => {
+			const { sessionId, cwd } = this.statusLine.identity();
+			untrack(() => {
+				if (sessionId !== portsOwner.sessionId || cwd !== portsOwner.cwd) this.#portsSheetHandle?.close();
+				portsOwner = { sessionId, cwd };
+			});
+		});
 		this.#effect(() => {
 			const visible = this.#frame.sidebarVisible();
 			const sheetVisible = this.#frame.sidebarSheetVisible();
@@ -6815,6 +6829,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	stop(): void {
 		this.#cancelStartupBackground?.();
+		this.#portsSheetHandle?.close();
 		this.#frame.releaseStartupInput();
 		// Latch the title and program status first: the cleanup below (dialogs releasing their blocked-status
 		// hold, working rows clearing) would otherwise publish run states into a terminal being handed back.
@@ -7495,6 +7510,46 @@ export class InteractiveMode implements InteractiveModeContext {
 		return tree ? [...tree.running, ...tree.recent].map(job => job.id) : [];
 	}
 
+	/** A fresh read-only observation, never a submitted command or a live port monitor. */
+	async #showPortsSheet(): Promise<void> {
+		if (this.#portsSheetHandle) return;
+		const session = this.viewSession;
+		const { sessionId, cwd } = this.statusLine.identity();
+		const report = signal("Scanning project listeners…");
+		const native = this.shell.native();
+		const lane = () => composerLane(this.shell);
+		const panel = () =>
+			jsx(ReportPanel, {
+				title: "Project TCP ports",
+				body: () => jsx(AnsiText, { text: report() }),
+				closeKey: "Esc",
+				focused: () => true,
+				maxRows: () => (native ? Math.max(6, this.shell.size().rows - 4) : lane().rows),
+				onClose: () => handle.close(),
+			});
+		const onClose = () => {
+			if (this.#portsSheetHandle === handle) this.#portsSheetHandle = undefined;
+		};
+		const handle = native
+			? showSheet(this.shell, { title: "Project TCP ports", size: "md", modal: true }, panel, { onClose })
+			: this.shell.overlays.show(() => composerRowsSheet(lane, panel()), {
+					focus: root => root.children()[0] ?? root,
+					onClose,
+				});
+		this.#portsSheetHandle = handle;
+		let result: ProjectPortsResult;
+		try {
+			result = await scanProjectPorts(cwd);
+		} catch (error) {
+			result = { status: "unavailable", reason: errorMessage(error) };
+		}
+		const current = this.statusLine.identity();
+		if (handle.closed || this.viewSession !== session || current.sessionId !== sessionId || current.cwd !== cwd)
+			return;
+		this.#frame.sidebar.ports.set(result);
+		report.set(formatProjectPortsReport(cwd, result, Date.now()));
+	}
+
 	/**
 	 * The jobs sheet: the viewed session's job tree, or the main session's when only it lists `selected`,
 	 * opened on `selected`; Cancel only on the main session's own tree.
@@ -7568,6 +7623,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	resetTranscript(): void {
 		this.#uiHelpers.discardParkedView();
+		this.#portsSheetHandle?.close();
 		this.transcriptBlocks = new WeakMap();
 		this.#frame.welcomeBlock = undefined;
 		this.#headerBlocks = [];

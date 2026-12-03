@@ -32,6 +32,7 @@ export interface SidebarSource {
 	/** Undefined outside the local main session; never project its drafts into another session's view. */
 	readonly stash: Accessor<SidebarStash | undefined>;
 	openStash(sessionId: string, id?: string): void;
+	openPorts(): void;
 	openAgents(): void;
 	focusAgent(id: string): void;
 	openSession(): void;
