@@ -1502,6 +1502,7 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@b3ffba5ac9eb](
 
 ### Fixed
 
+- Keep the original saved draft when a restored-once message changes before sending, including attachment changes. Exact duplicate saves reuse the existing session entry.
 - Restore numbered actions in saved-draft menus.
 - Keep sidebar draft pickers compact above the input, within the conversation lane, and return focus to the sidebar when closed.
 - Place terminal Jobs above the composer, keeping drafts and the sidebar visible. The bounded modal keeps live output visible and restores nested sidebar focus when closed.
