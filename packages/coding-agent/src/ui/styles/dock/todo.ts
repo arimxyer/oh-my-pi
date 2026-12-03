@@ -162,12 +162,17 @@ function paintTodoHud(node: UiNode, cx: PaintContext): Block {
 	const { todo: model, presentation } = termOf<{ todo: TodoHudModel; presentation?: "sidebar" }>(node);
 	const view = model?.window();
 	if (!model || !view || (presentation !== "sidebar" && model.compact())) return EMPTY_BLOCK;
-	if (presentation === "sidebar")
+	if (presentation === "sidebar") {
+		// Tasks indent under their stage and wrap beneath their own text, clear of the checkbox.
+		const indent = Math.min(2, Math.max(0, cx.width - 1));
+		const box = visibleWidth(cx.theme.symbols.symbol("checkbox.unchecked")) + 1;
+		const hang = indent + box * 2 <= cx.width ? indent + box : indent;
 		return {
 			rows: windowRows(cx.theme, view, true).flatMap(row =>
-				wrapBeside(row.opens ? "" : " ".repeat(Math.min(2, Math.max(0, cx.width - 1))), row.body, cx.width),
+				row.opens ? wrap(row.body, cx.width) : wrapBeside(" ".repeat(indent), row.body, cx.width, " ".repeat(hang)),
 			),
 		};
+	}
 	const theme = cx.theme;
 	const collapsed = model.collapsed();
 	const disclosure = theme.symbols.symbol(collapsed ? "nav.expand" : "nav.collapse");
