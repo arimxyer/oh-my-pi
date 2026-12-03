@@ -72,6 +72,8 @@ export interface HookSelectorProps {
 	readonly maxVisible?: number;
 	/** Type-to-search; by default it opens once the options and their descriptions outgrow the visible rows. */
 	readonly searchable?: boolean;
+	/** Measured terminal lane height; ordinary editor-area and native selectors do not constrain it. */
+	readonly maxRows?: () => number;
 	onLeft?(): void;
 	onRight?(): void;
 	/** Ctrl+G: edit the answer in the external editor. */
@@ -304,6 +306,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 					? { kind: props.selectionMarker, checked: checked.has(index) }
 					: undefined;
 			return {
+				id: String(index),
 				label: option.label,
 				description: option.description,
 				icon: option.icon ? currentTheme().symbols.icon(option.icon) || undefined : undefined,
@@ -322,6 +325,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 			cursor: cursor(),
 			total: options.length,
 			maxVisible,
+			maxRows: props.maxRows?.(),
 			searchable,
 			query: search(),
 			help: props.helpText,

@@ -118,6 +118,12 @@ import {
 	extractPastePathsFromText,
 } from "../view-model/prompt/custom-editor";
 import {
+	copyPromptReceipt,
+	hasPromptReceipt,
+	setPromptReceipt,
+	splitPromptReceipt,
+} from "../../session/prompt-receipt";
+import {
 	formatQueuedRichText,
 	parseQueueShorthand,
 	splitQueuedMessages,
@@ -1590,6 +1596,7 @@ export class InputController {
 
 	/** Capture a draft and densely index only the images kept in its document. */
 	#captureDraft(text: string, richText?: readonly RichTextPart[]) {
+		const source = richText;
 		const { pendingImages, pendingImageLinks, pendingAudios, pendingAudioLinks } = this.ctx.composer;
 		const obfuscator = this.ctx.session.obfuscator;
 		if (obfuscator?.obfuscates()) {
@@ -1610,6 +1617,7 @@ export class InputController {
 		const imageLinks = compacted ? compacted.keep.map(i => pendingImageLinks[i]) : [...pendingImageLinks];
 		const audios = compactedAudios ? compactedAudios.keep.map(i => pendingAudios[i]!) : [...pendingAudios];
 		const audioLinks = compactedAudios ? compactedAudios.keep.map(i => pendingAudioLinks[i]) : [...pendingAudioLinks];
+		copyPromptReceipt(source, richText);
 		return {
 			text,
 			richText,
@@ -1660,6 +1668,7 @@ export class InputController {
 			richText = images?.length ? flattenRichText(legacyTextToRichText(text)) : undefined;
 		}
 		if (result?.images !== undefined) {
+			if (richText) setPromptReceipt(richText, undefined);
 			images = result.images;
 			imageLinks = await materializeImageChipLinks(images, this.ctx.sessionManager);
 		}
@@ -1713,8 +1722,10 @@ export class InputController {
 				text &&
 				!richText?.some(part => typeof part !== "string")
 			) {
+				const source = richText;
 				text = expandEmoticons(text);
 				richText = [text];
+				copyPromptReceipt(source, richText);
 			}
 			// `? <question>` is the `/btw` shortcut: it runs as the slash command it stands for.
 			const btwQuestion = parseBtwShortcutInput(text);
@@ -2789,8 +2800,10 @@ export class InputController {
 		const textPrefix = detached
 			? detached.text.length - text.length
 			: composer.expandedText().trim().length - text.length;
+		const richText = stripDraftPrefix(original, Math.max(0, textPrefix));
+		copyPromptReceipt(original, richText);
 		await this.#queueForYield(text, {
-			richText: stripDraftPrefix(original, Math.max(0, textPrefix)),
+			richText,
 			images: source.images?.length ? source.images : undefined,
 			imageLinks: source.imageLinks?.length ? source.imageLinks : undefined,
 			original: detached ? { text: detached.text, richText: original } : undefined,
@@ -2838,6 +2851,15 @@ export class InputController {
 			if (!options.original) this.#clearDraft();
 			this.ctx.showWarning("Usage: /queue <message> (or start a prompt with -> / =>)");
 			return;
+		}
+		const receiptSource = options.original?.richText ?? options.richText;
+		if (hasPromptReceipt(receiptSource)) {
+			// Every split item keeps a separate receipt; queuing only some never consumes the saved draft.
+			for (const message of messages) message.richText ??= [message.text];
+			splitPromptReceipt(
+				receiptSource,
+				messages.map(message => message.richText!),
+			);
 		}
 		if (options.historyText !== undefined && !shouldSkipHistory(options.historyText)) {
 			composer.addToHistory(options.historyText, original.richText);

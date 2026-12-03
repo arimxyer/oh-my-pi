@@ -1,11 +1,48 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /** Sheets: Tern draws a screen inside its own titled, sized, anchored `overlay`; terminal rows draw the screen bare. */
 import { type Accessor, type JSX, type JSXNode, nativeRendering, type UiNode } from "@oh-my-pi/pi-tui";
+import { defineRolePainter, EMPTY_BLOCK } from "@oh-my-pi/pi-tui/term/paint";
 import type { OverlayHandle, OverlayOptions } from "../shell/overlays";
 import type { Shell } from "../shell/shell";
 
 /** A sheet's `overlay` attributes: its role, head, size and anchor, and handlers kept on the layer. */
 export type SheetAttributes = Omit<JSX.IntrinsicElements["overlay"], "children" | "page">;
+
+/** Terminal conversation space above the measured composer and lower dock. */
+export interface ComposerLane {
+	readonly columns: number;
+	readonly rows: number;
+	readonly below: number;
+}
+
+export function composerLane(shell: Pick<Shell, "rowsBelow" | "contentSize" | "size">): ComposerLane {
+	const below = shell.rowsBelow("report") ?? 0;
+	return { columns: shell.contentSize().columns, rows: Math.max(0, shell.size().rows - below), below };
+}
+
+/** A compact modal above the input, preserving any parent modal's focus owner. */
+export function composerRowsSheet(lane: Accessor<ComposerLane>, screen: JSXNode): JSXNode {
+	return (
+		<overlay role="omp.overlay.composer-lane" anchor="bottom" modal term={() => ({ width: "full", lane: lane() })}>
+			{screen}
+		</overlay>
+	);
+}
+
+defineRolePainter("overlay", "omp.overlay.composer-lane", (node, cx) => {
+	const child = node.children()[0];
+	if (!child) return EMPTY_BLOCK;
+	// This role owns the term payload; it never comes from serialized input.
+	const props = node.props() as { term: { lane: ComposerLane } };
+	const lane = props.term.lane;
+	const block = cx.paint(child, Math.min(cx.width, lane.columns));
+	return !block.rows.length || !lane.below
+		? block
+		: {
+				...block,
+				rows: [...block.rows, ...Array<string>(lane.below).fill("")],
+			};
+});
 
 /** `screen` in its sheet (centered, medium and modal unless `sheet` says otherwise) where Tern draws; as it is in terminal rows. */
 export function sheetView(native: boolean, sheet: SheetAttributes, screen: JSXNode): JSXNode {

@@ -1543,6 +1543,13 @@ export class Agent {
 		this.#asideMessageProvider = fn;
 	}
 
+	#externalEventDepth = 0;
+
+	/** During synchronous subscriber fan-out, distinguish transcript-only/external events from live loop delivery. */
+	get isEmittingExternalEvent(): boolean {
+		return this.#externalEventDepth > 0;
+	}
+
 	emitExternalEvent(event: AgentEvent) {
 		if ((event.type === "message_start" || event.type === "message_end") && event.message.role === "toolResult") {
 			const notice = this.#lateToolResultNotice(event.message);
@@ -1565,7 +1572,12 @@ export class Agent {
 				break;
 		}
 
-		this.#emit(event);
+		this.#externalEventDepth++;
+		try {
+			this.#emit(event);
+		} finally {
+			this.#externalEventDepth--;
+		}
 	}
 
 	// State mutators
