@@ -1218,7 +1218,7 @@ export class TermBackend {
 			this.#hits = hits;
 			// The normal screen stays as it was under the alternate one.
 			this.#nextPin = this.#pin;
-			return { viewport: [], cursor, fullscreen: session.rows };
+			return { viewport: [], cursor, fullscreen: session.rows, fullscreenSplit: sidebarWidth > 0 };
 		}
 		if (this.#window) this.#leavePointerWindow();
 		if (!flush) this.#anchor = undefined;
