@@ -200,6 +200,15 @@ export class SessionStatusLine implements StatusLineModel {
 		return [...leftSegments, ...rightSegments];
 	});
 
+	/** Identity stays independent of token, usage, clock and background-job snapshots. */
+	readonly identity = computed((previous: Pick<StatusFacts, "cwd" | "sessionId"> | undefined) => {
+		this.#revision();
+		const manager = this.#session.sessionManager;
+		const cwd = getProjectDir();
+		const sessionId = manager.getSessionId();
+		return previous?.cwd === cwd && previous.sessionId === sessionId ? previous : { cwd, sessionId };
+	});
+
 	readonly #sessionFacts = computed(() => this.#buildSessionFacts());
 	readonly #context = computed((previous: StatusFacts["context"] | undefined) => this.#readContext(previous));
 	readonly #jobs = computed((previous: Pick<StatusFacts, "jobs" | "jobGlance"> | undefined) => {
@@ -639,6 +648,7 @@ export class SessionStatusLine implements StatusLineModel {
 		const goal = modes.goal ? session.getGoalModeState()?.goal : undefined;
 		const thinkingLevel = session.state.thinkingLevel;
 		const sessionManager = session.sessionManager;
+		const sessionName = sessionManager.getSessionName();
 		const forkBaseline = sessionManager.getForkBaseline();
 		const subagents = this.#subagents();
 		const turnStartedAt = this.#meter().since;
@@ -673,8 +683,8 @@ export class SessionStatusLine implements StatusLineModel {
 						},
 					}
 				: {}),
-			...(sessionManager.getSessionName() ? { sessionName: sessionManager.getSessionName() } : {}),
-			sessionId: sessionManager.getSessionId(),
+			...this.identity(),
+			...(sessionName ? { sessionName } : {}),
 			...(modes.pinned ? { pinned: true } : {}),
 			...(this.#focusedAgentId ? { focusedAgentId: this.#focusedAgentId } : {}),
 			...(getActiveProfile() ? { profile: getActiveProfile() } : {}),
@@ -700,7 +710,6 @@ export class SessionStatusLine implements StatusLineModel {
 				: {}),
 			...(model?.cost ? { pricingPeriod: getTimeBasedPricingPeriod(model.cost, now) } : {}),
 			autoCompact,
-			cwd: getProjectDir(),
 			home: os.homedir(),
 			...vcsFacts,
 			...(segments.includes("hostname") ? { hostname: (shortHostname ??= os.hostname().split(".")[0]) } : {}),
