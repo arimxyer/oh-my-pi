@@ -388,8 +388,8 @@ describe("subagent peer roster prompt", () => {
 			kind: "sub",
 			session: null,
 			status: "running",
-			activity: "editing auth.ts",
 		});
+		registry.setActivity("LiveWorker", "editing auth.ts");
 		registry.register({
 			id: "IdleReviewer",
 			displayName: "reviewer",
@@ -403,7 +403,7 @@ describe("subagent peer roster prompt", () => {
 			kind: "sub",
 			session: null,
 			status: "parked",
-			activity: "reviewing classified.diff",
+			history: { task: "reviewing classified.diff" },
 		});
 
 		const templateSource = await fs.readFile(templatePath, "utf-8");

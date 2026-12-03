@@ -17,6 +17,8 @@ export interface SidebarSource {
 	readonly agents: Accessor<readonly AgentRecordLike[]>;
 	/** The subagent whose session is on screen; undefined while viewing the main session. */
 	readonly viewedAgent: Accessor<string | undefined>;
+	/** Whether agent `id`'s latest run failed, as its observer saw it; the registry keeps only its lifecycle. */
+	agentFailed(id: string): boolean;
 	readonly jobs: Accessor<JobsPanelSnapshot | undefined>;
 	openJobs(id?: string): void;
 	openAgents(): void;
@@ -61,8 +63,9 @@ export const SIDEBAR_RECENT_FINISHED = 3;
 /**
  * The agents the sidebar lists, a display projection of `agents`: every running one in registry order,
  * then the viewed one (even when finished) and the {@link SIDEBAR_RECENT_FINISHED} most recently finished
- * others, newest first. A run's `terminalAt` dates its finish; a ref without one (restored from disk, or
- * relayed to a collab guest) falls back to `lastActivity`, which leaving `running` stamps.
+ * others, newest first, then any listed agent's unlisted ancestors, so the tree draws true lineage. A
+ * run's `terminalAt` dates its finish; a ref without one (restored from disk, or relayed to a collab
+ * guest) falls back to `lastActivity`, which leaving `running` stamps.
  */
 export function sidebarAgents(
 	agents: readonly AgentRecordLike[],
@@ -73,6 +76,17 @@ export function sidebarAgents(
 	const recent = finished.filter(agent => agent.id !== viewed).slice(0, SIDEBAR_RECENT_FINISHED);
 	const pinned = finished.filter(agent => agent.id === viewed || recent.includes(agent));
 	const shown = [...agents.filter(agent => agent.status === "running"), ...pinned];
+	const byId = new Map(agents.map(agent => [agent.id, agent]));
+	const listed = new Set(shown.map(agent => agent.id));
+	// Appended ancestors are visited too, so a whole unlisted lineage joins.
+	for (let i = 0; i < shown.length; i++) {
+		const parentId = shown[i]!.parentId;
+		const parent = parentId === undefined ? undefined : byId.get(parentId);
+		if (parent && !listed.has(parent.id)) {
+			listed.add(parent.id);
+			shown.push(parent);
+		}
+	}
 	return { shown, hidden: agents.length - shown.length };
 }
 

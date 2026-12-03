@@ -1647,6 +1647,8 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@3df74c1c914b](
 - Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
 - Activity groups separate current work from failure history, with neutral finished markers, red failure counts and unchanged failed-step details.
 - Fullscreen command reports such as `/mcp list` and `/jobs` open in a bounded, scrollable panel above the input; Escape closes it.
+- The sidebar draws subagents as a tree under the main session, each with a status mark, its name, its state when not running, and a running agent's current intent as a child row.
+- Agents restored from earlier transcripts no longer show their whole assignment as current activity in the sidebar or the agent hub; the hub keeps showing it as their task.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@a9d7650434f5](https://github.com/can1357/oh-my-pi/blob/a9d7650434f582146e5007983ec96c8a520c35be/packages/coding-agent/CHANGELOG.md).
 ## [19.4.1] - 2026-12-01
