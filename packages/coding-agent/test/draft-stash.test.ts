@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "bun:test";
+import type { AgentSession } from "../src/session/agent-session";
+import type { InteractiveSelectorDialogOptions } from "../src/modes/types";
 import * as path from "node:path";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import type { ExtensionUISelectItem } from "../src/extensibility/extensions/types";
 import { InputController } from "../src/modes/controllers/input-controller";
 import { StashController } from "../src/modes/controllers/stash-controller";
+import { cfgStashDefaultRestoreMode } from "../src/modes/settings";
+import { acceptPromptReceipt, copyPromptReceipt, splitPromptReceipt } from "../src/session/prompt-receipt";
+import { stubTool, useSessionHarness, type SessionOptions } from "./helpers/agent-session-9";
 import { SecretObfuscator } from "../src/secrets/obfuscator";
 import { DraftStash, savedDraftContent, savedDraftPreview } from "../src/session/draft-stash";
 import { SessionManager } from "../src/session/session-manager";
@@ -16,7 +21,11 @@ const dirs = useTempAgentDir("omp-draft-stash-");
 
 function harness(manager = SessionManager.inMemory()) {
 	const picker = vi.fn(
-		async (_title: string, _items: ExtensionUISelectItem[]): Promise<string | undefined> => undefined,
+		async (
+			_title: string,
+			_items: ExtensionUISelectItem[],
+			_options?: InteractiveSelectorDialogOptions,
+		): Promise<string | undefined> => undefined,
 	);
 	const t = createInputContext({
 		ctx: { sessionManager: manager, showHookSelector: picker },
@@ -309,9 +318,14 @@ describe("unsent session draft stash", () => {
 		expect(snapshot.previews.map(draft => draft.text)).toEqual(["draft 3", "draft 2", "draft 1"]);
 		const selected = snapshot.previews[0]!;
 		t.editor.setText("occupied");
-		t.picker.mockResolvedValueOnce("Restore");
+		t.picker.mockResolvedValueOnce("Restore and keep");
 		await t.stash.open(snapshot.sessionId, selected.id);
-		expect(t.picker.mock.calls[0]?.[1]).toMatchObject([{ label: "Restore" }, { label: "Remove" }, "Back"]);
+		expect(t.picker.mock.calls[0]?.[1]).toMatchObject([
+			{ label: "Restore once" },
+			{ label: "Restore and keep" },
+			{ label: "Remove" },
+			"Back",
+		]);
 		expect(t.editor.text()).toBe("draft 3");
 		expect(t.stash.sidebar().total).toBe(5);
 		expect(t.stash.sidebar().previews[0]?.text).toBe("occupied");
@@ -325,7 +339,7 @@ describe("unsent session draft stash", () => {
 		expect(t.editor.text()).toBe("draft 3");
 		t.picker.mockImplementationOnce(async () => {
 			t.ctx.sessionManager = SessionManager.inMemory();
-			return "Restore";
+			return "Restore and keep";
 		});
 		await t.stash.open(snapshot.sessionId, snapshot.previews[1]!.id);
 		expect(t.editor.text()).toBe("draft 3");
@@ -345,5 +359,243 @@ describe("unsent session draft stash", () => {
 		Object.defineProperty(t.ctx, "collabGuest", { value: {}, configurable: true });
 		await t.stash.open(snapshot.sessionId);
 		expect(t.picker).toHaveBeenCalledTimes(calls);
+	});
+	it("selects keep by default and follows the setting without hiding either restore choice", async () => {
+		const t = harness();
+		t.editor.setText("saved");
+		await t.stash.shortcut();
+		const id = t.saved()[0]!.id;
+		await t.stash.open(t.manager.getSessionId(), id);
+		expect(t.picker.mock.calls.at(-1)?.[2]).toMatchObject({ initialIndex: 1 });
+		cfgStashDefaultRestoreMode.set(t.ctx.settings, "once");
+		await t.stash.open(t.manager.getSessionId(), id);
+		expect(t.picker.mock.calls.at(-1)?.[2]).toMatchObject({ initialIndex: 0 });
+		expect(t.saved()).toHaveLength(1);
+		expect(t.editor.text()).toBe("");
+	});
+
+	it("removes only the exact restored once draft after acceptance, preserves edits, and updates sidebar count", async () => {
+		const t = harness();
+		t.editor.setText("saved");
+		await t.stash.shortcut();
+		const id = t.saved()[0]!.id;
+		await t.stash.restore(id, "once");
+		t.editor.insertText(" edited");
+		const submitted = t.editor.richText();
+		const unrelated = ["saved edited"];
+		await acceptPromptReceipt(unrelated, t.ctx.session);
+		expect(t.stash.sidebar().total).toBe(1);
+		const canonical = {};
+		copyPromptReceipt(submitted, canonical);
+		t.editor.clearDraft();
+		expect(t.saved()).toHaveLength(1);
+		await acceptPromptReceipt(canonical, t.ctx.session);
+		expect(t.stash.sidebar().total).toBe(0);
+		await acceptPromptReceipt(canonical, t.ctx.session);
+		expect(t.saved()).toEqual([]);
+	});
+
+	it("keeps copies on replacement, restash, session/view change, and nonconsuming restore", async () => {
+		for (const action of ["replace", "restash", "session", "view", "keep"] as const) {
+			const t = harness();
+			t.editor.setText("saved");
+			await t.stash.shortcut();
+			await t.stash.restore(t.saved()[0]!.id, action === "keep" ? "keep" : "once");
+			if (action === "replace") t.editor.setText("unrelated");
+			if (action === "restash") await t.stash.shortcut();
+			const input = t.editor.richText();
+			if (action === "session" || action === "view") {
+				t.stash.cancel();
+				if (action === "session") t.ctx.sessionManager = SessionManager.inMemory();
+				else t.fn.viewSession = { ...t.fn.viewSession };
+			}
+			await acceptPromptReceipt(input, t.ctx.session);
+			t.ctx.sessionManager = t.manager;
+			expect(t.saved().length).toBe(action === "restash" ? 2 : 1);
+		}
+	});
+
+	it("keeps a split queued copy until every distinct part is accepted", async () => {
+		const t = harness();
+		t.editor.setText("=>\\n1. first\\n2. second");
+		await t.stash.shortcut();
+		await t.stash.restore(t.saved()[0]!.id, "once");
+		const parts = [{}, {}];
+		splitPromptReceipt(t.editor.richText(), parts);
+		await acceptPromptReceipt(parts[0]!, t.ctx.session);
+		expect(t.saved()).toHaveLength(1);
+		await acceptPromptReceipt(parts[0]!, t.ctx.session);
+		expect(t.saved()).toHaveLength(1);
+		await acceptPromptReceipt(parts[1]!, t.ctx.session);
+		expect(t.saved()).toEqual([]);
+	});
+
+	it("warns and retains the copy if removal cannot persist, without rejecting the accepted send", async () => {
+		const storage = new HeldStorage();
+		const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "sessions"), storage);
+		await manager.ensureOnDisk();
+		const t = harness(manager);
+		try {
+			t.editor.setText("saved");
+			await t.stash.shortcut();
+			await t.stash.restore(t.saved()[0]!.id, "once");
+			storage.failNext = true;
+			await acceptPromptReceipt(t.editor.richText(), t.ctx.session);
+			expect(t.saved()).toHaveLength(1);
+			expect(t.fn.showWarning).toHaveBeenCalledWith(expect.stringContaining("Message accepted"));
+		} finally {
+			await manager.close();
+		}
+	});
+});
+
+describe("restore-once live dispatch", () => {
+	const sessions = useSessionHarness();
+
+	async function restored(options: Pick<SessionOptions, "streamFn" | "tools" | "mock"> = {}, text = "saved") {
+		const created = sessions.create({
+			...options,
+			settings: { "compaction.enabled": false, "todo.enabled": false, "retry.enabled": false },
+		});
+		const t = harness(created.session.sessionManager);
+		t.ctx.session = created.session;
+		// The fixture's default view is its stub; real dispatch uses this exact session identity.
+		Object.defineProperty(t.ctx, "viewSession", { value: created.session, configurable: true, writable: true });
+		t.editor.setText(text);
+		await t.stash.shortcut();
+		await t.stash.restore(t.saved()[0]!.id, "once");
+		const input = new InputController(t.ctx);
+		input.setupEditorSubmitHandler();
+		return { ...created, t, input };
+	}
+
+	async function settleWrites(session: AgentSession): Promise<void> {
+		await session.sessionManager.appendEntriesAtomically(() => {});
+	}
+
+	it("accepts an edited Enter submission and never consumes an unrelated identical prompt", async () => {
+		const { session, t, input } = await restored();
+		await session.prompt("saved");
+		await settleWrites(session);
+		expect(t.saved()).toHaveLength(1);
+		t.editor.insertText(" edited");
+		t.editor.submit();
+		await input.waitForSubmissionDispatches();
+		await settleWrites(session);
+		expect(t.saved()).toEqual([]);
+		expect(t.stash.sidebar().total).toBe(0);
+		expect(session.messages.filter(message => message.role === "user")).toMatchObject([
+			{ content: [{ type: "text", text: "saved" }] },
+			{ content: [{ type: "text", text: "saved edited" }] },
+		]);
+	});
+
+	it("keeps the saved copy when preflight rejects before live acceptance", async () => {
+		const { session, t, input } = await restored();
+		const key = vi.spyOn(sessions.registry, "getApiKey").mockRejectedValueOnce(new Error("preflight denied"));
+		try {
+			t.editor.submit();
+			await input.waitForSubmissionDispatches();
+			await settleWrites(session);
+			expect(t.saved()).toHaveLength(1);
+			expect(session.messages.filter(message => message.role === "user")).toEqual([]);
+		} finally {
+			key.mockRestore();
+		}
+	});
+
+	it("removes the copy after acceptance even when the provider then fails", async () => {
+		const { session, t, input } = await restored({
+			streamFn: () => {
+				throw new Error("provider failed after acceptance");
+			},
+		});
+		t.editor.submit();
+		await input.waitForSubmissionDispatches();
+		await settleWrites(session);
+		expect(t.saved()).toEqual([]);
+		expect(session.messages.some(message => message.role === "user")).toBe(true);
+	});
+
+	it("keeps a follow-up on queue admission and cancellation, including transcript-only queue events", async () => {
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const { session, agent, t, input } = await restored({
+			tools: [
+				stubTool("hold", async () => {
+					entered.resolve();
+					await release.promise;
+					return { content: [{ type: "text", text: "released" }] };
+				}),
+			],
+			mock: {
+				responses: [
+					{ content: [{ type: "toolCall", name: "hold", arguments: {} }], stopReason: "toolUse" },
+					{ content: ["done"] },
+				],
+			},
+		});
+		const running = session.prompt("active");
+		try {
+			await entered.promise;
+			await input.handleFollowUp();
+			expect(agent.peekFollowUpQueue()).toHaveLength(1);
+			expect(t.saved()).toHaveLength(1);
+			const queued = agent.peekFollowUpQueue()[0]!;
+			agent.emitExternalEvent({ type: "message_start", message: queued });
+			await settleWrites(session);
+			expect(t.saved()).toHaveLength(1);
+			const stopping = session.abort();
+			release.resolve();
+			await stopping;
+			await running;
+			await settleWrites(session);
+			expect(t.saved()).toHaveLength(1);
+		} finally {
+			release.resolve();
+			await running;
+		}
+	});
+
+	it("consumes a split queued Enter draft only after all parts dispatch", async () => {
+		const entered = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const { session, agent, t, input } = await restored(
+			{
+				tools: [
+					stubTool("hold", async () => {
+						entered.resolve();
+						await release.promise;
+						return { content: [{ type: "text", text: "released" }] };
+					}),
+				],
+				mock: {
+					responses: [
+						{ content: [{ type: "toolCall", name: "hold", arguments: {} }], stopReason: "toolUse" },
+						{ content: ["done"] },
+					],
+				},
+			},
+			"=>\n1. first\n2. second",
+		);
+		const running = session.prompt("active");
+		try {
+			await entered.promise;
+			t.editor.submit();
+			await input.waitForSubmissionDispatches();
+			expect(agent.peekFollowUpQueue()).toHaveLength(2);
+			expect(t.saved()).toHaveLength(1);
+		} finally {
+			release.resolve();
+		}
+		await running;
+		await session.waitForIdle();
+		await settleWrites(session);
+		expect(t.saved()).toEqual([]);
+		expect(session.messages.filter(message => message.role === "user")).toMatchObject([
+			{ content: [{ type: "text", text: "active" }] },
+			{ content: [{ type: "text", text: "first" }] },
+			{ content: [{ type: "text", text: "second" }] },
+		]);
 	});
 });

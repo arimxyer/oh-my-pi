@@ -86,7 +86,7 @@ import { type ApprovalChoice, ApprovalDialog } from "../../ui/overlays/panels/ap
 import { AskDialog, AskDialogModel } from "../../ui/overlays/panels/ask-dialog";
 import { HookEditor, type HookEditorHandle, HookInput } from "../../ui/overlays/panels/hook-dialogs";
 import { HookSelector } from "../../ui/overlays/pickers/hook-selector";
-import { showSheet } from "../../ui/overlays/sheet";
+import { composerLane, composerRowsSheet, showSheet } from "../../ui/overlays/sheet";
 import { type OverlayHandle, type OverlayOptions, within } from "../../ui/shell";
 import { findNode } from "../../ui/node-tree";
 import { registerComposerShape } from "../../ui/styles/composer/shapes";
@@ -1504,6 +1504,8 @@ export class ExtensionUiController {
 	): Promise<string | undefined> {
 		return this.#presentDialog({ kind: extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
 			const maxVisible = Math.max(4, Math.min(15, this.ctx.shell.size().rows - 12));
+			const compactOverlay = extra?.overlay && !this.ctx.shell.native();
+			const lane = () => composerLane(this.ctx.shell);
 			// Left/Right report the key, then dismiss the selector.
 			const thenCancel = (key: "onLeft" | "onRight") =>
 				dialogOptions?.[key] &&
@@ -1523,11 +1525,15 @@ export class ExtensionUiController {
 					onRight: thenCancel("onRight"),
 					maxVisible,
 					slider: extra?.slider,
+					inline: compactOverlay,
+					maxRows: compactOverlay ? () => lane().rows : undefined,
 				});
-			// Sidebar actions nest above its narrow modal; ordinary hook dialogs keep the editor-area path.
-			this.ctx.hookSelector = extra?.overlay
-				? showSheet(this.ctx.shell, { title, size: "md", modal: true }, selector, focusKind("picker", "list"))
-				: this.#showEditorAreaDialog(selector, focusKind("picker", "list"));
+			// A nested sidebar menu keeps the same compact selector above the measured composer lane.
+			this.ctx.hookSelector = compactOverlay
+				? this.ctx.shell.overlays.show(() => composerRowsSheet(lane, selector()), focusKind("card"))
+				: extra?.overlay
+					? showSheet(this.ctx.shell, { title, size: "md", modal: true }, selector, focusKind("picker", "list"))
+					: this.#showEditorAreaDialog(selector, focusKind("picker", "list"));
 			return () => this.hideHookSelector();
 		});
 	}

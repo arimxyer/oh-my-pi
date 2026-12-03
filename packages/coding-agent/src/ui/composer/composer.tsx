@@ -98,6 +98,7 @@ import {
 } from "../../autocomplete/tokens";
 import { getKeybindings, type KeybindingsManager } from "../../config/keybindings/keybindings";
 import { thinkingDotToken } from "../../modes/view-model/overlays/model-browser";
+import { copyPromptReceipt, type PromptReceipt, setPromptReceipt } from "../../session/prompt-receipt";
 import { AUTO_THINKING } from "../../thinking/levels";
 import { fileUriForTerminal } from "../../utils/file-links";
 import type { ComposerTerm } from "../styles/composer/frame";
@@ -612,6 +613,7 @@ export class Composer {
 		images?: readonly (DraftImage | undefined)[],
 		links?: readonly (string | undefined)[],
 	): void {
+		this.#promptReceipt = undefined;
 		this.#recalledState = false;
 		this.#vimBrowse = null;
 		this.#vimEdits.clear();
@@ -626,12 +628,21 @@ export class Composer {
 
 	/** The draft's exact structure, including attachments and inline chips. */
 	richText(): readonly RichTextPart[] {
-		return this.#document().toRichText();
+		const rich = this.#document().toRichText();
+		setPromptReceipt(rich, this.#promptReceipt);
+		return rich;
 	}
 
 	/** Changes whenever the draft changes, including resets and attachment completion. */
 	draftRevision(): number {
 		return this.#revision;
+	}
+
+	#promptReceipt?: PromptReceipt;
+
+	/** A local acceptance receipt follows edits, but never draft replacement, recall or history. */
+	setPromptReceipt(receipt: PromptReceipt | undefined): void {
+		this.#promptReceipt = receipt;
 	}
 
 	sliceRichText(from = 0, to = this.#text().length): readonly RichTextPart[] {
@@ -1669,6 +1680,7 @@ export class Composer {
 	}
 
 	#restoreState(state: DraftState, cursor: number): void {
+		this.#promptReceipt = undefined;
 		this.pendingImages.splice(0, this.pendingImages.length, ...state.images);
 		this.pendingImageLinks.splice(0, this.pendingImageLinks.length, ...state.links);
 		const current = this.#restoreSnapshot({ document: state.document, cursor, text: state.document.text });
@@ -1677,6 +1689,7 @@ export class Composer {
 	}
 
 	#resetDraft(): void {
+		this.#promptReceipt = undefined;
 		this.#jump = undefined;
 		this.#history.clear();
 		this.#typingAt = -1;
@@ -1702,6 +1715,7 @@ export class Composer {
 
 	/** Load history entry `index` (−1: the draft browsing started from). Up opens a tall entry at its top. */
 	#recall(index: number, from: "up" | "down"): void {
+		this.#promptReceipt = undefined;
 		if (this.#historyIndex === -1) {
 			this.#historyDraft = {
 				cursor: this.#cursor(),
@@ -2484,6 +2498,7 @@ export class Composer {
 		const originalRichText = this.richText();
 		const compacted = compactImageAtoms(originalRichText, this.pendingImages);
 		const richText = compacted?.richText ?? originalRichText;
+		copyPromptReceipt(originalRichText, richText);
 		let text = richTextToLlmText(richText);
 		if (this.#submitTransform) {
 			const next = this.#submitTransform(text);

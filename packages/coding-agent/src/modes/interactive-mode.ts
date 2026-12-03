@@ -471,7 +471,7 @@ import { PLAN_SAVE_SHEET, PlanSave } from "../ui/overlays/panels/plan-save";
 import { SESSION_INFO_SHEET, SessionInfo } from "../ui/overlays/panels/session-info";
 import { JOBS_SHEET, JobsPanel, jobsRowsSheet } from "../ui/overlays/pickers/jobs-panel";
 import { hasExtensionLinks, LinkBrowser, type LinkReply } from "../ui/overlays/pickers/link-browser";
-import { showSheet } from "../ui/overlays/sheet";
+import { composerLane, showSheet } from "../ui/overlays/sheet";
 import {
 	type BlockOptions,
 	type InputInterceptor,
@@ -6910,14 +6910,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				...(native
 					? {}
 					: {
-							lane: () => {
-								const below = this.shell.rowsBelow("report") ?? 0;
-								return {
-									columns: this.shell.contentSize().columns,
-									rows: Math.max(0, this.shell.size().rows - below),
-									below,
-								};
-							},
+							lane: () => composerLane(this.shell),
 						}),
 			});
 		const onClose = () => this.#onSheetClosed("jobs");

@@ -43,11 +43,22 @@ This document describes operator-visible behavior for session export, sharing, c
 Configure the shortcut with `app.message.stash` in `keybindings.json`.
 
 `/stash` or `/stash list` opens the same picker. `/stash save <draft>` saves the supplied draft without sending it.
-Select a draft, then select **Restore** or **Remove**. Restore keeps the saved copy.
-If the input contains another draft, Restore saves that input first. It never appends, sends, or discards either draft.
+Select a draft, then select **Restore once**, **Restore and keep**, **Remove**, or **Back**.
+Both restore actions save occupied input first. Neither action sends or appends the restored draft.
+**Restore and keep** keeps the saved copy after sending.
+**Restore once** removes only that saved copy when OMP accepts the restored message for sending.
+Queue admission, cancellation, and preflight failure keep the copy. A later provider error does not undo an accepted send.
+For split queued drafts, every part must reach the agent before OMP removes the copy.
+Ordinary edits keep this behavior. Replacing, recalling, or saving the input again cancels its restore-once tracking.
+Changing the session or viewed agent also cancels tracking. Restore once again to arm removal for a later attempt.
+Input-hook replacement or local commands do not remove the saved copy.
+If removal cannot persist, OMP warns and keeps the saved copy without failing the accepted message.
+`stash.defaultRestoreMode` selects the initial menu action: `keep` (default) or `once`.
+Set it under **Settings → Interaction → Input → Stash Default Restore Mode**. Both choices remain available.
 If input changes during saving, OMP keeps the newer input and cancels the restore.
 The sidebar's **Stash** section shows the count and three newest masked previews.
-Select a preview for the same Restore/Remove/Back menu, or select **View all** for the picker.
+Select a preview for the same action menu, or select **View all** for the picker.
+Sidebar draft menus stay compact above the input and exclude a wide sidebar.
 With the sidebar focused, Tab to Stash and press `v` for View all.
 Sidebar drafts belong to the local main session; subagent and shared guest views do not show them.
 

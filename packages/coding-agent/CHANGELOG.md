@@ -198,12 +198,14 @@
 - `/sidebar` shows todos, agents, jobs, ports, and session status in a compact panel with wrapped text and persistent shortcut hints. `Alt+S` focuses it and returns to the input; its agent list keeps running, viewed and the three latest finished agents, with the rest in the agent hub.
 - The sidebar's session section shows the full conversation title, generated or renamed, above the preset.
 - `display.followActiveActivity` opens the current grouped activity list while the agent works and folds it at the next assistant reply. It defaults off and respects manual expansion choices.
-- `/stash` browses saved unsent drafts for the current session. `Alt+Shift+S` saves and clears the input, or opens the list when empty. Restore saves occupied input first and keeps the selected copy; chips and attachments survive restart.
-- The sidebar's Stash section shows the saved-draft count and three newest masked previews. Select a preview for Restore/Remove/Back, or use View all; drafts remain unsent and local to the main session.
+- `/stash` browses saved unsent drafts for the current session. `Alt+Shift+S` saves and clears the input, or opens the list when empty. Restore saves occupied input first; chips and attachments survive restart.
+- Saved drafts offer Restore once, Restore and keep, Remove, and Back. Restore once removes only the restored copy after OMP accepts its message for sending, never on queue admission. `stash.defaultRestoreMode` selects the initial action and defaults to `keep`.
+- The sidebar's Stash section shows the saved-draft count and three newest masked previews. Select a preview for its action menu, or use View all; drafts remain unsent and local to the main session.
 - `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
 
 ### Fixed
 
+- Keep sidebar draft pickers compact above the input, within the conversation lane, and return focus to the sidebar when closed.
 - Place terminal Jobs above the composer, keeping drafts and the sidebar visible. The bounded modal keeps live output visible and restores nested sidebar focus when closed.
 - Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
 - Expanded tool arguments wrap to the terminal width instead of cutting off long values.
