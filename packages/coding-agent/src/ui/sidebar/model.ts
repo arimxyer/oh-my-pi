@@ -13,7 +13,10 @@ export const SIDEBAR_WIDTH = 36;
 export interface SidebarSource {
 	readonly session: Accessor<Pick<StatusFacts, "cwd" | "sessionId">>;
 	readonly preset: Accessor<string>;
+	/** Every agent of the viewed session's tree, the viewed subagent included, in registry order. */
 	readonly agents: Accessor<readonly AgentRecordLike[]>;
+	/** The subagent whose session is on screen; undefined while viewing the main session. */
+	readonly viewedAgent: Accessor<string | undefined>;
 	readonly jobs: Accessor<JobsPanelSnapshot | undefined>;
 	openJobs(id?: string): void;
 	openAgents(): void;
@@ -21,6 +24,8 @@ export interface SidebarSource {
 	openSession(): void;
 	readonly activity: Accessor<string>;
 	toggleSidebar(): void;
+	/** Take sidebar keyboard focus, as `/sidebar focus` does. */
+	focusSidebar(): void;
 }
 
 export class SidebarModel {
@@ -48,6 +53,27 @@ export class SidebarModel {
 		const current = Math.min(this.geometry.maxOffset, this.offset.peek());
 		this.offset.set(Math.max(0, Math.min(this.geometry.maxOffset, current + amount)));
 	}
+}
+
+/** Finished agents the sidebar lists beside the active and viewed ones; the hub keeps the full history. */
+export const SIDEBAR_RECENT_FINISHED = 3;
+
+/**
+ * The agents the sidebar lists, a display projection of `agents`: every running one in registry order,
+ * then the viewed one (even when finished) and the {@link SIDEBAR_RECENT_FINISHED} most recently finished
+ * others, newest first. A run's `terminalAt` dates its finish; a ref without one (restored from disk, or
+ * relayed to a collab guest) falls back to `lastActivity`, which leaving `running` stamps.
+ */
+export function sidebarAgents(
+	agents: readonly AgentRecordLike[],
+	viewed: string | undefined,
+): { readonly shown: readonly AgentRecordLike[]; readonly hidden: number } {
+	const finishedAt = (agent: AgentRecordLike): number => agent.lifecycle?.terminalAt ?? agent.lastActivity;
+	const finished = agents.filter(agent => agent.status !== "running").sort((a, b) => finishedAt(b) - finishedAt(a));
+	const recent = finished.filter(agent => agent.id !== viewed).slice(0, SIDEBAR_RECENT_FINISHED);
+	const pinned = finished.filter(agent => agent.id === viewed || recent.includes(agent));
+	const shown = [...agents.filter(agent => agent.status === "running"), ...pinned];
+	return { shown, hidden: agents.length - shown.length };
 }
 
 export function sidebarFits(fullscreen: boolean, native: boolean, columns: number): boolean {

@@ -104,6 +104,24 @@ defineRolePainter("col", "omp.sidebar.content", (node, cx): Block => {
 	};
 });
 
+/** Footer controls share one dot-separated row when they fit, each part its own click target; else they stack. */
+defineRolePainter("row", "omp.sidebar.controls", (node, cx): Block => {
+	const blocks = node.children().map(child => cx.paint(child, cx.width));
+	const sep = cx.theme.fg("dim", cx.theme.symbols.symbol("sep.dot"));
+	const sepWidth = visibleWidth(sep);
+	const widths = blocks.map(block => visibleWidth(block.rows[0] ?? ""));
+	const total = widths.reduce((sum, width) => sum + width, 0) + sepWidth * Math.max(0, blocks.length - 1);
+	if (total > cx.width || blocks.some(block => block.rows.length !== 1)) return stack(blocks, 0);
+	const hits: Hit[] = [];
+	let col = 0;
+	blocks.forEach((block, index) => {
+		const width = widths[index]!;
+		for (const hit of block.hits ?? []) hits.push({ ...hit, col: hit.col + col, width: Math.min(hit.width, width) });
+		col += width + sepWidth;
+	});
+	return { rows: [blocks.map(block => block.rows[0]).join(sep)], hits };
+});
+
 /**
  * Generic text has no terminal click hit; sidebar lines explicitly open existing detail views. The
  * first `term.lead` spans (a tree guide, a status glyph) stay beside the rest, which wraps under itself.
