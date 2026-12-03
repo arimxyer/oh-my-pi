@@ -453,7 +453,8 @@ export class FrameWriter {
 		if (!this.#started) return undefined;
 		if (frame.fullscreen) {
 			this.#deferred = undefined;
-			if (!this.#anchoring) this.#paintAlternate(frame.fullscreen, frame.cursor, "", true);
+			if (!this.#anchoring)
+				this.#paintAlternate(frame.fullscreen, frame.cursor, "", true, frame.fullscreenSplit ?? false);
 			return undefined;
 		}
 		this.#deferred = frame;
@@ -1278,7 +1279,13 @@ export class FrameWriter {
 		return (this.#options.warp?.() ?? false) && !this.#options.multiplexer();
 	}
 
-	#paintAlternate(rows: readonly string[], cursor: FramePlan["cursor"], prefix: string, fullscreen: boolean): void {
+	#paintAlternate(
+		rows: readonly string[],
+		cursor: FramePlan["cursor"],
+		prefix: string,
+		fullscreen: boolean,
+		split = false,
+	): void {
 		let lead = this.#alt ? prefix : prefix + this.#enterAlt();
 		let body = "";
 		this.#fullscreen = fullscreen;
@@ -1321,6 +1328,8 @@ export class FrameWriter {
 		this.#altAnchors = anchors;
 		let baseline = shown;
 		if (
+			// Row scrolling moves every column, including stationary sidebar cells awaiting repair.
+			(!split || this.#options.synchronizedOutput()) &&
 			this.#altShown !== null &&
 			!anchors &&
 			!hadAltAnchors &&
