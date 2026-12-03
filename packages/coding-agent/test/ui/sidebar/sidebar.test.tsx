@@ -47,6 +47,7 @@ describe("session sidebar", () => {
 						todo={todo}
 						subagents={new SubagentHudModel()}
 						rows={() => 30}
+						focused={() => false}
 						lane
 						onEscape={() => {}}
 					/>
@@ -63,18 +64,18 @@ describe("session sidebar", () => {
 			expect(text.match(/TODO/g)).toHaveLength(1);
 			expect(text).toContain("A task");
 			expect(text.match(/Subagents/g)).toHaveLength(1);
-			expect(text).toContain("0 active / 0 total");
-			expect(text).toContain("Main: Working");
+			expect(text).toContain("Working");
 			expect(term.rows().every(row => visibleWidth(row) <= 36)).toBe(true);
 			expect(todo.compact()).toBe(true);
 			expect(todo.hidden()).toBe(false);
-			expect(model.geometry.rows).toBeLessThan(30);
-			expect(term.screen().at(-1)).toContain("return to input");
+			// Unfocused, only the toggle line and its gap leave the content viewport.
+			expect(model.geometry.rows).toBe(28);
+			expect(term.screen().at(-1)).toContain(actionKey("app.sidebar.toggle"));
 			model.collapsed.set(new Set(["session", "jobs", "ports"]));
 			todo.collapsed.set(true);
 			term.render();
 			expect(model.geometry.maxOffset).toBe(0);
-			expect(term.screen().at(-1)).toContain("return to input");
+			expect(term.screen().at(-1)).toContain(actionKey("app.sidebar.toggle"));
 		} finally {
 			term.dispose();
 		}
@@ -111,6 +112,7 @@ describe("session sidebar", () => {
 						todo={new TodoHudModel()}
 						subagents={subagents}
 						rows={() => 14}
+						focused={() => false}
 						onEscape={() => {}}
 					/>
 				),
@@ -124,11 +126,12 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("scrolls independently and opens job details from wrapped continuation rows", () => {
+	test("scrolls independently, keeps content anchored when focus grows the footer, and opens wrapped rows", () => {
 		const model = new SidebarModel();
 		const opened: string[] = [];
 		const command = `${"long-command/".repeat(5)}終端`;
 		const rows = signal(20);
+		const focused = signal(false);
 		let closed = 0;
 		model.collapsed.set(new Set(["session", "ports"]));
 		model.source.set({
@@ -155,6 +158,7 @@ describe("session sidebar", () => {
 						todo={new TodoHudModel()}
 						subagents={new SubagentHudModel()}
 						rows={rows}
+						focused={focused}
 						onEscape={() => closed++}
 					/>
 				),
@@ -167,14 +171,22 @@ describe("session sidebar", () => {
 		);
 		try {
 			const before = term.screen().join("\n");
-			const footer = term.screen().slice(model.geometry.rows);
-			expect(model.geometry.rows).toBeLessThan(rows());
-			expect(footer.at(-1)).toContain("close sidebar");
+			const unfocusedRows = model.geometry.rows;
+			let footer = term.screen().slice(model.geometry.rows);
+			expect(footer.at(-1)).toContain("toggle sidebar");
+			expect(footer.join("\n")).not.toContain("close sidebar");
 			term.mouse({ row: 5, col: 5, button: "wheel-down", action: "press", mods: [] });
 			expect(model.offset()).toBeGreaterThan(0);
 			expect(term.screen().join("\n")).not.toBe(before);
 			expect(term.screen().slice(model.geometry.rows)).toEqual(footer);
+			const scrolled = term.screen();
+			focused.set(true);
 			term.focus(term.surface.main()[0]!);
+			expect(model.geometry.rows).toBeLessThan(unfocusedRows);
+			expect(term.screen().slice(0, model.geometry.rows)).toEqual(scrolled.slice(0, model.geometry.rows));
+			footer = term.screen().slice(model.geometry.rows);
+			expect(footer.at(-1)).toBe(scrolled.at(-1));
+			expect(footer.join("\n")).toContain("close sidebar");
 			model.offset.set(0);
 			term.press("pageDown");
 			expect(model.offset()).toBe(model.geometry.rows - 1);
@@ -195,22 +207,27 @@ describe("session sidebar", () => {
 			term.press("end");
 			expect(model.offset()).toBe(model.geometry.maxOffset);
 			expect(model.geometry.rows).toBeLessThan(rows());
-			expect(term.screen().at(-1)).toContain("close sidebar");
+			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("close sidebar");
 			expect(term.screen()[model.geometry.rows]?.trim()).toBe("");
 			const closeRow = term.screen().findIndex(text => text.includes("close sidebar"));
 			term.mouse({ row: closeRow, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row: closeRow, col: 4, button: "left", action: "release", mods: [] });
 			expect(closed).toBe(1);
+			focused.set(false);
+			term.render();
+			expect(term.screen().join("\n")).not.toContain("close sidebar");
+			expect(term.screen().at(-1)).toContain("toggle sidebar");
 		} finally {
 			term.dispose();
 		}
 	});
 
-	test("keeps remapped footer actions reachable, including wrapped click regions", () => {
+	test("keeps remapped footer and hub actions reachable, including wrapped click regions", () => {
 		const original = getKeybindings();
 		setKeybindings(
 			KeybindingsManager.inMemory({
 				"app.sidebar.toggle": "f8",
+				"app.agents.hub": "f7",
 				"tui.select.cancel": "ctrl+g",
 				"tui.select.confirm": "f9",
 				"tui.select.pageDown": "ctrl+d",
@@ -218,17 +235,20 @@ describe("session sidebar", () => {
 			}),
 		);
 		const model = new SidebarModel();
+		const subagents = new SubagentHudModel();
 		let toggled = 0;
 		let closed = 0;
-		model.source.set({ ...source(), toggleSidebar: () => toggled++ });
+		let hub = 0;
+		model.source.set({ ...source(), toggleSidebar: () => toggled++, openAgents: () => hub++ });
 		const term = createTestTerminal(
 			() => ({
 				main: (
 					<Sidebar
 						model={model}
 						todo={new TodoHudModel()}
-						subagents={new SubagentHudModel()}
+						subagents={subagents}
 						rows={() => 24}
+						focused={() => true}
 						lane
 						onEscape={() => closed++}
 					/>
@@ -242,6 +262,10 @@ describe("session sidebar", () => {
 			expect(footer).toContain(actionKey("app.sidebar.toggle"));
 			expect(footer).toContain(actionKey("tui.select.cancel"));
 			expect(footer).toContain(actionKey("tui.select.confirm"));
+			expect(term.screen().slice(0, model.geometry.rows).join("\n")).toContain(actionKey("app.agents.hub"));
+			term.press("f7");
+			expect(hub).toBe(1);
+			expect(toggled).toBe(0);
 			const continuation = term.screen().findIndex(text => text.includes("input"));
 			expect(continuation).toBeGreaterThan(model.geometry.rows);
 			term.mouse({ row: continuation, col: 4, button: "left", action: "press", mods: [] });
@@ -251,11 +275,11 @@ describe("session sidebar", () => {
 			expect(closed).toBe(2);
 			term.press("f8");
 			expect(toggled).toBe(1);
-			term.press("f9");
-			expect(model.collapsed().has("session")).toBe(true);
-			expect(model.geometry.maxOffset).toBeGreaterThan(0);
 			term.press("ctrl+d");
+			expect(model.geometry.maxOffset).toBeGreaterThan(0);
 			expect(model.offset()).toBe(Math.min(model.geometry.maxOffset, model.geometry.rows - 1));
+			term.press("f9");
+			expect(subagents.collapsed()).toBe(true);
 		} finally {
 			term.dispose();
 			setKeybindings(original);
@@ -268,6 +292,7 @@ describe("session sidebar", () => {
 		const model = new SidebarModel();
 		model.source.set(source());
 		const rows = signal(24);
+		const focused = signal(false);
 		let closed = 0;
 		const term = createTestTerminal(
 			() => ({
@@ -277,6 +302,7 @@ describe("session sidebar", () => {
 						todo={new TodoHudModel()}
 						subagents={new SubagentHudModel()}
 						rows={rows}
+						focused={focused}
 						onEscape={() => closed++}
 					/>
 				),
@@ -285,6 +311,7 @@ describe("session sidebar", () => {
 		);
 		try {
 			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("/sidebar");
+			focused.set(true);
 			term.focus(term.surface.main()[0]!);
 			term.press("escape");
 			expect(closed).toBe(0);

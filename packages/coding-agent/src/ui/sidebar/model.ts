@@ -4,8 +4,9 @@ import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
 import type { StatusFacts } from "../status/facts";
 
-export type SidebarSection = "session" | "todo" | "agents" | "jobs" | "ports";
-export const SIDEBAR_SECTIONS: readonly SidebarSection[] = ["session", "todo", "agents", "jobs", "ports"];
+export type SidebarSection = "todo" | "agents" | "jobs" | "ports" | "session";
+/** Display and Tab order: live work first, the static session preset last. */
+export const SIDEBAR_SECTIONS: readonly SidebarSection[] = ["todo", "agents", "jobs", "ports", "session"];
 export const SIDEBAR_WIDTH = 36;
 
 /** Read-only projections of existing session models, shared by the lane and its sheet. */
@@ -33,7 +34,7 @@ export class SidebarModel {
 	readonly ports = signal<ProjectPortsResult | undefined>(undefined);
 	readonly portsPending = signal(false);
 	readonly offset = signal(0);
-	readonly selectedSection = signal<SidebarSection>("session");
+	readonly selectedSection = signal<SidebarSection>("todo");
 	readonly geometry = { maxOffset: 0, rows: 1 };
 
 	toggle(section: SidebarSection): void {

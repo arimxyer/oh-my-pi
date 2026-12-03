@@ -1,7 +1,7 @@
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit } from "@oh-my-pi/pi-tui/term/paint";
 import { offsetBlock, stack } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
-import { truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { truncate, visibleWidth, wrap, wrapBeside } from "@oh-my-pi/pi-tui/text/width";
 import { termOf } from "../styles/messages/fill";
 import type { SidebarModel } from "./model";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
@@ -10,6 +10,7 @@ interface SidebarTerm {
 	readonly model: SidebarModel;
 	readonly rows: number;
 	readonly lane: boolean;
+	readonly focused: boolean;
 }
 
 /** Clip rows and click regions together before placing either viewport in the lane. */
@@ -30,7 +31,7 @@ function viewport(block: Block, offset: number, rows: number, width: number): Bl
 }
 
 defineRolePainter("col", "omp.sidebar", (node, cx): Block => {
-	const { model, rows: height, lane } = termOf<SidebarTerm>(node);
+	const { model, rows: height, lane, focused } = termOf<SidebarTerm>(node);
 	if (!model || height === undefined) return EMPTY_BLOCK;
 	const rows = Math.max(0, height);
 	const separator = lane && cx.width >= 3 ? 1 : 0;
@@ -38,7 +39,11 @@ defineRolePainter("col", "omp.sidebar", (node, cx): Block => {
 	const width = Math.max(0, cx.width - inset);
 	const body = node.children().find(child => child.key() === "body");
 	const block = body && width > 0 ? cx.paint(body, width) : EMPTY_BLOCK;
-	const footerNode = node.children().find(child => child.key() === "footer");
+	const footerNode = node
+		.children()
+		.find(child => child.key() === "footer")
+		?.children()
+		.find(child => child.key() === (focused ? "focused" : "unfocused"));
 	// Drop whole optional hint groups before sacrificing the content viewport.
 	const gap = rows >= 4 ? 1 : 0;
 	const footerBudget = Math.max(0, Math.floor(rows / 2) - gap);
@@ -99,13 +104,22 @@ defineRolePainter("col", "omp.sidebar.content", (node, cx): Block => {
 	};
 });
 
-/** Generic text has no terminal click hit; sidebar lines explicitly open existing detail views. */
+/**
+ * Generic text has no terminal click hit; sidebar lines explicitly open existing detail views. The
+ * first `term.lead` spans (a tree guide, a status glyph) stay beside the rest, which wraps under itself.
+ */
 defineRolePainter("text", "omp.sidebar.line", (node, cx): Block => {
-	const props = node.props() as { text?: string; spans?: readonly TspSpan[]; actions?: { click?: string } };
-	const text = props.spans
-		? props.spans.map(span => (span.s ? cx.theme.style(span.s, span.t) : span.t)).join("")
-		: (props.text ?? "");
-	const rows = wrap(text, cx.width);
+	const props = node.props() as { spans?: readonly TspSpan[]; actions?: { click?: string } };
+	const spans = props.spans ?? [];
+	const styled = (part: readonly TspSpan[]): string =>
+		part.map(span => (span.s ? cx.theme.style(span.s, span.t) : span.t)).join("");
+	const leadSpans = termOf<{ lead: number }>(node).lead ?? 0;
+	const lead = styled(spans.slice(0, leadSpans));
+	// A lead wider than half the column would starve its text; then everything wraps flush instead.
+	const rows =
+		lead && visibleWidth(lead) * 2 <= cx.width
+			? wrapBeside(lead, styled(spans.slice(leadSpans)), cx.width)
+			: wrap(styled(spans), cx.width);
 	return {
 		rows,
 		...(props.actions?.click && rows.length > 0
