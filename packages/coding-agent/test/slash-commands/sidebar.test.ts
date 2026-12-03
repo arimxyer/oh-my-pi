@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
 import * as projectPorts from "../../src/exec/project-ports";
 import { acpSlash, tuiSlash } from "../helpers/codingagen-29";
+import { formatProjectPortsReport } from "../../src/slash-commands/helpers/ports";
 
 const noPorts: projectPorts.ProjectPortsResult = {
 	status: "ok",
@@ -96,5 +97,20 @@ describe("/ports", () => {
 		expect(scan).toHaveBeenCalledTimes(2);
 		expect(scan).toHaveBeenNthCalledWith(1, "/tmp/project");
 		expect(scan).toHaveBeenNthCalledWith(2, "/tmp/project");
+	});
+
+	it("groups snapshot age without losing the exact report timestamp", () => {
+		for (const [elapsed, label] of [
+			[0, "just now"],
+			[59_000, "just now"],
+			[60_000, "1m ago"],
+			[3_600_000, "1h ago"],
+			[86_400_000, "1d ago"],
+		] as const) {
+			expect(formatProjectPortsReport("/project", noPorts, noPorts.observedAt + elapsed)).toContain(
+				`Snapshot: ${label}`,
+			);
+		}
+		expect(formatProjectPortsReport("/project", noPorts)).toContain("Snapshot: 1970-01-01T00:00:00.001Z");
 	});
 });
