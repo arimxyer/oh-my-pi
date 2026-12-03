@@ -239,7 +239,8 @@ describe("manual bash background ownership", () => {
 		let livePids = [123];
 		execution.options?.onStart?.(() => livePids);
 		const id = runner.background()!;
-		expect(id).toMatch(/^bg_/);
+		// The promoted job keeps the slug id the manager derives from its command.
+		expect(id).toBe("serve");
 		expect(runner.isRunning).toBe(false);
 		expect(runner.background()).toBeUndefined();
 		expect(manager.getRunningJobs()).toHaveLength(1);

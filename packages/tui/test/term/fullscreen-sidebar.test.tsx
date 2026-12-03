@@ -1,11 +1,13 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { afterEach, expect, it } from "bun:test";
 import { createSurface, signal, type JSXNode, type Surface } from "@oh-my-pi/pi-tui";
-import type { TerminalSidebar } from "@oh-my-pi/pi-tui/term/backend";
+import { TermBackend, type TerminalSidebar } from "@oh-my-pi/pi-tui/term/backend";
 import { defineRolePainter } from "@oh-my-pi/pi-tui/term/paint";
 import { defineRoleWidget, nodeState } from "@oh-my-pi/pi-tui/term/widgets";
 import { createTestTerminal, type TestTerminal, type TestTerminalOptions } from "@oh-my-pi/pi-tui/testing/terminal";
+import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
 import { Vt } from "../driver-output/vt";
+import { FakeDriver } from "../helpers/ttui1";
 
 let term: TestTerminal | undefined;
 let side: Surface | undefined;
@@ -85,6 +87,42 @@ it("toggles a full-height right region beside both transcript and composer, reta
 	expect(t.screen()[0]).toBe(first);
 	expect(t.screen()[5]).toBe("> draft");
 	expect(t.history()).toEqual([]);
+});
+
+it("keeps sidebar cells fixed through every unsynchronized scrolling step", () => {
+	const sidebarRows = ["A", "B", ...Array<string>(8).fill("")];
+	const region = sidebar(<rows lines={sidebarRows} />);
+	const body = signal(Array.from({ length: 10 }, (_, row) => `L${row}`));
+	const surface = createSurface(() => ({ main: <rows lines={body} /> }));
+	const driver = new FakeDriver();
+	driver.columns = 16;
+	driver.rows = 10;
+	driver.capabilities = { ...driver.capabilities, synchronizedOutput: false };
+	const backend = new TermBackend({
+		surface,
+		driver,
+		theme: () => PLAIN_THEME,
+		screen: () => "fullscreen",
+		sidebar: () => region,
+		scrollbar: () => false,
+		frameInterval: 0,
+	});
+	const vt = new Vt({ columns: 16, rows: 10, sync: false });
+	try {
+		backend.start();
+		vt.present(driver.frames.at(-1)!);
+		body.set(Array.from({ length: 10 }, (_, row) => `L${row + 1}`));
+		backend.renderNow();
+		const { screens } = vt.presentObserved(driver.frames.at(-1)!);
+		for (const screen of screens) {
+			expect(screen.map(row => row.slice(10).trimEnd())).toEqual(sidebarRows);
+		}
+		expect(vt.screen().map(row => row.slice(0, 10).trimEnd())).toEqual(body());
+	} finally {
+		backend.stop();
+		surface.dispose();
+		vt.writer.stop();
+	}
 });
 
 it("restores an anchored reading position after sidebar-driven text reflow", () => {
