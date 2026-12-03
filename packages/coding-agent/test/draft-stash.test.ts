@@ -78,6 +78,11 @@ describe("unsent session draft stash", () => {
 			obfuscator.registerNamedSecret("deploy", "private-value");
 			next.session.obfuscator = obfuscator;
 			const saved = next.saved()[0]!;
+			expect(next.stash.sidebar()).toMatchObject({
+				sessionId: reopened.getSessionId(),
+				total: 1,
+				previews: [{ id: saved.id, text: savedDraftPreview(saved) }],
+			});
 			await next.stash.restore(saved.id);
 			expect(next.editor.richText()).toEqual(rich);
 			expect(next.editor.pendingImages).toEqual(images);
@@ -221,6 +226,8 @@ describe("unsent session draft stash", () => {
 		expect(selected.imageLinks).toEqual(["/tmp/video.mp4"]);
 		expect(JSON.stringify(selected)).not.toContain("private-value");
 		expect(savedDraftPreview(savedDraftContent("private-value", [], [], obfuscator))).not.toContain("private-value");
+		expect(JSON.stringify(t.stash.sidebar())).not.toContain("private-value");
+		expect(JSON.stringify(t.stash.sidebar())).not.toContain("cHJldmlldw==");
 		await t.stash.restore(selected.id);
 		expect(t.editor.pendingImages).toMatchObject([pngImage("cHJldmlldw==")]);
 		expect(t.editor.pendingImageLinks).toEqual(["/tmp/video.mp4"]);
@@ -244,5 +251,99 @@ describe("unsent session draft stash", () => {
 		cancelledLoad.land(pngImage(), undefined, "/tmp/late.png");
 		await cancelled;
 		expect(t.saved()).toEqual([selected]);
+	});
+
+	it("keeps cached previews current across journal additions, atomic rollbacks, replacement tails, and reloads", async () => {
+		const storage = new HeldStorage();
+		const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "cache"), storage);
+		await manager.ensureOnDisk();
+		const t = harness(manager);
+		try {
+			t.editor.setText("durable");
+			await t.stash.shortcut();
+			const original = t.stash.sidebar();
+			for (let i = 0; i < 20; i++) manager.appendCustomEntry("unrelated", { i });
+			await manager.flush();
+			expect(t.stash.sidebar()).toBe(original);
+			for (const inspectRollback of [true, false]) {
+				t.editor.setText("must roll back");
+				const entered = Promise.withResolvers<void>();
+				const release = Promise.withResolvers<void>();
+				storage.pause = { entered, release };
+				const saving = t.stash.shortcut();
+				await entered.promise;
+				expect(t.stash.sidebar().total).toBe(2);
+				storage.failNext = true;
+				release.resolve();
+				await saving;
+				if (inspectRollback) expect(t.stash.sidebar().previews.map(draft => draft.text)).toEqual(["durable"]);
+			}
+			t.editor.setText("replacement tail");
+			await t.stash.shortcut();
+			expect(t.stash.sidebar().previews.map(draft => draft.text)).toEqual(["replacement tail", "durable"]);
+			const file = manager.getSessionFile()!;
+			const reopened = await SessionManager.open(file, undefined, storage, {
+				suppressBreadcrumb: true,
+			});
+			await new DraftStash(reopened).remove(t.saved()[0]!.id);
+			await reopened.close();
+			await manager.setSessionFile(file);
+			expect(t.stash.sidebar().previews.map(draft => draft.text)).toEqual(["durable"]);
+			await manager.newSession();
+			expect(t.stash.sidebar().total).toBe(0);
+			await manager.setSessionFile(file);
+			expect(t.stash.sidebar().previews.map(draft => draft.text)).toEqual(["durable"]);
+		} finally {
+			await manager.close();
+		}
+	});
+
+	it("shares the action menu, masks bounded summaries, and rejects stale or nonlocal sidebar actions", async () => {
+		const t = harness();
+		for (let i = 0; i < 4; i++) {
+			t.editor.setText(`draft ${i}`);
+			await t.stash.shortcut();
+		}
+		const snapshot = t.stash.sidebar();
+		expect(snapshot.total).toBe(4);
+		expect(snapshot.previews.map(draft => draft.text)).toEqual(["draft 3", "draft 2", "draft 1"]);
+		const selected = snapshot.previews[0]!;
+		t.editor.setText("occupied");
+		t.picker.mockResolvedValueOnce("Restore");
+		await t.stash.open(snapshot.sessionId, selected.id);
+		expect(t.picker.mock.calls[0]?.[1]).toMatchObject([{ label: "Restore" }, { label: "Remove" }, "Back"]);
+		expect(t.editor.text()).toBe("draft 3");
+		expect(t.stash.sidebar().total).toBe(5);
+		expect(t.stash.sidebar().previews[0]?.text).toBe("occupied");
+		expect(t.addToHistory).not.toHaveBeenCalled();
+		expect(t.session.prompt).not.toHaveBeenCalled();
+		t.picker.mockResolvedValueOnce("Remove");
+		await t.stash.open(snapshot.sessionId, selected.id);
+		expect(t.stash.sidebar().total).toBe(4);
+		t.picker.mockResolvedValueOnce("Back");
+		await t.stash.open(snapshot.sessionId, snapshot.previews[1]!.id);
+		expect(t.editor.text()).toBe("draft 3");
+		t.picker.mockImplementationOnce(async () => {
+			t.ctx.sessionManager = SessionManager.inMemory();
+			return "Restore";
+		});
+		await t.stash.open(snapshot.sessionId, snapshot.previews[1]!.id);
+		expect(t.editor.text()).toBe("draft 3");
+		t.ctx.sessionManager = t.manager;
+		const owner = t.ctx.sessionManager;
+		t.ctx.sessionManager = SessionManager.inMemory();
+		const calls = t.picker.mock.calls.length;
+		await t.stash.open(snapshot.sessionId, selected.id);
+		expect(t.picker).toHaveBeenCalledTimes(calls);
+		expect(t.stash.sidebar().total).toBe(0);
+		t.ctx.sessionManager = owner;
+		const originalView = t.fn.viewSession;
+		t.fn.viewSession = { ...originalView };
+		await t.stash.open(snapshot.sessionId);
+		expect(t.picker).toHaveBeenCalledTimes(calls);
+		t.fn.viewSession = originalView;
+		Object.defineProperty(t.ctx, "collabGuest", { value: {}, configurable: true });
+		await t.stash.open(snapshot.sessionId);
+		expect(t.picker).toHaveBeenCalledTimes(calls);
 	});
 });

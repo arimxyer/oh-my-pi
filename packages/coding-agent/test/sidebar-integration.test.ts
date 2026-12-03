@@ -123,4 +123,87 @@ describe("fullscreen sidebar integration", () => {
 		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 		expect(cfgTuiSidebar.get(h.mode.settings)).toBe(true);
 	});
+
+	it.each([120, 80])(
+		"updates Stash and returns nested menu focus at %i columns without sending drafts",
+		async columns => {
+			cfgTuiScreen.set(h.mode.settings, "fullscreen");
+			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "ports", "session"]));
+			h.term.resize(columns, 32);
+			await h.mode.init({ suppressWelcomeIntro: true });
+			void h.mode.getUserInput();
+			for (let i = 0; i < 4; i++) await h.mode.handleStashCommand(`save DRAFT ${i}`);
+			h.mode.toggleSidebar(true);
+			await h.term.waitFor(screen => shows(screen, "Stash · 4") && shows(screen, "DRAFT 3"));
+			expect(shows(h.term.screen(), "DRAFT 0")).toBe(false);
+			const source = h.term.frame.sidebar.source.peek()!;
+			expect(source.stash()?.previews.map(draft => draft.text)).toEqual(["DRAFT 3", "DRAFT 2", "DRAFT 1"]);
+			h.mode.composer.setRichText(["protected input"]);
+			h.mode.focusSidebar();
+			h.term.frame.sidebar.selectedSection.set("stash");
+			const sidebarFocus = h.mode.shell.focused();
+			const sidebarSheet = h.mode.shell.overlays.top();
+			h.term.press("v");
+			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
+			expect(h.mode.composer.text()).toBe("protected input");
+			if (columns < 110) expect(h.mode.shell.overlays.top()).not.toBe(sidebarSheet);
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.hookSelector === undefined && h.mode.shell.focused() === sidebarFocus);
+			await h.term.settle();
+
+			const clickDraft = () => {
+				const screen = h.term.screen();
+				const y = screen.findIndex(row => row.includes("DRAFT 3"));
+				expect(y).toBeGreaterThanOrEqual(0);
+				h.term.mouse({ x: screen[y]!.indexOf("DRAFT 3") + 1, y });
+			};
+			clickDraft();
+			await h.term.waitFor(screen => h.mode.hookSelector !== undefined && shows(screen, "Restore"));
+			expect(h.mode.composer.text()).toBe("protected input");
+			h.mode.clearTransientSessionUi({ viewOnly: true });
+			await h.term.waitFor(() => h.mode.hookSelector === undefined && h.mode.shell.focused() === sidebarFocus);
+			await h.term.settle();
+			clickDraft();
+			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
+			h.term.press("enter");
+			await h.term.waitFor(screen => h.mode.composer.text() === "DRAFT 3" && shows(screen, "Stash · 5"));
+			expect(source.stash()?.previews[0]?.text).toBe("protected input");
+			expect(h.mode.shell.focused()).toBe(sidebarFocus);
+			clickDraft();
+			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
+			h.term.press("down");
+			h.term.press("enter");
+			await h.term.waitFor(screen => h.mode.hookSelector === undefined && shows(screen, "Stash · 4"));
+			expect(source.stash()?.previews.map(draft => draft.text)).toEqual(["protected input", "DRAFT 2", "DRAFT 1"]);
+			expect(h.mode.shell.focused()).toBe(sidebarFocus);
+			if (sidebarSheet) expect(h.mode.shell.overlays.top()).toBe(sidebarSheet);
+
+			if (columns === 120) {
+				// The host projection must not disclose local drafts under another session's identity.
+				for (const [key, value] of [
+					["viewSession", { sessionManager: h.session.sessionManager }],
+					["collabGuest", {}],
+				] as const) {
+					const previous = Object.getOwnPropertyDescriptor(h.mode, key);
+					Object.defineProperty(h.mode, key, { configurable: true, value });
+					try {
+						expect(source.stash()).toBeUndefined();
+					} finally {
+						if (previous) Object.defineProperty(h.mode, key, previous);
+						else Reflect.deleteProperty(h.mode, key);
+					}
+				}
+			}
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+			expect(h.mode.shell.overlays.open()).toBe(false);
+			h.term.type(" kept");
+			await h.term.waitFor(() => h.mode.composer.text() === "DRAFT 3 kept");
+			await h.mode.stashDraft();
+			if (columns < 110) h.mode.focusSidebar();
+			await h.term.waitFor(screen => shows(screen, "Stash · 5"));
+			expect(h.mode.composer.text()).toBe("");
+			expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+		},
+	);
 });

@@ -1,6 +1,8 @@
 import { errorMessage } from "@oh-my-pi/pi-utils";
+import { signal } from "@oh-my-pi/pi-tui";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { ExtensionUISelectItem } from "../../extensibility/extensions/types";
 import {
 	assertDraftSecretsAvailable,
 	DraftStash,
@@ -8,8 +10,10 @@ import {
 	sameSavedDraft,
 	savedDraftContent,
 	savedDraftPreview,
+	type SavedDraft,
 } from "../../session/draft-stash";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
+import type { SidebarStash } from "../../ui/sidebar/model";
 import type { InteractiveModeContext } from "../types";
 import { stripDraftPrefix } from "../view-model/prompt/queue-input";
 
@@ -21,14 +25,66 @@ type StashInput = {
 
 type StashContext = Pick<
 	InteractiveModeContext,
-	"composer" | "sessionManager" | "session" | "collabGuest" | "showHookSelector" | "showStatus" | "showWarning"
+	| "composer"
+	| "sessionManager"
+	| "session"
+	| "viewSession"
+	| "collabGuest"
+	| "showHookSelector"
+	| "showStatus"
+	| "showWarning"
 >;
 
 /** Local draft actions have no submission, prompt history, or model-dispatch path. */
 export class StashController {
 	#busy = false;
+	readonly #revision = signal(0);
+	#sidebarDrafts?: readonly SavedDraft[];
+	#sidebar?: SidebarStash;
+	#sidebarStore?: DraftStash;
+	#sidebarManager?: StashContext["sessionManager"];
+	#sidebarAction = false;
+	#actionAbort?: AbortController;
 
 	constructor(private readonly ctx: StashContext) {}
+
+	/** Stop open or queued menus before another view or session takes the input. */
+	cancel(): void {
+		this.#actionAbort?.abort();
+	}
+
+	/** Reuse previews across token, animation, and sidebar clock updates. */
+	sidebar(): SidebarStash {
+		this.#revision();
+		const manager = this.ctx.sessionManager;
+		const sessionId = manager.getSessionId();
+		if (manager !== this.#sidebarManager || !this.#sidebarStore?.isCurrent()) {
+			this.#sidebarManager = manager;
+			this.#sidebarStore = new DraftStash(manager);
+		}
+		const drafts = this.#sidebarStore.list();
+		if (drafts !== this.#sidebarDrafts || this.#sidebar?.sessionId !== sessionId) {
+			this.#sidebarDrafts = drafts;
+			this.#sidebar = {
+				sessionId,
+				total: drafts.length,
+				previews: drafts.slice(0, 3).map(draft => ({ id: draft.id, text: savedDraftPreview(draft) })),
+			};
+		}
+		return this.#sidebar!;
+	}
+
+	/** A sidebar row carries its owner, so an old painted row cannot act on a replacement session. */
+	async open(sessionId: string, id?: string): Promise<void> {
+		await this.#run(
+			async stash => {
+				if (id) await this.#choose(stash, id);
+				else await this.#browse(stash);
+			},
+			undefined,
+			sessionId,
+		);
+	}
 
 	async shortcut(): Promise<void> {
 		await this.#run(async stash => {
@@ -123,7 +179,7 @@ export class StashController {
 				return;
 			}
 			const labels = drafts.map((draft, index) => `${index + 1}. ${savedDraftPreview(draft)}`);
-			const choice = await this.ctx.showHookSelector(
+			const choice = await this.#select(
 				"Saved drafts · this session",
 				drafts.map((draft, index) => ({
 					label: labels[index]!,
@@ -133,21 +189,39 @@ export class StashController {
 			if (choice === undefined || !this.#current(stash)) return;
 			const selected = drafts[labels.indexOf(choice)];
 			if (!selected) return;
-			const action = await this.ctx.showHookSelector(savedDraftPreview(selected), [
-				{ label: "Restore", description: "Keep saved copy; save occupied input first. Never sends." },
-				{ label: "Remove", description: "Remove from the saved list; session history is not erased." },
-				"Back",
-			]);
-			if (action === undefined || !this.#current(stash)) return;
-			if (action === "Restore") {
-				await this.#restore(stash, selected.id);
-				return;
-			}
-			if (action === "Remove") {
-				await stash.remove(selected.id);
-				this.ctx.showStatus("Draft removed from the saved list.");
-			}
+			if ((await this.#choose(stash, selected.id)) === "done") return;
 		}
+	}
+
+	/** Both entry points use the same menu and the same guarded restore/remove paths. */
+	async #choose(stash: DraftStash, id: string): Promise<"back" | "done"> {
+		const selected = stash.list().find(draft => draft.id === id);
+		if (!selected) throw new Error("This saved draft is no longer available. Open /stash again.");
+		const action = await this.#select(savedDraftPreview(selected), [
+			{ label: "Restore", description: "Keep saved copy; save occupied input first. Never sends." },
+			{ label: "Remove", description: "Remove from the saved list; session history is not erased." },
+			"Back",
+		]);
+		if (action === undefined || !this.#current(stash)) return "done";
+		if (action === "Restore") {
+			await this.#restore(stash, selected.id);
+			return "done";
+		}
+		if (action === "Remove") {
+			await stash.remove(selected.id);
+			this.#revision.update(value => value + 1);
+			this.ctx.showStatus("Draft removed from the saved list.");
+		}
+		return "back";
+	}
+
+	#select(title: string, options: ExtensionUISelectItem[]): Promise<string | undefined> {
+		return this.ctx.showHookSelector(
+			title,
+			options,
+			{ signal: this.#actionAbort?.signal },
+			this.#sidebarAction ? { overlay: true } : undefined,
+		);
 	}
 
 	#capture() {
@@ -175,12 +249,25 @@ export class StashController {
 	}
 
 	#current(stash: DraftStash): boolean {
-		return stash.isCurrent() && this.ctx.sessionManager === this.#manager;
+		return (
+			stash.isCurrent() &&
+			this.ctx.sessionManager === this.#manager &&
+			!this.ctx.collabGuest &&
+			!this.#actionAbort?.signal.aborted &&
+			(!this.#sidebarAction || this.ctx.viewSession === this.ctx.session)
+		);
 	}
 
 	#manager?: InteractiveModeContext["sessionManager"];
 
-	async #run(action: (stash: DraftStash) => Promise<void>, failed?: () => void): Promise<void> {
+	async #run(action: (stash: DraftStash) => Promise<void>, failed?: () => void, owner?: string): Promise<void> {
+		if (
+			owner !== undefined &&
+			(owner !== this.ctx.sessionManager.getSessionId() || this.ctx.viewSession !== this.ctx.session)
+		) {
+			this.ctx.showWarning("Saved drafts belong to the local main session. Open its Stash again.");
+			return;
+		}
 		if (this.#busy || this.ctx.collabGuest) {
 			failed?.();
 			this.ctx.showWarning(
@@ -192,6 +279,8 @@ export class StashController {
 		}
 		this.#busy = true;
 		this.#manager = this.ctx.sessionManager;
+		this.#actionAbort = new AbortController();
+		this.#sidebarAction = owner !== undefined;
 		try {
 			await action(new DraftStash(this.#manager));
 		} catch (error) {
@@ -200,6 +289,9 @@ export class StashController {
 		} finally {
 			this.#busy = false;
 			this.#manager = undefined;
+			this.#sidebarAction = false;
+			this.#actionAbort = undefined;
+			this.#revision.update(value => value + 1);
 		}
 	}
 }
