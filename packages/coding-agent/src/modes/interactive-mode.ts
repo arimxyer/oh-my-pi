@@ -7294,7 +7294,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		if (handle.closed || this.viewSession !== session || current.sessionId !== sessionId || current.cwd !== cwd)
 			return;
 		this.#frame.sidebar.ports.set(result);
-		report.set(formatProjectPortsReport(cwd, result, { relativeTo: Date.now(), compact: true }));
+		report.set(formatProjectPortsReport(cwd, result, { relativeTo: Date.now() }));
 	}
 
 	/**
