@@ -125,6 +125,7 @@ export function hotkeyGroups(keybindings: KeybindingsManager): HotkeyGroup[] {
 				{ keys: [act("app.transcript.search")], action: "Find text in the fullscreen transcript" },
 				{ keys: [act("app.transcript.copySelection")], action: "Copy selected fullscreen transcript text" },
 				{ keys: [act("app.sidebar.toggle")], action: "Toggle the project status sidebar" },
+				{ keys: [act("app.sidebar.focus")], action: "Focus the project status sidebar, or return to the input" },
 				{ keys: [act("app.thinking.cycle")], action: "Cycle thinking level" },
 				{ keys: [act("app.model.cycleForward")], action: "Cycle role models (slow/default/smol)" },
 				{ keys: [act("app.model.cycleBackward")], action: "Cycle role models (backward)" },
