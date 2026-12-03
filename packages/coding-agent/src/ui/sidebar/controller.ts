@@ -1,21 +1,23 @@
 import { computed, createRoot, effect, untrack } from "@oh-my-pi/pi-tui";
-import { errorMessage } from "@oh-my-pi/pi-utils";
-import { type ProjectPortsResult, scanProjectPorts } from "../../exec/project-ports";
+import { errorMessage, logger } from "@oh-my-pi/pi-utils";
+import { type ProjectPortsResult, scanProjectPorts, watchProjectServices } from "../../exec/project-ports";
 import type { SidebarModel } from "./model";
 
 /** Owns only refresh lifetimes and a display snapshot; process discovery stays in the shared service. */
 export function followSidebar(
 	model: SidebarModel,
 	scanPorts: (projectDir: string) => Promise<ProjectPortsResult> = scanProjectPorts,
+	watchServices: (projectDir: string, onChange: () => void) => Promise<() => void> = watchProjectServices,
 ): () => void {
 	let generation = 0;
-	let portTimer: NodeJS.Timeout | undefined;
+	let unwatchServices: (() => void) | undefined;
 	let tickTimer: NodeJS.Timeout | undefined;
 	const clear = (): void => {
 		generation++;
-		clearInterval(portTimer);
+		unwatchServices?.();
+		unwatchServices = undefined;
 		clearInterval(tickTimer);
-		portTimer = tickTimer = undefined;
+		tickTimer = undefined;
 	};
 	const dispose = createRoot(dispose => {
 		const projectDir = computed(() => model.source()?.session().cwd);
@@ -41,8 +43,13 @@ export function followSidebar(
 				if (!expanded || !project) return;
 				const own = generation;
 				let scanning = false;
+				let refreshQueued = false;
 				const scan = async (): Promise<void> => {
-					if (scanning) return;
+					if (own !== generation) return;
+					if (scanning) {
+						refreshQueued = true;
+						return;
+					}
 					scanning = true;
 					model.portsPending.set(true);
 					try {
@@ -52,12 +59,23 @@ export function followSidebar(
 						if (own === generation) model.ports.set({ status: "unavailable", reason: errorMessage(error) });
 					} finally {
 						scanning = false;
-						if (own === generation) model.portsPending.set(false);
+						if (own === generation) {
+							model.portsPending.set(false);
+							if (refreshQueued) {
+								refreshQueued = false;
+								void scan();
+							}
+						}
 					}
 				};
 				void scan();
-				portTimer = setInterval(() => void scan(), 15_000);
-				portTimer.unref?.();
+				void watchServices(project, () => void scan()).then(
+					unwatch => {
+						if (own === generation) unwatchServices = unwatch;
+						else unwatch();
+					},
+					error => logger.debug("Cannot watch project services for Ports", { error: errorMessage(error) }),
+				);
 			});
 		});
 		return dispose;

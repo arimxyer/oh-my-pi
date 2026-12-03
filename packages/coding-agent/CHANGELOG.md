@@ -205,6 +205,7 @@
 
 ### Fixed
 
+- Ports scans when opened or requested with `/ports`, and after project managed-service lifecycle changes while open, instead of polling. The sidebar shows the snapshot's age.
 - Keep the original saved draft when a restored-once message changes before sending, including attachment changes. Exact duplicate saves reuse the existing session entry.
 - Restore numbered actions in saved-draft menus.
 - Keep sidebar draft pickers compact above the input, within the conversation lane, and return focus to the sidebar when closed.

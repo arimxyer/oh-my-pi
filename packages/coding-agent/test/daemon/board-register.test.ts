@@ -3,7 +3,7 @@
  * `registerOnBoard` helper, against a real daemon isolated in a temp dir.
  */
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
-import { closeDaemonClient, daemonClient, registerOnBoard } from "../../src/daemon/client";
+import { closeDaemonClient, daemonClient, onDaemonUnit, registerOnBoard } from "../../src/daemon/client";
 import {
 	DAEMON_DIR_ENV,
 	DAEMON_TCP_ENV,
@@ -69,6 +69,35 @@ function unitEvent(key: string, removed: boolean) {
 }
 
 describe.skipIf(process.platform === "win32")("daemon board registrations", () => {
+	it("binds passive unit observers when the shared client connects and removes disposed observers", async () => {
+		const { daemon: d, conn, pid } = await startDaemon();
+		const events: DaemonUnitEvent[] = [];
+		const stop = onDaemonUnit(event => events.push(event));
+		const cancelled: DaemonUnitEvent[] = [];
+		onDaemonUnit(event => cancelled.push(event))();
+		try {
+			await useSharedClient(d);
+			const shared = await daemonClient();
+			await shared.request({ op: "watch" });
+			const { unit } = await conn.request({
+				op: "register",
+				kind: "external",
+				scope: SCOPE,
+				key: "observed",
+				label: "observed",
+				pid,
+			});
+			await until(() => events.find(event => event.unit.id === unit.id), "passive observer sees the unit");
+			expect(cancelled).toEqual([]);
+			stop();
+			await conn.request({ op: "unregister", unit: unit.id });
+			await shared.request({ op: "ping" });
+			expect(events.some(event => event.removed)).toBe(false);
+		} finally {
+			stop();
+		}
+	});
+
 	it("lists a registered process unsupervised and removes it on unregister", async () => {
 		const { conn, pid } = await startDaemon();
 		const registration = { kind: "external", scope: SCOPE, key: "js-eval:1", label: "js eval" } as const;
