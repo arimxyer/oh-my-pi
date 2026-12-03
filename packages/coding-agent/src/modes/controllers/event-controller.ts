@@ -735,6 +735,7 @@ export class EventController {
 		if (replies.length <= shown.length) return;
 		for (const text of replies.slice(shown.length)) {
 			const view = this.ctx.presentAssistant(replyDisplayMessage(text));
+			this.ctx.noteActivity(view.block);
 			view.finalized.set(true);
 			shown.push(view);
 		}
@@ -821,7 +822,10 @@ export class EventController {
 	}
 
 	#getReadGroup(): PendingTool {
-		if (!this.#lastReadGroup) this.#lastReadGroup = this.ctx.presentReadGroup();
+		if (!this.#lastReadGroup) {
+			this.#lastReadGroup = this.ctx.presentReadGroup();
+			this.ctx.noteActivity(this.#lastReadGroup.block);
+		}
 		return this.#lastReadGroup;
 	}
 
@@ -1058,6 +1062,7 @@ export class EventController {
 			contentOffset,
 			before: this.#blockAfter(this.#toolTimelineComponents.get(toolCallId)?.block),
 		});
+		this.ctx.noteActivity(view.block);
 		batch(() => {
 			view.transient.set(opts?.transient === true);
 			view.message.set(segment);
@@ -1077,6 +1082,7 @@ export class EventController {
 			// The making message's time, as a resume replays it; a call executing before its message streams uses now.
 			...(this.ctx.streamingMessage ? { timestamp: this.ctx.streamingMessage.timestamp } : {}),
 		});
+		this.ctx.noteActivity(card.block);
 		this.#trackPreview(toolCallId, name, tool);
 		this.#applyPendingStreamPreview(toolCallId, card);
 		this.ctx.pendingTools.set(toolCallId, card);
@@ -1293,6 +1299,7 @@ export class EventController {
 	 * session's transcript and must not bleed into the new one.
 	 */
 	resetTranscriptAnchors(): void {
+		this.ctx.noteActivity();
 		if (this.#messageUpdateTimer) {
 			clearTimeout(this.#messageUpdateTimer);
 			this.#messageUpdateTimer = undefined;
@@ -1422,6 +1429,7 @@ export class EventController {
 	}
 
 	async #handleAgentStart(_event: Extract<AgentSessionEvent, { type: "agent_start" }>): Promise<void> {
+		this.ctx.noteActivity();
 		// A loop started before the interrupt landed; that abort ends this loop
 		// as a plain user interrupt.
 		this.#stoppedWaiting = false;
@@ -1529,7 +1537,10 @@ export class EventController {
 				// a toast, stands in for the delivery, which draws no task job natively.
 				if (!this.ctx.drawsFleetReceipts()) this.ctx.showStatus(taskJobToast);
 			} else {
-				this.ctx.addMessageToChat(event.message);
+				const blocks = this.ctx.addMessageToChat(event.message);
+				if (this.ctx.viewSession.runStartedAt !== undefined) {
+					for (const block of blocks) this.ctx.noteActivity(block);
+				}
 			}
 			// Queued custom-message chips are derived from the agent queue; refresh the
 			// pending bar when the queued custom is consumed so the chip disappears
@@ -1621,6 +1632,7 @@ export class EventController {
 			this.#lastVisibleBlockCount = 0;
 			this.#streamedToolCallIdByIndex.clear();
 			const view = this.ctx.presentAssistant();
+			this.ctx.noteActivity(view.block);
 			this.ctx.streaming = view;
 			this.ctx.streamingMessage = event.message;
 			const timeline = splitAssistantMessageToolTimeline(event.message);
@@ -1860,6 +1872,7 @@ export class EventController {
 		const generation = this.#dispatchGeneration;
 		const streaming = this.ctx.streaming;
 		if (streaming) {
+			this.ctx.noteActivity(streaming.block);
 			// Rendered replies read the effective visibility reactively; the reveal caches it.
 			if (this.ctx.noteDisplayableThinkingContent(message)) this.#streamingReveal.resyncVisibility();
 			this.ctx.streamingMessage = message;
@@ -2315,6 +2328,7 @@ export class EventController {
 			const component =
 				this.ctx.pendingTools.get(event.toolCallId) ?? this.#toolTimelineComponents.get(event.toolCallId);
 			if (component) {
+				this.ctx.noteActivity(component.block);
 				component.updateArgs(renderArgsWithIntent(event.args, event.intent), event.toolCallId);
 				component.setArgsComplete(event.toolCallId);
 				component.setExecutionStarted(event.toolCallId);
@@ -2333,6 +2347,7 @@ export class EventController {
 		if (component) {
 			const parked = this.#backgroundCallIds.has(event.toolCallId);
 			const viewportOnly = parked && followsViewportOnly(event.toolName, this.ctx.shell.native());
+			if (!parked && this.ctx.viewSession.runStartedAt !== undefined) this.ctx.noteActivity(component.block);
 			if (viewportOnly && this.ctx.shell.transcript.contentInHistory(component.block)) {
 				// Its content is in scrollback: later frames would rewrite rows history already holds.
 				component.seal();
@@ -2594,6 +2609,7 @@ export class EventController {
 	}
 
 	async #handleAgentEnd(event: Extract<AgentSessionEvent, { type: "agent_end" }>): Promise<void> {
+		this.ctx.noteActivity();
 		const stoppedWaiting = this.#stoppedWaiting;
 		this.#stoppedWaiting = false;
 		const view = this.ctx.viewSession;

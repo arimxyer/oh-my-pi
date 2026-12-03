@@ -319,6 +319,7 @@ import {
 	cfgDisplayAdvisorCollapsedLines,
 	cfgDisplayCacheMissMarker,
 	cfgDisplayCollapseCompacted,
+	cfgDisplayFollowActiveActivity,
 	cfgDisplayPinnedAgents,
 	cfgDisplayShellVisualization,
 	cfgDisplayShowTokenUsage,
@@ -529,6 +530,7 @@ const cfgLiveUiSettings = combine({
 	"compaction.enabled": cfgCompactionEnabled,
 	"compaction.methodOrder": cfgCompactionMethodOrder,
 	"display.toolActivity": cfgDisplayToolActivity,
+	"display.followActiveActivity": cfgDisplayFollowActiveActivity,
 	"display.shellVisualization": cfgDisplayShellVisualization,
 	"terminal.showImages": cfgTerminalShowImages,
 	"terminal.programStatus": cfgTerminalProgramStatus,
@@ -800,6 +802,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	readonly #display: DisplayFlags = {
 		toolOutputExpanded: signal(false),
 		toolActivity: signal<ToolActivityMode>("detailed"),
+		followActiveActivity: signal(false),
 		hideThinking: signal(false),
 		proseOnlyThinking: signal(true),
 		expandThinkingBlocks: signal(false),
@@ -1554,6 +1557,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	clearTransientSessionUi(options?: { viewOnly?: boolean }): void {
 		this.#hideSessionInfo();
 		this.#working.clear();
+		this.#presenter.noteActivity();
 		this.#presenter.clearPendingExecRuns();
 		this.hud.queue.groups.set([]);
 		this.#clearJudgmentBatchProgress();
@@ -1810,6 +1814,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.hud.queue.onEdit = () => this.handleDequeue();
 
 		this.#display.toolActivity.set(cfgDisplayToolActivity.get(settings));
+		this.#display.followActiveActivity.set(cfgDisplayFollowActiveActivity.get(settings));
 		this.#display.proseOnlyThinking.set(cfgProseOnlyThinking.get(settings));
 		this.#display.expandThinkingBlocks.set(cfgExpandThinkingBlocks.get(settings));
 		this.#syncTranscriptDisplaySettings();
@@ -3595,6 +3600,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.toolActivity = toolActivity;
 			// A new mode starts folded: Ctrl+O left on would draw every concise row as its full card.
 			this.toolOutputExpanded = false;
+			resetDisplay = true;
+		}
+		if (any("display.followActiveActivity")) {
+			this.#display.followActiveActivity.set(cfgDisplayFollowActiveActivity.get(this.settings));
 			resetDisplay = true;
 		}
 		if (any("terminal.showImages", "display.shellVisualization")) this.#syncTranscriptDisplaySettings();
@@ -6568,6 +6577,10 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	presentAssistant(message?: AssistantMessage, options?: PresentAssistantOptions): AssistantView {
 		return this.#presenter.presentAssistant(message, options);
+	}
+
+	noteActivity(block?: TranscriptBlock): void {
+		this.#presenter.noteActivity(block);
 	}
 
 	presentUsage(props: UsageRowProps): TranscriptBlock {
