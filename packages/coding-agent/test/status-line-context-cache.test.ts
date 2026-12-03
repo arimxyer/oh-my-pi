@@ -99,11 +99,13 @@ describe("status line context usage", () => {
 			await flushStatus();
 		};
 		line.facts();
+		const identity = line.identity();
 		readName.mockClear();
 		tokens = 200;
 		emit("message_update");
 		await delta();
 		expect(line.facts()).toMatchObject({ context: { tokens }, promptCache: { nextTokens: tokens } });
+		expect(line.identity()).toBe(identity);
 		expect(readName).not.toHaveBeenCalled();
 		expect(boundaries).toHaveBeenCalledTimes(1);
 
@@ -111,11 +113,13 @@ describe("status line context usage", () => {
 		await delta();
 		expect(line.facts().context.window).toBe(window);
 		expect(boundaries).toHaveBeenCalledTimes(2);
+		expect(line.identity()).toBe(identity);
 
 		emit("message_end");
 		await flushStatus();
 		expect(line.facts().sessionName).toBe("live session");
 		expect(readName).toHaveBeenCalled();
+		expect(line.identity()).toBe(identity);
 	});
 
 	it("matches a full repaint throughout a stream without publishing unchanged facts", async () => {

@@ -4,6 +4,8 @@ import { signal } from "@oh-my-pi/pi-tui";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../src/config/keybindings/keybindings";
+import { actionKey } from "../../../src/ui/keys/hints";
 import { SubagentHudModel, TodoHudModel } from "../../../src/ui/dock";
 import { SidebarModel, type SidebarSource } from "../../../src/ui/sidebar/model";
 import { Sidebar } from "../../../src/ui/sidebar/view";
@@ -11,26 +13,13 @@ import { followSidebar } from "../../../src/ui/sidebar/controller";
 import type { StatusFacts } from "../../../src/ui/status/facts";
 import type { ProjectPortsResult } from "../../../src/exec/project-ports";
 
-function facts(cwd = "/project", sessionId = "one"): StatusFacts {
-	return {
-		cwd,
-		sessionId,
-		now: 0,
-		subagents: 0,
-		jobs: 0,
-		activeMs: 0,
-		hooks: [],
-		usingSubscription: false,
-		autoCompact: false,
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, premiumRequests: 0, cost: 1.25 },
-		context: { tokens: 80, window: 100, percent: 80 },
-		model: { id: "test-model", thinking: false },
-	};
+function facts(cwd = "/project", sessionId = "one"): Pick<StatusFacts, "cwd" | "sessionId"> {
+	return { cwd, sessionId };
 }
 
 function source(value = signal(facts())): SidebarSource {
 	return {
-		facts: value,
+		session: value,
 		preset: () => "custom",
 		agents: () => [],
 		jobs: () => ({ running: [], recent: [] }),
@@ -79,6 +68,13 @@ describe("session sidebar", () => {
 			expect(term.rows().every(row => visibleWidth(row) <= 36)).toBe(true);
 			expect(todo.compact()).toBe(true);
 			expect(todo.hidden()).toBe(false);
+			expect(model.geometry.rows).toBeLessThan(30);
+			expect(term.screen().at(-1)).toContain("return to input");
+			model.collapsed.set(new Set(["session", "jobs", "ports"]));
+			todo.collapsed.set(true);
+			term.render();
+			expect(model.geometry.maxOffset).toBe(0);
+			expect(term.screen().at(-1)).toContain("return to input");
 		} finally {
 			term.dispose();
 		}
@@ -128,9 +124,12 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("scrolls independently and opens the existing job detail action after clipping", () => {
+	test("scrolls independently and opens job details from wrapped continuation rows", () => {
 		const model = new SidebarModel();
 		const opened: string[] = [];
+		const command = `${"long-command/".repeat(5)}終端`;
+		const rows = signal(20);
+		let closed = 0;
 		model.collapsed.set(new Set(["session", "ports"]));
 		model.source.set({
 			...source(),
@@ -142,7 +141,7 @@ describe("session sidebar", () => {
 					id: `job${i}`,
 					type: "bash",
 					status: "running" as const,
-					label: `COMMAND${i}`,
+					label: `COMMAND${i} ${command}`,
 					startTime: Date.now(),
 				})),
 				recent: [],
@@ -155,34 +154,160 @@ describe("session sidebar", () => {
 						model={model}
 						todo={new TodoHudModel()}
 						subagents={new SubagentHudModel()}
-						rows={() => 12}
-						onEscape={() => {}}
+						rows={rows}
+						onEscape={() => closed++}
 					/>
 				),
 			}),
 			{
 				columns: 36,
-				rows: 12,
+				rows: rows(),
 				theme: loadThemeSync("dark"),
 			},
 		);
 		try {
 			const before = term.screen().join("\n");
+			const footer = term.screen().slice(model.geometry.rows);
+			expect(model.geometry.rows).toBeLessThan(rows());
+			expect(footer.at(-1)).toContain("close sidebar");
 			term.mouse({ row: 5, col: 5, button: "wheel-down", action: "press", mods: [] });
 			expect(model.offset()).toBeGreaterThan(0);
 			expect(term.screen().join("\n")).not.toBe(before);
-			const row = term.screen().findIndex(text => /COMMAND\d+/.test(text));
+			expect(term.screen().slice(model.geometry.rows)).toEqual(footer);
+			term.focus(term.surface.main()[0]!);
+			model.offset.set(0);
+			term.press("pageDown");
+			expect(model.offset()).toBe(model.geometry.rows - 1);
+			expect(term.screen().slice(model.geometry.rows)).toEqual(footer);
+			model.offset.set(0);
+			term.render();
+			const row = term.screen().findIndex(text => text.includes("COMMAND0"));
 			expect(row).toBeGreaterThanOrEqual(0);
-			const id = `job${term.screen()[row]!.match(/COMMAND(\d+)/)![1]}`;
-			term.mouse({ row, col: 4, button: "left", action: "press", mods: [] });
-			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
-			expect(opened).toEqual([id]);
+			expect(term.screen()[row + 1]).toContain("long-command");
+			expect(term.screen()[row + 1]).not.toContain("COMMAND0");
+			expect(term.screen().join("").replace(/\s/g, "")).toContain(command);
+			expect(term.rows().every(text => visibleWidth(text) <= 36)).toBe(true);
+			term.mouse({ row: row + 1, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: row + 1, col: 4, button: "left", action: "release", mods: [] });
+			expect(opened).toEqual(["job0"]);
+			rows.set(14);
+			term.resize(24, rows());
+			term.press("end");
+			expect(model.offset()).toBe(model.geometry.maxOffset);
+			expect(model.geometry.rows).toBeLessThan(rows());
+			expect(term.screen().at(-1)).toContain("close sidebar");
+			expect(term.screen()[model.geometry.rows]?.trim()).toBe("");
+			const closeRow = term.screen().findIndex(text => text.includes("close sidebar"));
+			term.mouse({ row: closeRow, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: closeRow, col: 4, button: "left", action: "release", mods: [] });
+			expect(closed).toBe(1);
 		} finally {
 			term.dispose();
 		}
 	});
 
-	test("does not rescan token updates and discards replies after project, session, or visibility changes", async () => {
+	test("keeps remapped footer actions reachable, including wrapped click regions", () => {
+		const original = getKeybindings();
+		setKeybindings(
+			KeybindingsManager.inMemory({
+				"app.sidebar.toggle": "f8",
+				"tui.select.cancel": "ctrl+g",
+				"tui.select.confirm": "f9",
+				"tui.select.pageDown": "ctrl+d",
+				"tui.select.pageUp": "ctrl+u",
+			}),
+		);
+		const model = new SidebarModel();
+		let toggled = 0;
+		let closed = 0;
+		model.source.set({ ...source(), toggleSidebar: () => toggled++ });
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={new SubagentHudModel()}
+						rows={() => 24}
+						lane
+						onEscape={() => closed++}
+					/>
+				),
+			}),
+			{ columns: 14, rows: 24, theme: loadThemeSync("dark") },
+		);
+		try {
+			term.focus(term.surface.main()[0]!);
+			const footer = term.screen().slice(model.geometry.rows).join("\n");
+			expect(footer).toContain(actionKey("app.sidebar.toggle"));
+			expect(footer).toContain(actionKey("tui.select.cancel"));
+			expect(footer).toContain(actionKey("tui.select.confirm"));
+			const continuation = term.screen().findIndex(text => text.includes("input"));
+			expect(continuation).toBeGreaterThan(model.geometry.rows);
+			term.mouse({ row: continuation, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: continuation, col: 4, button: "left", action: "release", mods: [] });
+			expect(closed).toBe(1);
+			term.press("ctrl+g");
+			expect(closed).toBe(2);
+			term.press("f8");
+			expect(toggled).toBe(1);
+			term.press("f9");
+			expect(model.collapsed().has("session")).toBe(true);
+			expect(model.geometry.maxOffset).toBeGreaterThan(0);
+			term.press("ctrl+d");
+			expect(model.offset()).toBe(Math.min(model.geometry.maxOffset, model.geometry.rows - 1));
+		} finally {
+			term.dispose();
+			setKeybindings(original);
+		}
+	});
+
+	test("preserves content space when an unbound footer cannot fit a tiny viewport", () => {
+		const original = getKeybindings();
+		setKeybindings(KeybindingsManager.inMemory({ "app.sidebar.toggle": [], "tui.select.cancel": [] }));
+		const model = new SidebarModel();
+		model.source.set(source());
+		const rows = signal(24);
+		let closed = 0;
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={new SubagentHudModel()}
+						rows={rows}
+						onEscape={() => closed++}
+					/>
+				),
+			}),
+			{ columns: 36, rows: rows(), theme: loadThemeSync("dark") },
+		);
+		try {
+			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("/sidebar");
+			term.focus(term.surface.main()[0]!);
+			term.press("escape");
+			expect(closed).toBe(0);
+			for (const height of [4, 2, 1, 0]) {
+				rows.set(height);
+				term.resize(2, Math.max(1, height));
+				expect(model.geometry.rows).toBeGreaterThanOrEqual(Math.ceil(height / 2));
+				expect(model.geometry.rows).toBeLessThanOrEqual(height);
+				expect(model.geometry.maxOffset).toBeGreaterThanOrEqual(0);
+				expect(term.rows().every(row => visibleWidth(row) <= 2)).toBe(true);
+				if (height === 2) {
+					term.mouse({ row: 1, col: 1, button: "left", action: "press", mods: [] });
+					term.mouse({ row: 1, col: 1, button: "left", action: "release", mods: [] });
+					expect(closed).toBe(1);
+				}
+			}
+		} finally {
+			term.dispose();
+			setKeybindings(original);
+		}
+	});
+
+	test("does not rescan display updates and discards replies after project, session, or visibility changes", async () => {
 		const model = new SidebarModel();
 		const value = signal(facts());
 		model.source.set(source(value));
@@ -202,7 +327,7 @@ describe("session sidebar", () => {
 			expect(requests).toHaveLength(0);
 			model.visible.set(true);
 			expect(requests.map(request => request.cwd)).toEqual(["/project"]);
-			value.set({ ...value.peek(), context: { ...value.peek().context, tokens: 99 } });
+			model.revision.set(model.revision.peek() + 1);
 			expect(requests).toHaveLength(1);
 			value.set(facts("/other"));
 			expect(requests.map(request => request.cwd)).toEqual(["/project", "/other"]);
@@ -212,17 +337,23 @@ describe("session sidebar", () => {
 			requests[1]!.resolve(result);
 			await Promise.resolve();
 			expect(model.ports()).toBe(result);
+			model.visible.set(false);
+			expect(model.ports()).toBe(result);
+			expect(model.portsPending()).toBe(false);
+			model.visible.set(true);
+			expect(requests).toHaveLength(3);
 			value.set(facts("/other", "two"));
 			expect(model.ports()).toBeUndefined();
-			expect(requests).toHaveLength(3);
+			expect(requests).toHaveLength(4);
 			model.visible.set(false);
 			requests[2]!.resolve(result);
+			requests[3]!.resolve(result);
 			await Promise.resolve();
 			expect(model.ports()).toBeUndefined();
 			expect(model.portsPending()).toBe(false);
 			model.collapsed.set(new Set(["ports"]));
 			model.visible.set(true);
-			expect(requests).toHaveLength(3);
+			expect(requests).toHaveLength(4);
 		} finally {
 			stop();
 		}
