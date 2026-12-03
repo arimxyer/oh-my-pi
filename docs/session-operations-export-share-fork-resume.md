@@ -43,13 +43,18 @@ This document describes operator-visible behavior for session export, sharing, c
 Configure the shortcut with `app.message.stash` in `keybindings.json`.
 
 `/stash` or `/stash list` opens the same picker. `/stash save <draft>` saves the supplied draft without sending it.
+Saving an exact duplicate reuses its existing saved entry in this session; the shortcut still clears the input.
+Different text, RichText chips, or attachments remain separate drafts.
 Select a draft, then select **Restore once**, **Restore and keep**, **Remove**, or **Back**.
 Both restore actions save occupied input first. Neither action sends or appends the restored draft.
 **Restore and keep** keeps the saved copy after sending.
-**Restore once** removes only that saved copy when OMP accepts the restored message for sending.
+**Restore once** removes only that saved copy when OMP accepts an unchanged restored message for sending.
+The submitted text, RichText chips, attachments, and attachment links must match the saved draft exactly.
+If you edit or wholly replace the draft, sending it keeps the original saved copy.
 Queue admission, cancellation, and preflight failure keep the copy. A later provider error does not undo an accepted send.
 For split queued drafts, every part must reach the agent before OMP removes the copy.
-Ordinary edits keep this behavior. Replacing, recalling, or saving the input again cancels its restore-once tracking.
+OMP checks the submitted draft, not newer input typed while it waits in the queue.
+Replacing, recalling, or saving the input again cancels its restore-once tracking.
 Changing the session or viewed agent also cancels tracking. Restore once again to arm removal for a later attempt.
 Input-hook replacement or local commands do not remove the saved copy.
 If removal cannot persist, OMP warns and keeps the saved copy without failing the accepted message.
