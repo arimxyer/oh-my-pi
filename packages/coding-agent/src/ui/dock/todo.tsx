@@ -16,7 +16,7 @@
  *   {@link TodoChecklist}, a `checklist` HUD pill holding the whole plan, or
  *   on a host without `checklist` {@link TodoHud}'s tree with a progress bar.
  */
-import { type Accessor, computed, type JSXNode, nativeRendering, signal } from "@oh-my-pi/pi-tui";
+import { type Accessor, computed, type JSXNode, signal } from "@oh-my-pi/pi-tui";
 import type { TspChecklistItem, TspChecklistPhase, TspSpan, TspTreeNode } from "@oh-my-pi/pi-wire";
 import {
 	formatPhaseDisplayName,
@@ -232,11 +232,7 @@ export function todoChecklistPhases(view: TodoWindow): TspChecklistPhase[] {
  * (what a host without `checklist` shows natively); the terminal draws it on
  * its spine.
  */
-export function TodoHud(props: {
-	readonly model: TodoHudModel;
-	readonly compact?: boolean;
-	readonly foldable?: boolean;
-}): JSXNode {
+export function TodoHud(props: { readonly model: TodoHudModel; readonly presentation?: "sidebar" }): JSXNode {
 	const model = props.model;
 	return () => {
 		const view = model.window();
@@ -245,27 +241,18 @@ export function TodoHud(props: {
 			<col
 				key="todo"
 				role="omp.hud.todo"
-				term={{ todo: model, compact: props.compact }}
+				term={{ todo: model, presentation: props.presentation }}
 				onAction={act => {
 					if (act === "todo.collapse") model.collapsed.set(!model.collapsed());
 				}}
 			>
-				<row gap="sm" align="center" actions={props.foldable ? { click: "todo.collapse" } : undefined}>
-					<text
-						spans={() => [
-							{
-								t: `${props.foldable && nativeRendering() ? `${model.collapsed() ? "▸" : "▾"} ` : ""}TODO`,
-								s: "accent strong",
-							},
-						]}
-					/>
-					<progress value={view.closed / view.total} label={`${view.closed}/${view.total}`} />
-				</row>
-				{() =>
-					props.foldable && nativeRendering() && model.collapsed() ? undefined : (
-						<tree nodes={todoTreeNodes(view)} />
-					)
-				}
+				{props.presentation !== "sidebar" && (
+					<row gap="sm" align="center">
+						<text spans={[{ t: "TODO", s: "accent strong" }]} />
+						<progress value={view.closed / view.total} label={`${view.closed}/${view.total}`} />
+					</row>
+				)}
+				<tree nodes={todoTreeNodes(view)} />
 			</col>
 		);
 	};
