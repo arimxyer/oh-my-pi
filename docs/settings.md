@@ -1076,7 +1076,7 @@ tui:
 
 #### Status sidebar
 
-Use `/sidebar on` to show todos, agents, background jobs, project ports, and session information beside the conversation.
+Use `/sidebar on` to show todos, agents, background jobs, saved drafts, project ports, and session information beside the conversation.
 The side lane appears in fullscreen terminals with at least 110 columns.
 Todos and subagents move out of the bottom dock while the side lane is visible.
 Use `/sidebar off` to restore the compact dock.
@@ -1093,6 +1093,9 @@ The bottom row shows the configured focus and hide bindings while content scroll
 `/sidebar focus` always focuses it. While it has focus, navigation hints appear above the bottom row.
 Section headings collapse or expand their contents.
 Selecting an agent or job opens its existing detail view.
+Stash shows the saved-draft count and up to three newest masked previews. Select a preview to open Restore/Remove/Back, not send it.
+Select **View all** for the existing `/stash` picker. With Stash selected by Tab, press `v` to open it.
+The section updates after draft changes. While viewing a subagent or shared guest session, local main-session drafts are unavailable.
 On narrow or inline terminals, `/sidebar on` and `/sidebar focus` open a temporary panel instead.
 Tern keeps its existing native layout.
 
