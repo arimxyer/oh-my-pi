@@ -208,6 +208,9 @@ export interface StatusFacts {
 	readonly hooks: readonly string[];
 }
 
+/** Which session a view shows: its project, id and title; apart from the snapshot's per-tick facts. */
+export type SessionIdentity = Pick<StatusFacts, "cwd" | "sessionId" | "sessionName">;
+
 /**
  * Where the composer puts the standalone bar: `full` carries both groups on
  * the bottom row, `left` only the left group (the right one lives in the
