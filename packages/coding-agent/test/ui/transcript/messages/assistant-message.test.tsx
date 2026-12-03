@@ -14,7 +14,7 @@ import type { AssistantThinkingRenderer } from "../../../../src/extensibility/ex
 import { LIVE_DELEGATION_MESSAGE_TYPE } from "../../../../src/session/transcript/messages";
 import { Transcript } from "../../../../src/ui/shell/transcript";
 import { figureWorkSettled } from "../../../../src/ui/transcript/figures/svg";
-import { AssistantMessageBlock } from "../../../../src/ui/transcript/messages/assistant-message";
+import { AssistantMessageBlock, thinkingTail } from "../../../../src/ui/transcript/messages/assistant-message";
 import { CustomMessageBlock } from "../../../../src/ui/transcript/messages/frame";
 import { nativeShell } from "../../../helpers/native-shell";
 import { KITTY, single } from "./harness";
@@ -465,6 +465,33 @@ test("a leading assistant image keeps all its rows while encoding and after draw
 	const { rows } = view.frame();
 	expect(rows).toHaveLength(3);
 	expect(rows[2]).toMatch(/\x1b7\x1b\[2A\x1bP[\d;]*q/);
+});
+
+test("the live thinking tail honors completed timing without changing content boundaries", () => {
+	const live: Content = { type: "thinking", thinking: "Compare harmless colors." };
+	const tool: Content = { type: "toolCall", id: "read-1", name: "read", arguments: {} };
+	for (const timing of [
+		{ duration: 0 },
+		{ duration: 2400 },
+		{ thinkingTiming: { startedAt: 0, durationMs: 0 } },
+		{ thinkingTiming: { startedAt: 0, durationMs: 2400 } },
+		{ duration: 0, thinkingTiming: { startedAt: 0 } },
+	]) {
+		const done: Content = { ...live, ...timing };
+		expect(thinkingTail(assistant([done], 0))).toBeUndefined();
+		expect(thinkingTail(assistant([live, done], 0))).toBeUndefined();
+		expect(thinkingTail(assistant([done, live], 0))).toBe(1);
+	}
+	expect(thinkingTail(assistant([live], 0))).toBe(0);
+	expect(thinkingTail(assistant([{ ...live, thinkingTiming: { startedAt: 0 } }], 0))).toBe(0);
+	for (const placeholder of ["", " ", "...", "…"]) {
+		expect(thinkingTail(assistant([live, { type: "thinking", thinking: placeholder }], 0))).toBe(0);
+		expect(thinkingTail(assistant([live, { type: "text", text: placeholder }], 0))).toBe(0);
+	}
+	expect(thinkingTail(assistant([{ type: "text", text: "A visible reply." }, live], 0))).toBe(1);
+	expect(thinkingTail(assistant([live, { type: "text", text: "A visible reply." }], 0))).toBeUndefined();
+	expect(thinkingTail(assistant([tool, live], 0))).toBeUndefined();
+	expect(thinkingTail(assistant([live, tool], 0))).toBeUndefined();
 });
 
 describe("merged thinking sections", () => {
