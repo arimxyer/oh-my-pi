@@ -7,6 +7,7 @@ import { driverImages } from "@oh-my-pi/pi-tui/term/backend";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import type { RichTextTermChip } from "../../../../src/atoms";
 import { SecretObfuscator } from "../../../../src/secrets/obfuscator";
 import { SILENT_ABORT_MARKER, USER_INTERRUPT_LABEL } from "../../../../src/session/messages";
 import type { AssistantThinkingRenderer } from "../../../../src/extensibility/extensions/render-types";
@@ -497,6 +498,72 @@ describe("merged thinking sections", () => {
 		);
 		expect(sections(other)).toHaveLength(1);
 		expect(paint(other)).toContainEqual(expect.stringMatching(/▸.*Thought for 4s/));
+	});
+
+	test("masks merged thoughts and their streamed token tails in terminal, native and extension views", async () => {
+		const secret = "never-show-merged-thinking-secret";
+		const obfuscator = new SecretObfuscator([], "K".repeat(43));
+		const named = obfuscator.registerNamedSecret("deploy-token", secret);
+		const unknown = "$$C2FFEE$$";
+		const message = signal(assistant([], 0));
+		const extensionTexts: string[] = [];
+		const renderer: AssistantThinkingRenderer = context => {
+			extensionTexts.push(context.text);
+			return undefined;
+		};
+		const model = {
+			message,
+			transient: true,
+			expandThinking: true,
+			obfuscator: () => obfuscator,
+			thinkingRenderers: [renderer],
+		};
+		const ui = await nativeShell();
+		await using _ = ui;
+		ui.shell.transcript.append(() => <AssistantMessageBlock model={model} />);
+		const terminal = single(<AssistantMessageBlock model={model} />);
+
+		// Include both an unfinished payload and the first closing delimiter, then finish the unknown token.
+		for (const tail of [named.slice(0, -2), named.slice(0, -1), "$$D15C0", "$$D15C0$", "$$D15C0$$"]) {
+			extensionTexts.length = 0;
+			message.set(
+				assistant(
+					[timed(`Before ${named}.`, 1000), { type: "thinking", thinking: `After ${unknown}. Pending ${tail}` }],
+					0,
+				),
+			);
+			const native = ui.node("md", "body").p;
+			const merged = sections(terminal);
+			expect(merged).toHaveLength(1);
+			const body = merged[0]!.children().find((child): child is UiNode<"md"> => child.kind === "md")!;
+			const terminalProps = body.props();
+			// UiNode's wire props type omits the terminal-only metadata retained by JSX.
+			const terminalView = terminalProps as typeof terminalProps & {
+				term?: { chips?: readonly RichTextTermChip[] };
+			};
+			const rows = paint(terminal).join("\n");
+
+			// A safe named chip must survive masking, not just an empty or hidden section.
+			for (const text of [native.text, terminalProps.text, rows]) {
+				expect(text).toContain("Before");
+				expect(text).toContain("After");
+				expect(text).toContain("#deploy-token");
+			}
+			expect(native.marks).toEqual(
+				expect.arrayContaining([expect.objectContaining({ t: expect.stringContaining("#deploy-token") })]),
+			);
+			expect(terminalView.term?.chips).toEqual(
+				expect.arrayContaining([expect.objectContaining({ t: expect.stringContaining("#deploy-token") })]),
+			);
+			expect(extensionTexts).toEqual(
+				expect.arrayContaining([expect.stringContaining("#deploy-token"), expect.stringContaining("After")]),
+			);
+			for (const projection of [JSON.stringify(native), JSON.stringify(terminalProps), rows, ...extensionTexts]) {
+				for (const privateText of [secret, named.slice(2, -2), "C2FFEE", "D15C0"]) {
+					expect(projection).not.toContain(privateText);
+				}
+			}
+		}
 	});
 
 	test("retains original extension content and thinking indices after merging", () => {

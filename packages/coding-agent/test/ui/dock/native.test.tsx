@@ -145,9 +145,7 @@ describe("queued messages", () => {
 		c: fixture.c?.map(item => ({
 			...item,
 			c: item.c?.map(child =>
-				child.key === "edit"
-					? { ...child, p: { ...child.p, title: `Edit  ${formatTooltipKey(key)}` } }
-					: child,
+				child.key === "edit" ? { ...child, p: { ...child.p, title: `Edit  ${formatTooltipKey(key)}` } } : child,
 			),
 		})),
 	});

@@ -700,6 +700,31 @@
 - Tool approvals answered in an ACP client are now saved in the session file like terminal approvals, so `omp stats` and session observers can see them and tell when a session is waiting on the client's permission dialog
 - Pasting a file name or readable slug such as `PrayStation_POEM_6_DOME_v2.mp4` no longer triggers "Secret detected (High-entropy token)" ([#21586](https://github.com/can1357/oh-my-pi/issues/21586))
 - A project's `AGENTS.md` or `CLAUDE.md` now loads when the repository root (or the working directory, outside a repository) has a name starting with `.`, such as a dotfiles repository cloned to `~/.dotfiles` ([#21590](https://github.com/can1357/oh-my-pi/issues/21590))
+### Added
+
+- Press Ctrl+B to background a manual `!` command without restarting it. Escape still cancels foreground commands.
+- `/modelpreset status` shows the matching preset or custom configuration, current role assignments, and thinking levels; `/modelpreset list` marks the current match.
+- `/sidebar` shows todos, agents, jobs, ports, and session status in a compact panel with wrapped text and persistent shortcut hints. `Alt+S` focuses it and returns to the input; its agent list keeps running, viewed and the three latest finished agents, with the rest in the agent hub.
+- The sidebar's session section shows the full conversation title, generated or renamed, above the preset.
+- `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
+
+### Fixed
+
+- The terminal jobs sheet, opened from the sidebar or the jobs pill, is a framed box at the top of the conversation with its keys, so the newest output, the input draft and the sidebar stay in view; clicks select jobs, cancel or close it, and closing returns the keys to the sidebar sheet it was opened from.
+- Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
+- Expanded tool arguments wrap to the terminal width instead of cutting off long values.
+- Open activity groups connect thoughts, tool calls and completion notices with tree branches and tighter spacing.
+- Activity groups show one combined usage summary at the end, including when collapsed.
+- Terminal activity uses fixed-width category markers with state colors and explicit failure, waiting and cancellation labels.
+- Todo headings align with sibling tool markers inside activity trees.
+- Wait rows can be expanded and collapsed repeatedly, including interrupted waits.
+- Collapsed waits and activity groups keep failed background jobs visible.
+- Advisor message markers match their heading color instead of using the IRC accent color.
+- Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
+- Activity groups separate current work from failure history, with neutral finished markers, red failure counts and unchanged failed-step details.
+- Fullscreen command reports such as `/mcp list` and `/jobs` open in a bounded, scrollable panel above the input; Escape closes it.
+- The sidebar draws subagents as a tree under the main session, each with a status mark, its name, its state when not running, and a running agent's current intent as a child row.
+- Agents restored from earlier transcripts no longer show their whole assignment as current activity in the sidebar or the agent hub; the hub keeps showing it as their task.
 
 ## [19.4.2] - 2026-12-03
 
@@ -837,31 +862,6 @@
 - `/fast` and `/ultrafast` TUI autocomplete again show whether Fast or Ultrafast is on, instead of only the static description ([#21404](https://github.com/can1357/oh-my-pi/pull/21404) by [@jchanghong023](https://github.com/jchanghong023))
 - `omp mv` no longer fails on a stale or partially written session draft marker left by a crashed session, and no longer reads dead sessions' markers ([#21398](https://github.com/can1357/oh-my-pi/pull/21398) by [@jchanghong023](https://github.com/jchanghong023))
 - The status line's active-time meter and spinner stop when the session reports idle, even if no `agent_end` reaches the UI, instead of counting up for the rest of the session ([#21399](https://github.com/can1357/oh-my-pi/pull/21399) by [@jchanghong023](https://github.com/jchanghong023))
-### Added
-
-- Press Ctrl+B to background a manual `!` command without restarting it. Escape still cancels foreground commands.
-- `/modelpreset status` shows the matching preset or custom configuration, current role assignments, and thinking levels; `/modelpreset list` marks the current match.
-- `/sidebar` shows todos, agents, jobs, ports, and session status in a compact panel with wrapped text and persistent shortcut hints. `Alt+S` focuses it and returns to the input; its agent list keeps running, viewed and the three latest finished agents, with the rest in the agent hub.
-- The sidebar's session section shows the full conversation title, generated or renamed, above the preset.
-- `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
-
-### Fixed
-
-- The terminal jobs sheet, opened from the sidebar or the jobs pill, is a framed box at the top of the conversation with its keys, so the newest output, the input draft and the sidebar stay in view; clicks select jobs, cancel or close it, and closing returns the keys to the sidebar sheet it was opened from.
-- Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
-- Expanded tool arguments wrap to the terminal width instead of cutting off long values.
-- Open activity groups connect thoughts, tool calls and completion notices with tree branches and tighter spacing.
-- Activity groups show one combined usage summary at the end, including when collapsed.
-- Terminal activity uses fixed-width category markers with state colors and explicit failure, waiting and cancellation labels.
-- Todo headings align with sibling tool markers inside activity trees.
-- Wait rows can be expanded and collapsed repeatedly, including interrupted waits.
-- Collapsed waits and activity groups keep failed background jobs visible.
-- Advisor message markers match their heading color instead of using the IRC accent color.
-- Activity markers have their own `activitySymbolPreset` setting: inherit global symbols, or select Nerd Font, Unicode or ASCII separately.
-- Activity groups separate current work from failure history, with neutral finished markers, red failure counts and unchanged failed-step details.
-- Fullscreen command reports such as `/mcp list` and `/jobs` open in a bounded, scrollable panel above the input; Escape closes it.
-- The sidebar draws subagents as a tree under the main session, each with a status mark, its name, its state when not running, and a running agent's current intent as a child row.
-- Agents restored from earlier transcripts no longer show their whole assignment as current activity in the sidebar or the agent hub; the hub keeps showing it as their task.
 
 ## [19.4.1] - 2026-12-01
 

@@ -358,7 +358,9 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		),
 		flushPendingExecRuns: vi.fn(() => presenter().flushPendingExecRuns()),
 		clearPendingExecRuns: vi.fn(() => presenter().clearPendingExecRuns()),
-		restorePendingExecRuns: vi.fn(() => presenter().restorePendingExecRuns(ctx.transcriptBlocks)),
+		restorePendingExecRuns: vi.fn(() =>
+			presenter().restorePendingExecRuns((ctx as unknown as InteractiveModeContext).transcriptBlocks),
+		),
 		resolveAssistantMessageLinkHrefs: vi.fn(async () => new Map<string, string>()),
 		get working() {
 			return working;

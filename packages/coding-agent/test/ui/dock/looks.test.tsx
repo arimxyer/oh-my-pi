@@ -483,7 +483,10 @@ describe("dock section headers", () => {
 			todo.phases.set([
 				{
 					name: "Plan",
-					tasks: Array.from({ length: 8 }, (_, index) => ({ content: `task ${index + 1}`, status: "pending" as const })),
+					tasks: Array.from({ length: 8 }, (_, index) => ({
+						content: `task ${index + 1}`,
+						status: "pending" as const,
+					})),
 				},
 			]);
 			const agents = new SubagentHudModel();
@@ -527,9 +530,9 @@ describe("dock section headers", () => {
 				todo.phases.set([
 					{
 						name: "Plan",
-						tasks: todo.phases()[0]!.tasks.map((task, index) =>
-							index === 0 ? { ...task, status: "completed" } : task,
-						),
+						tasks: todo
+							.phases()[0]!
+							.tasks.map((task, index) => (index === 0 ? { ...task, status: "completed" } : task)),
 					},
 				]);
 				agents.entries.set([...agents.entries(), { id: "E", displayId: "E" }]);
@@ -560,9 +563,7 @@ describe("dock section headers", () => {
 				const model = new SubagentHudModel();
 				model.livePreview.set(true);
 				model.collapsed.set(true);
-				model.entries.set([
-					{ id: "A", displayId: "A", call: { tool: "bash", live: true, startedAt: NOW - 6200 } },
-				]);
+				model.entries.set([{ id: "A", displayId: "A", call: { tool: "bash", live: true, startedAt: NOW - 6200 } }]);
 				const node = resolveChildren(<SubagentHud model={model} />)()[0]!;
 				let clockReads = 0;
 				const clockEnv = {
@@ -574,9 +575,7 @@ describe("dock section headers", () => {
 				};
 				const folded = paintNode(clockEnv, node, 80);
 				expect(folded.rows).toHaveLength(2);
-				expect(folded.hits?.map(hit => [hit.row, hit.height, hit.act])).toEqual([
-					[1, 1, "subagents.collapse"],
-				]);
+				expect(folded.hits?.map(hit => [hit.row, hit.height, hit.act])).toEqual([[1, 1, "subagents.collapse"]]);
 				expect(clockReads).toBe(0);
 				model.collapsed.set(false);
 				const opened = paintNode(clockEnv, node, 80);
