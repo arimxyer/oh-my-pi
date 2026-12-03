@@ -1,6 +1,7 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, vi } from "bun:test";
 import { jsx } from "@oh-my-pi/pi-tui";
 import { cfgTuiScreen, cfgTuiSidebar } from "../src/modes/settings";
+import * as projectPorts from "../src/exec/project-ports";
 import { useModeHarness } from "./helpers/ucodingagen28";
 
 const shows = (screen: string[], text: string) => screen.some(row => row.includes(text));
@@ -224,6 +225,104 @@ describe("fullscreen sidebar integration", () => {
 			await h.term.waitFor(screen => shows(screen, "Stash · 5"));
 			expect(h.mode.composer.text()).toBe("");
 			expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+		},
+	);
+
+	it.each([120, 80])(
+		"opens fresh Ports details and restores nested focus at %i columns without sending",
+		async columns => {
+			cfgTuiScreen.set(h.mode.settings, "fullscreen");
+			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "ports", "session"]));
+			h.term.resize(columns, 32);
+			await h.mode.init({ suppressWelcomeIntro: true });
+			void h.mode.getUserInput();
+			h.mode.composer.setRichText(["protected input"]);
+			h.mode.toggleSidebar(true);
+			await h.term.waitFor(screen => shows(screen, "Ports"));
+			h.mode.focusSidebar();
+			h.term.frame.sidebar.selectedSection.set("ports");
+			const sidebarFocus = h.mode.shell.focused();
+			const sidebarSheet = h.mode.shell.overlays.top();
+			const pending = Promise.withResolvers<projectPorts.ProjectPortsResult>();
+			const scan = vi.spyOn(projectPorts, "scanProjectPorts").mockReturnValueOnce(pending.promise);
+			const partial: projectPorts.ProjectPortsResult = {
+				status: "partial",
+				observedAt: Date.now() - 125_000,
+				limitations: ["Restricted inspection"],
+				listeners: [
+					{
+						address: "::1",
+						port: 3000,
+						pid: 42,
+						startedAt: 1,
+						family: "ipv6",
+						exposure: "loopback",
+						attribution: "cwd",
+						command: "bun run dev",
+					},
+				],
+			};
+			try {
+				h.term.press("v");
+				await h.term.waitFor(screen => shows(screen, "Scanning project listeners"));
+				const loading = h.mode.shell.overlays.top()!;
+				h.mode.clearTransientSessionUi({ viewOnly: true });
+				expect(loading.closed).toBe(true);
+				pending.resolve(partial);
+				await h.term.settle();
+				expect(h.term.frame.sidebar.ports.peek()).toBeUndefined();
+				expect(h.mode.shell.focused()).toBe(sidebarFocus);
+				scan.mockResolvedValue(partial);
+				h.term.press("v");
+				await h.term.waitFor(screen => shows(screen, "[::1]:3000") && shows(screen, "Snapshot: 2m ago"));
+				const screen = h.term.screen();
+				const lane = h.mode.shell.contentSize().columns;
+				const top = screen.findIndex(
+					row => row.startsWith("╭") && row.slice(0, lane).includes("Project TCP ports"),
+				);
+				const bottom = screen.findIndex((row, index) => index > top && row.startsWith("╰"));
+				expect(top).toBeGreaterThan(0);
+				expect(bottom).toBe(32 - h.mode.shell.rowsBelow("report")! - 1);
+				for (const row of screen.slice(top, bottom + 1)) {
+					expect("╭│├╰").toContain(row[0]!);
+					expect("╮│┤╯").toContain(row[lane - 1]!);
+				}
+				expect(screen.join("\n")).toContain("PID 42");
+				expect(screen.join("\n")).toContain("bun run dev");
+				h.term.press("end");
+				await h.term.waitFor(screen => shows(screen, "Restricted inspection") && shows(screen, "Partial scan"));
+				h.term.press("escape");
+				await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+				if (sidebarSheet) expect(h.mode.shell.overlays.top()).toBe(sidebarSheet);
+				h.term.press("enter");
+				await h.term.waitFor(screen => shows(screen, "View details"));
+				// The visible details row uses the same fresh scanner, not a submitted slash command.
+				const summary = h.term.screen();
+				const row = summary.findIndex(line => line.includes("View details"));
+				h.term.mouse({ x: summary[row]!.indexOf("View details") + 1, y: row });
+				await h.term.waitFor(screen => shows(screen, "Snapshot: 2m ago"));
+				h.term.press("escape");
+				await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+				for (const [result, text] of [
+					[{ status: "ok", listeners: [], observedAt: Date.now(), limitations: [] }, "No matching listeners"],
+					[{ status: "unavailable", reason: "Cannot inspect project" }, "Unavailable: Cannot inspect project"],
+					[{ status: "unsupported", reason: "Linux only" }, "Not supported: Linux only"],
+				] as const) {
+					scan.mockResolvedValue(result as projectPorts.ProjectPortsResult);
+					h.term.press("v");
+					await h.term.waitFor(screen => shows(screen, text));
+					h.term.press("escape");
+					await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+				}
+				expect(h.mode.composer.text()).toBe("protected input");
+				h.term.press("escape");
+				await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+				h.term.type(" kept");
+				expect(h.mode.composer.text()).toBe("protected input kept");
+				expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+			} finally {
+				scan.mockRestore();
+			}
 		},
 	);
 });

@@ -31,6 +31,7 @@ function source(value = signal(facts())): SidebarSource {
 		stash: () => ({ sessionId: value().sessionId ?? "one", total: 0, previews: [] }),
 		openStash() {},
 		openJobs() {},
+		openPorts() {},
 		openAgents() {},
 		focusAgent() {},
 		openSession() {},
@@ -164,14 +165,15 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("distinguishes an IPv6 listener address and updates the snapshot age without changing its observation", () => {
-		vi.useFakeTimers({ now: 1_000_000 });
+	test("keeps Ports compact and opens read-only details by click or v even when folded", () => {
 		const model = new SidebarModel();
-		model.source.set(source());
-		model.collapsed.set(new Set(["session", "jobs"]));
+		const openPorts = vi.fn();
+		model.source.set({ ...source(), openPorts });
+		model.collapsed.set(new Set(["session", "jobs", "stash"]));
+		model.selectedSection.set("ports");
 		model.ports.set({
 			status: "ok",
-			observedAt: Date.now() - 65_000,
+			observedAt: 935_000,
 			limitations: [],
 			listeners: [
 				{
@@ -196,7 +198,7 @@ describe("session sidebar", () => {
 						todo={new TodoHudModel()}
 						subagents={subagents}
 						rows={() => 14}
-						focused={() => false}
+						focused={() => true}
 						onEscape={() => {}}
 					/>
 				),
@@ -204,15 +206,24 @@ describe("session sidebar", () => {
 			{ columns: 80, rows: 14, theme: loadThemeSync("dark") },
 		);
 		try {
-			expect(term.screen().join("\n")).toContain("[::1]:3000");
-			expect(term.screen().join("\n")).toContain("Snapshot · 1m5s ago");
-			vi.advanceTimersByTime(1000);
-			model.revision.set(model.revision.peek() + 1);
-			term.render();
-			expect(term.screen().join("\n")).toContain("Snapshot · 1m6s ago");
+			term.focus(term.surface.main()[0]!);
+			const screen = term.screen();
+			expect(screen.join("\n")).toContain("[::1]:3000");
+			expect(screen.join("\n")).toContain("Ports · 1 listener");
+			expect(screen.join("\n")).not.toContain("Snapshot");
+			expect(screen.join("\n")).not.toContain("PID 42");
+			const row = screen.findIndex(line => line.includes("[::1]:3000"));
+			term.mouse({ row, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
+			expect(openPorts).toHaveBeenCalledTimes(1);
+			term.press("v");
+			expect(openPorts).toHaveBeenCalledTimes(2);
+			term.press("enter");
+			term.press("v");
+			expect(openPorts).toHaveBeenCalledTimes(3);
 		} finally {
 			term.dispose();
-			vi.useRealTimers();
+			expect(model.ports.peek()).toMatchObject({ observedAt: 935_000 });
 		}
 	});
 
