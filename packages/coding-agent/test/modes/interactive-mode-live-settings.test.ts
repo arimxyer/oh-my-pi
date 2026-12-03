@@ -4,6 +4,7 @@ import { Agent } from "@oh-my-pi/pi-agent-core";
 import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
@@ -11,9 +12,12 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import * as themeService from "@oh-my-pi/pi-coding-agent/ui/theme/service";
 import { TempDir } from "@oh-my-pi/pi-utils";
-import { createModeTerminal, type ModeTerminal } from "../helpers/mode-terminal";
+import { createModeTerminal, renderRows, type ModeTerminal } from "../helpers/mode-terminal";
+import { AGENT_START, toolEnd, toolStart } from "../helpers/ucodingagen14";
 
 import {
+	cfgDisplayFollowActiveActivity,
+	cfgDisplayToolActivity,
 	cfgGitChildRepoDiscovery,
 	cfgStatusLineContextLine,
 	cfgStatusLineLeftSegments,
@@ -94,6 +98,33 @@ describe("InteractiveMode live settings", () => {
 		expect(effective.leftSegments).toEqual(["time", "model"]);
 		expect(effective.contextLine).toBe("off");
 		expect(mode.hideThinkingBlock).toBe(true);
+	});
+
+	it("applies follow-active changes to the current list without overriding manual choices", async () => {
+		expect(cfgDisplayFollowActiveActivity.get(session.settings)).toBe(false);
+		cfgDisplayToolActivity.set(session.settings, "grouped");
+		await Promise.resolve();
+		const controller = new EventController(mode);
+		await controller.handleEvent(AGENT_START);
+		await controller.handleEvent(toolStart("one", "bash", { command: "echo LIVE_SETTING" }));
+		await controller.handleEvent(toolEnd("one", "bash", { content: [{ type: "text", text: "CHILD_OUTPUT" }] }));
+		const screen = () => renderRows(() => mode.shell.transcript.nodes(), 120).join("\n");
+		expect(screen()).toContain("▸ 1 tool call");
+		cfgDisplayFollowActiveActivity.set(session.settings, true);
+		await Promise.resolve();
+		expect(screen()).toContain("▾ 1 tool call");
+		expect(screen()).toContain("echo LIVE_SETTING");
+		expect(screen()).not.toContain("CHILD_OUTPUT");
+		cfgDisplayFollowActiveActivity.set(session.settings, false);
+		await Promise.resolve();
+		expect(screen()).toContain("▸ 1 tool call");
+		mode.toggleNewestToolCard();
+		cfgDisplayFollowActiveActivity.set(session.settings, true);
+		await Promise.resolve();
+		cfgDisplayFollowActiveActivity.set(session.settings, false);
+		await Promise.resolve();
+		expect(screen()).toContain("▾ 1 tool call");
+		controller.dispose();
 	});
 
 	it("invalidates the idle checkout on both child discovery transitions", async () => {

@@ -40,6 +40,7 @@ export interface ToolRunsHost {
 	entryOf(block: TranscriptBlock): TranscriptEntry | undefined;
 	readonly grouped: Accessor<boolean>;
 	readonly expandAll: Accessor<boolean>;
+	readonly followActive: Accessor<boolean>;
 	redraw(blocks: readonly TranscriptBlock[]): void;
 }
 
@@ -51,6 +52,11 @@ function summaryNode(node: UiNode): UiNode | undefined {
 		if (found) return found;
 	}
 	return undefined;
+}
+
+interface ToolRun {
+	readonly blocks: readonly TranscriptBlock[];
+	readonly follow: boolean;
 }
 
 export class ToolRuns {
@@ -65,7 +71,12 @@ export class ToolRuns {
 	readonly #resets = signal(0);
 	readonly #all = signal<{ readonly open: boolean; readonly epoch: number } | undefined>(undefined);
 	/** Weak lookup: an unread computed value must not retain blocks removed from the transcript. */
-	readonly #runs: Accessor<WeakMap<TranscriptBlock, readonly TranscriptBlock[]>>;
+	readonly #runs: Accessor<WeakMap<TranscriptBlock, ToolRun>>;
+	/** Only live event delivery marks a block; replay construction never does. */
+	readonly #live = new WeakMap<TranscriptBlock, number>();
+	readonly #liveRevision = signal(0);
+	readonly #active = signal<number | undefined>(undefined);
+	#generation = 0;
 
 	constructor(host: ToolRunsHost) {
 		this.#host = host;
@@ -79,16 +90,26 @@ export class ToolRuns {
 		});
 		this.#runs = computed(() => {
 			const members = this.#members();
-			const runs = new WeakMap<TranscriptBlock, readonly TranscriptBlock[]>();
+			this.#liveRevision();
+			const active = this.#active();
+			const runs = new WeakMap<TranscriptBlock, ToolRun>();
 			let run: TranscriptBlock[] = [];
-			const close = (): void => {
-				for (const block of run) runs.set(block, run);
+			let live = false;
+			const close = (tail = false): void => {
+				if (run.length > 0) {
+					const info: ToolRun = { blocks: run, follow: tail && live };
+					for (const block of run) runs.set(block, info);
+				}
+				live = false;
 				run = [];
 			};
 			for (const block of host.blocks()) {
 				const member = members.get(block);
 				if (member) {
-					if (member.usage ? run.length > 0 : !member.thinking || member.thinking() > 0) run.push(block);
+					if (member.usage ? run.length > 0 : !member.thinking || member.thinking() > 0) {
+						run.push(block);
+						if (active !== undefined && this.#live.get(block) === active) live = true;
+					}
 					if (member.endsRun?.()) close();
 					continue;
 				}
@@ -100,9 +121,23 @@ export class ToolRuns {
 					continue;
 				close();
 			}
-			close();
+			close(true);
 			return runs;
 		});
+	}
+
+	/** A live event's block, or no block when the run ends or the viewed session changes. */
+	noteActivity(block?: TranscriptBlock): void {
+		if (!block) {
+			this.#active.set(undefined);
+			return;
+		}
+		if (!untrack(this.#members).has(block)) return;
+		const active = this.#active.peek() ?? ++this.#generation;
+		if (this.#live.get(block) === active) return;
+		this.#live.set(block, active);
+		this.#active.set(active);
+		this.#liveRevision.set(this.#liveRevision.peek() + 1);
 	}
 
 	add(block: TranscriptBlock, member: ToolRunMember): void {
@@ -124,13 +159,14 @@ export class ToolRuns {
 		effect(() => {
 			const current = block();
 			const grouped = this.#host.grouped();
-			const run = current && grouped ? this.#runs().get(current) : undefined;
+			const run = current && grouped ? this.#runs().get(current)?.blocks : undefined;
 			const member = current && grouped ? this.#members().get(current) : undefined;
 			const key =
 				run && current && member
 					? [
 							run[0] === current ? run.length : 0,
 							run.at(-1) === current,
+							this.#open(run[0]!),
 							this.edge(current),
 							member.thinking?.(),
 							member.names().length,
@@ -162,7 +198,12 @@ export class ToolRuns {
 		const choice = this.#choiceOf(first)();
 		if (choice !== undefined && choice.epoch === epoch) return choice.open;
 		const all = this.#all();
-		return all !== undefined && all.epoch === epoch ? all.open : this.#host.expandAll();
+		if (all !== undefined && all.epoch === epoch) return all.open;
+		// A global toggle, including Ctrl+O back to folded, outranks automatic following.
+		return (
+			this.#host.expandAll() ||
+			(epoch === 0 && this.#host.followActive() && this.#runs().get(first)?.follow === true)
+		);
 	}
 
 	#setOpen(run: readonly TranscriptBlock[], open: boolean): void {
@@ -172,14 +213,14 @@ export class ToolRuns {
 
 	folded(block: TranscriptBlock | undefined): boolean {
 		if (!block || !this.#host.grouped()) return false;
-		const run = this.#runs().get(block);
+		const run = this.#runs().get(block)?.blocks;
 		return run !== undefined && !this.#open(run[0]!);
 	}
 
 	/** Sibling position within the activity run; layout never invents tool dependencies. */
 	edge(block: TranscriptBlock | undefined): ActivityEdge | undefined {
 		if (!block || !this.#host.grouped()) return undefined;
-		const run = this.#runs().get(block);
+		const run = this.#runs().get(block)?.blocks;
 		if (!run) return undefined;
 		const members = this.#members();
 		// Read visibility in the mounted branch's scope, never in a long-lived computed that can retain calls.
@@ -199,7 +240,7 @@ export class ToolRuns {
 
 	footer(block: TranscriptBlock | undefined): JSXNode {
 		if (!block || !this.#host.grouped()) return undefined;
-		const run = this.#runs().get(block);
+		const run = this.#runs().get(block)?.blocks;
 		if (!run || run.at(-1) !== block) return undefined;
 		const members = this.#members();
 		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -248,14 +289,14 @@ export class ToolRuns {
 		const runs = untrack(this.#runs);
 		const block = untrack(this.#host.blocks).findLast(block => runs.has(block));
 		if (!block) return undefined;
-		const blocks = runs.get(block)!;
+		const blocks = runs.get(block)!.blocks;
 		const state = this.toggleRun(block)!;
 		return { state, blocks };
 	}
 
 	toggleRun(block: TranscriptBlock): "opened" | "folded" | undefined {
 		if (!untrack(this.#host.grouped)) return undefined;
-		const run = untrack(this.#runs).get(block);
+		const run = untrack(this.#runs).get(block)?.blocks;
 		if (!run) return undefined;
 		const open = !untrack(() => this.#open(run[0]!));
 		this.#setOpen(run, open);
@@ -268,7 +309,7 @@ export class ToolRuns {
 		const runs = untrack(this.#runs);
 		const members = [...untrack(this.#members).keys()];
 		const anyOpen = members.some(block => {
-			const first = runs.get(block)?.[0];
+			const first = runs.get(block)?.blocks[0];
 			return first !== undefined && untrack(() => this.#open(first));
 		});
 		this.#resets.set(untrack(this.#resets) + 1);
@@ -279,7 +320,7 @@ export class ToolRuns {
 
 	stickyHead(block: TranscriptBlock, row: number): UiNode | undefined {
 		if (!this.#host.grouped()) return undefined;
-		const run = this.#runs().get(block);
+		const run = this.#runs().get(block)?.blocks;
 		const first = run?.[0];
 		if (!first || (block === first && row <= 0) || !this.#open(first)) return undefined;
 		return summaryNode(first.node);
@@ -287,7 +328,7 @@ export class ToolRuns {
 
 	summary(block: TranscriptBlock | undefined): JSXNode {
 		if (!block || !this.#host.grouped()) return undefined;
-		const run = this.#runs().get(block);
+		const run = this.#runs().get(block)?.blocks;
 		if (!run || run[0] !== block) return undefined;
 		const members = this.#members();
 		const counts = new Map<string, number>();
