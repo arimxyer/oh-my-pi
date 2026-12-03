@@ -14,6 +14,17 @@ export function formatTaskId(id: string): string {
 	return segments.length < 2 ? sanitizedId : segments.join(">");
 }
 
+/**
+ * The fixed preamble `renderSubagentUserPrompt` wraps an assignment in
+ * (`subagent-user-prompt.md`), and the wording older transcripts recorded.
+ */
+const ASSIGNMENT_PREAMBLE = /^\s*Complete (?:the )?assignment(?: below,)?\s*thoroughly:\s*/i;
+
+/** A subagent prompt without its fixed assignment preamble: the assignment itself. */
+export function withoutAssignmentPreamble(prompt: string): string {
+	return prompt.replace(ASSIGNMENT_PREAMBLE, "");
+}
+
 /** Compares as `localeCompare(…, undefined, { sensitivity: "accent" })` without building a collator per call. */
 const accentCollator = new Intl.Collator(undefined, { sensitivity: "accent" });
 

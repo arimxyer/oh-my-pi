@@ -1392,8 +1392,10 @@ describe("cold revival replays the system prompt the last request sent", () => {
 		return [build([`default: ${toolNames.join(",")}`])].flat();
 	}
 
-	const registerPeer = (activity?: string) =>
-		registerAgent("Peer", { parentId: undefined, status: "running", activity });
+	const registerPeer = (activity?: string) => {
+		registerAgent("Peer", { parentId: undefined, status: "running" });
+		if (activity) AgentRegistry.global().setActivity("Peer", activity);
+	};
 
 	it("replays the blocks after a first-turn before_agent_start tool change", async () => {
 		const cwd = makeTempDir();

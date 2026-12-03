@@ -17,7 +17,7 @@
  * expander toggles the list (`onToggle`). Terminal look:
  * `src/ui/styles/dock/subagents.ts`.
  */
-import { type Accessor, type JSXNode, signal } from "@oh-my-pi/pi-tui";
+import { type JSXNode, signal } from "@oh-my-pi/pi-tui";
 import { replaceTabs } from "@oh-my-pi/pi-tui/text/width";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { toolIntentLabel } from "@oh-my-pi/pi-wire";
@@ -184,18 +184,14 @@ export function subagentEntries(sessions: readonly ObservableSession[], modelBad
 }
 
 /** See the module docs. */
-export function SubagentHud(props: {
-	readonly model: SubagentHudModel;
-	readonly presentation?: "sidebar";
-	readonly entries?: Accessor<readonly SubagentEntry[]>;
-}): JSXNode {
+export function SubagentHud(props: { readonly model: SubagentHudModel }): JSXNode {
 	const model = props.model;
 	return () => {
-		if ((props.entries?.() ?? model.entries()).length === 0 && !model.viewing()) return undefined;
+		if (model.entries().length === 0 && !model.viewing()) return undefined;
 		return (
 			<col
 				role="omp.hud.subagents"
-				term={{ subagents: model, presentation: props.presentation, entries: props.entries }}
+				term={{ subagents: model }}
 				onAction={act => {
 					if (act === "subagents.collapse") model.collapsed.set(!model.collapsed());
 					else if (act === "subagents.toggle") model.onToggle?.();

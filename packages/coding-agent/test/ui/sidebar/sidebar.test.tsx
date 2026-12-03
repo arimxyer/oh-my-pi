@@ -8,7 +8,8 @@ import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../src
 import { actionKey } from "../../../src/ui/keys/hints";
 import { SubagentHudModel, TodoHudModel } from "../../../src/ui/dock";
 import { SidebarModel, type SidebarSource, sidebarAgents } from "../../../src/ui/sidebar/model";
-import type { AgentRecordLike, AgentStatus } from "../../../src/registry/agent-hub-types";
+import { AgentRegistry } from "../../../src/registry/agent-registry";
+import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../src/registry/agent-hub-types";
 import { Sidebar } from "../../../src/ui/sidebar/view";
 import { followSidebar } from "../../../src/ui/sidebar/controller";
 import type { StatusFacts } from "../../../src/ui/status/facts";
@@ -24,6 +25,7 @@ function source(value = signal(facts())): SidebarSource {
 		preset: () => "custom",
 		agents: () => [],
 		viewedAgent: () => undefined,
+		agentFailed: () => false,
 		jobs: () => ({ running: [], recent: [] }),
 		activity: () => "Working",
 		openJobs() {},
@@ -335,6 +337,121 @@ describe("session sidebar", () => {
 		expect(ids(undefined)).toEqual(ids("Live"));
 		// The projection leaves the shared records and their order alone.
 		expect(all.map(entry => entry.id)).toEqual(["Old", "Live", "Viewed", "Restored", "Killed", "Recent", "Live2"]);
+		// A listed agent's unlisted ancestors join it, so the tree shows true lineage instead of a guessed parent.
+		const lineage = [
+			agent("Root", "idle", 1),
+			{ ...agent("Mid", "idle", 2), parentId: "Root" },
+			{ ...agent("Leaf", "running"), parentId: "Mid" },
+			...["A", "B", "C"].map((id, i) => agent(id, "idle", 10 + i)),
+		];
+		const lineageShown = sidebarAgents(lineage, undefined);
+		expect(lineageShown.shown.map(entry => entry.id)).toEqual(["Leaf", "C", "B", "A", "Mid", "Root"]);
+		expect(lineageShown.hidden).toBe(0);
+	});
+
+	test("draws agents as a tree of state and current work, never a stale assignment, each row opening its agent", () => {
+		const registry = new AgentRegistry();
+		const spawn = (id: string, parentId = MAIN_AGENT_ID) =>
+			registry.register({ id, displayName: "task", kind: "sub", parentId, session: null });
+		spawn("Lead");
+		registry.setActivity("Lead", "Reading the sidebar view and painter for tree rails");
+		spawn("Scan", "Lead");
+		registry.setActivity("Scan", "running bash");
+		// Finished live: leaving `running` drops its gist.
+		spawn("Done");
+		registry.setActivity("Done", "Writing the summary");
+		registry.setStatus("Done", "idle");
+		spawn("Broken");
+		registry.setStatus("Broken", "idle");
+		// Restored from disk with a huge assignment, which is its task, not its activity.
+		const assignment = `Complete assignment thoroughly: Evaluate the sidebar. ${"Keep this requirement. ".repeat(80)}`;
+		registry.register({
+			id: "Restored",
+			displayName: "Restored",
+			kind: "sub",
+			parentId: MAIN_AGENT_ID,
+			session: null,
+			sessionFile: "/tmp/Restored.jsonl",
+			status: "parked",
+			history: { task: assignment },
+		});
+		// Revived from disk: running again, it has no current work until it reports some.
+		registry.register({
+			id: "Revived",
+			displayName: "Revived",
+			kind: "sub",
+			parentId: MAIN_AGENT_ID,
+			session: null,
+			sessionFile: "/tmp/Revived.jsonl",
+			status: "parked",
+			history: { task: assignment },
+		});
+		registry.setStatus("Revived", "running");
+		const opened: string[] = [];
+		const model = new SidebarModel();
+		model.collapsed.set(new Set(["jobs", "ports", "session"]));
+		model.source.set({
+			...source(),
+			agents: () => registry.list(),
+			agentFailed: id => id === "Broken",
+			focusAgent: id => opened.push(id),
+		});
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={new SubagentHudModel()}
+						rows={() => 40}
+						focused={() => false}
+						lane
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns: 36, rows: 40, theme: loadThemeSync("dark") },
+		);
+		try {
+			const screen = term.screen();
+			const top = screen.findIndex(row => row.includes("Main · Working"));
+			const inset = screen[top]!.indexOf("Main");
+			// Lineage from the registry's parent links; wrapped work keeps its branch rails.
+			expect(screen.slice(top, top + 11).map(row => row.slice(inset).trimEnd())).toEqual([
+				"Main · Working",
+				"├─ ⟳ Lead",
+				"│  ├─ Reading the sidebar view",
+				"│  │  and painter for tree rails",
+				"│  └─ ⟳ Scan",
+				"│     └─ running bash",
+				"├─ ⟳ Revived",
+				"├─ ● Done · idle",
+				"├─ ✘ Broken · failed",
+				"└─ ○ Restored · parked",
+				`${actionKey("app.agents.hub")} open agent hub`,
+			]);
+			expect(screen.join("\n")).not.toContain("Keep this requirement");
+			expect(term.rows().every(row => visibleWidth(row) <= 36)).toBe(true);
+			// Every row of a branch, its work and that work's wrapped rows included, opens its own agent.
+			for (let row = top; row < top + 10; row++) {
+				term.mouse({ row, col: inset + 6, button: "left", action: "press", mods: [] });
+				term.mouse({ row, col: inset + 6, button: "left", action: "release", mods: [] });
+			}
+			expect(opened).toEqual([
+				MAIN_AGENT_ID,
+				"Lead",
+				"Lead",
+				"Lead",
+				"Scan",
+				"Scan",
+				"Revived",
+				"Done",
+				"Broken",
+				"Restored",
+			]);
+		} finally {
+			term.dispose();
+		}
 	});
 
 	test("preserves content space when an unbound footer cannot fit a tiny viewport", () => {

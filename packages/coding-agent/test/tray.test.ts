@@ -424,8 +424,11 @@ describe("tray items", () => {
 		f.refs.push({
 			...ref("Restored", "parked", 10),
 			sessionFile: "/tmp/Restored.jsonl",
-			activity: "```\n- **`NOTES.md`:** it now records the run\n```",
-			history: { agent: "m2", metrics: { tokens: 0, requests: 0, tools: 4, cost: 0, durationMs: 95_000 } },
+			history: {
+				task: "```\n- **`NOTES.md`:** it now records the run\n```",
+				agent: "m2",
+				metrics: { tokens: 0, requests: 0, tools: 4, cost: 0, durationMs: 95_000 },
+			},
 		});
 
 		expect(build(f).quiet).toBe(true);
@@ -484,9 +487,9 @@ describe("tray items", () => {
 
 	it("takes plain text from an agent's words: inline markup stripped, markup-only lines skipped", () => {
 		const f = fixture();
-		const said = (activity: string): string => {
+		const said = (task: string): string => {
 			// A running agent, so the finished one is in the done card.
-			f.refs.splice(0, f.refs.length, ref("Live", "running", 1), { ...ref("Done", "idle"), activity });
+			f.refs.splice(0, f.refs.length, ref("Live", "running", 1), { ...ref("Done", "idle"), history: { task } });
 			const done = build(f).items.at(-1);
 			return done?.item === "done" ? done.entries[0]!.line : "";
 		};
@@ -1200,12 +1203,14 @@ describe("TrayFeed", () => {
 				resolvedThinkingLevel: ThinkingLevel.High,
 			}),
 		);
-		// Restored from disk: its persisted history and summary.
+		// Restored from disk: its persisted history and task.
 		f.refs.push({
 			...ref("Restored", "aborted", 99),
 			sessionFile: "/tmp/restored.jsonl",
-			activity: "Fixed the lexer\nand more",
-			history: { metrics: { tokens: 0, requests: 0, tools: 4, cost: 0, durationMs: 0 } },
+			history: {
+				task: "Fixed the lexer\nand more",
+				metrics: { tokens: 0, requests: 0, tools: 4, cost: 0, durationMs: 0 },
+			},
 		});
 		f.unopenable.add("Old52");
 		const { host, tray } = setup(f);

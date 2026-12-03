@@ -18,6 +18,7 @@ import {
 import { isSubSessionTranscriptName } from "../session/sub-sessions";
 import { loadBundledAgents } from "../task/agents";
 import { isReadOnlyAgent } from "../task/read-only-policy";
+import { withoutAssignmentPreamble } from "../task/task-details";
 import { persistedVibeChildIds } from "../vibe/lifecycle";
 import {
 	agentTranscriptStorage,
@@ -41,7 +42,6 @@ const MAX_METADATA_LINES = 64;
 const MAX_ADVISOR_HISTORY_LINES = 200_000;
 
 interface PersistedAgentMetadata {
-	activity?: string;
 	createdAt?: number;
 	lastActivity?: number;
 	history?: AgentHistorySummary;
@@ -124,7 +124,7 @@ function timestampOf(value: unknown): number | undefined {
 }
 
 function summarizePersistedTask(task: string): string | undefined {
-	const withoutPreamble = task.replace(/^Complete the assignment below,\s*thoroughly:\s*/i, "");
+	const withoutPreamble = withoutAssignmentPreamble(task);
 	const lines = withoutPreamble.split(/\r?\n/);
 	const targetIndex = lines.findIndex(line => line.trim().toLowerCase() === "# target");
 	const targetLines: string[] = [];
@@ -411,7 +411,6 @@ async function readPersistedAgentMetadata(
 		? [false, false]
 		: Promise.all([Bun.file(outputPath).exists(), Bun.file(patchPath).exists()]);
 	let createdAt: number | undefined;
-	let activity: string | undefined;
 	let history: AgentHistorySummary = {};
 	let hasSessionInit = false;
 	let hasConversation = false;
@@ -446,7 +445,8 @@ async function readPersistedAgentMetadata(
 				if (record.type !== "session_init") return;
 				hasSessionInit = true;
 				createdAt ??= timestampOf(record.timestamp);
-				if (typeof record.task === "string") activity = summarizePersistedTask(record.task);
+				const persistedTask = typeof record.task === "string" ? summarizePersistedTask(record.task) : undefined;
+				if (persistedTask) history.task = persistedTask;
 				const systemPrompt = Array.isArray(record.systemPrompt)
 					? record.systemPrompt.join("\n\n")
 					: record.systemPrompt;
@@ -480,7 +480,6 @@ async function readPersistedAgentMetadata(
 	if (statResult.error !== undefined) throw statResult.error;
 	const file = statResult.file;
 	return {
-		activity,
 		createdAt: createdAt ?? file?.birthtimeMs,
 		lastActivity: file?.mtimeMs,
 		incomplete: !hasSessionInit && !hasConversation,
@@ -641,7 +640,6 @@ async function registerPersistedSubagentsFromDir(
 					session: null,
 					sessionFile,
 					sessionStorage: storage,
-					activity: metadata.activity,
 					createdAt: metadata.createdAt,
 					lastActivity: metadata.lastActivity,
 					history: { ...metadata.history, readOnly: true, rootSessionId: rootId },
@@ -757,7 +755,6 @@ async function registerPersistedSubagentsFromDir(
 					session: null,
 					sessionFile,
 					sessionStorage: storage,
-					activity: metadata.activity,
 					createdAt: metadata.createdAt,
 					lastActivity: metadata.lastActivity,
 					history: { ...metadata.history, rootSessionId: rootId },
