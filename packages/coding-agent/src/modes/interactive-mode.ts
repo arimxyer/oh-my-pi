@@ -467,7 +467,7 @@ import { setActiveTodoDescriptions } from "../ui/tools/todo";
 import { PlanReviewModel } from "../ui/overlays/panels/plan-review-model";
 import { PLAN_SAVE_SHEET, PlanSave } from "../ui/overlays/panels/plan-save";
 import { SESSION_INFO_SHEET, SessionInfo } from "../ui/overlays/panels/session-info";
-import { JOBS_SHEET, JobsPanel } from "../ui/overlays/pickers/jobs-panel";
+import { JOBS_SHEET, JobsPanel, jobsRowsSheet } from "../ui/overlays/pickers/jobs-panel";
 import { hasExtensionLinks, LinkBrowser, type LinkReply } from "../ui/overlays/pickers/link-browser";
 import { showSheet } from "../ui/overlays/sheet";
 import {
@@ -6842,7 +6842,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 	}
 
-	/** The jobs pill's sheet: the viewed session's job tree (no Cancel from a subagent view), opened on `selected`. */
+	/**
+	 * The jobs pill's sheet: the viewed session's job tree (no Cancel from a subagent view), opened on `selected`.
+	 * Terminal rows draw it as a modal box on the top of the conversation lane ({@link jobsRowsSheet}).
+	 */
 	showJobsSheet(selected?: string): void {
 		if (this.#jobsSheetHandle) return;
 		const session = this.viewSession;
@@ -6853,32 +6856,43 @@ export class InteractiveMode implements InteractiveModeContext {
 		// Output tails and pids change without events: the sheet reads the session again on this tick.
 		const tick = signal(0);
 		this.#jobsSheetTimer = setInterval(() => tick.set(tick.peek() + 1), JOBS_SHEET_REFRESH_MS);
-		this.#jobsSheetHandle = showSheet(
-			this.shell,
-			JOBS_SHEET,
-			() =>
-				jsx(JobsPanel, {
-					source: {
-						load: () => session.getAsyncJobTree() ?? { running: [], recent: [] },
-						inspect: (id: string) => session.inspectAsyncJob(id),
-						...(this.focusedAgentId
-							? {}
-							: {
-									cancel: (id: string) => {
-										session.cancelAsyncJob(id);
-										tick.set(tick.peek() + 1);
-									},
-								}),
-						close: () => this.#jobsSheetHandle?.close(),
-					},
-					...(selected ? { selected } : {}),
-					refresh: tick,
-				}),
-			{ mouse: "off", onClose: () => this.#onSheetClosed("jobs") },
-		);
+		const native = this.shell.native();
+		const panel = () =>
+			jsx(JobsPanel, {
+				source: {
+					load: () => session.getAsyncJobTree() ?? { running: [], recent: [] },
+					inspect: (id: string) => session.inspectAsyncJob(id),
+					...(this.focusedAgentId
+						? {}
+						: {
+								cancel: (id: string) => {
+									session.cancelAsyncJob(id);
+									tick.set(tick.peek() + 1);
+								},
+							}),
+					close: () => this.#jobsSheetHandle?.close(),
+				},
+				...(selected ? { selected } : {}),
+				refresh: tick,
+				...(native
+					? {}
+					: { lane: () => ({ columns: this.shell.contentSize().columns, rows: this.shell.size().rows }) }),
+			});
+		const onClose = () => this.#onSheetClosed("jobs");
+		this.#jobsSheetHandle = native
+			? showSheet(this.shell, JOBS_SHEET, panel, { mouse: "off", onClose })
+			: // The rows sheet answers the pointer itself (rows, keys, wheel) while its modal layer holds it.
+				this.shell.overlays.show(() => jobsRowsSheet(panel()), {
+					focus: root => root.children()[0] ?? root,
+					onClose,
+				});
 	}
 
-	/** A sheet closed: forget its handle and hand keys to the visible editor-area owner (#3349). */
+	/**
+	 * A sheet closed: forget its handle. The overlay stack gave the keys back to what held them; an overlay
+	 * still open (the narrow sidebar sheet, a hub opened on top) keeps them, else the visible editor-area
+	 * owner takes them (#3349).
+	 */
 	#onSheetClosed(sheet: "info" | "jobs" | "spotlight"): void {
 		if (sheet === "info") this.#sessionInfoOverlayHandle = undefined;
 		else if (sheet === "spotlight") this.#spotlightSheetHandle = undefined;
@@ -6887,6 +6901,8 @@ export class InteractiveMode implements InteractiveModeContext {
 			clearInterval(this.#jobsSheetTimer);
 			this.#jobsSheetTimer = undefined;
 		}
+		const focused = this.shell.focused();
+		if (focused && this.shell.overlays.nodes().some(node => node === focused || within(focused, node))) return;
 		this.#selectorController.focusActiveEditorArea();
 	}
 

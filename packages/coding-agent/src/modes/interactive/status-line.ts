@@ -30,7 +30,13 @@ import { getActiveProfile, getProjectDir } from "@oh-my-pi/pi-utils";
 import type { AgentViewSession } from "../../session/agent-session-handle";
 import { type AiuTotals, sessionAiu } from "../../session/aiu-billing";
 import { latestJobWidget } from "../../tools/details/job-widget";
-import { BRAND_FADE_MS, type StatusFacts, type StatusLineSettings, statusModel } from "../../ui/status/facts";
+import {
+	BRAND_FADE_MS,
+	type SessionIdentity,
+	type StatusFacts,
+	type StatusLineSettings,
+	statusModel,
+} from "../../ui/status/facts";
 import { effectiveStatusSettings } from "../../ui/status/segments";
 import type { CollabStatus, StatusLineModel } from "../types";
 import { statusLineHost } from "../status-line-host";
@@ -203,13 +209,19 @@ export class SessionStatusLine implements StatusLineModel {
 		return [...leftSegments, ...rightSegments];
 	});
 
-	/** Identity stays independent of token, usage, clock and background-job snapshots. */
-	readonly identity = computed((previous: Pick<StatusFacts, "cwd" | "sessionId"> | undefined) => {
+	/**
+	 * Which session the view shows: its project, id and title. A rename refreshes it (the host's title
+	 * listener); it stays independent of token, usage, clock and background-job snapshots.
+	 */
+	readonly identity = computed((previous: SessionIdentity | undefined) => {
 		this.#revision();
 		const manager = this.#session.sessionManager;
 		const cwd = getProjectDir();
 		const sessionId = manager.getSessionId();
-		return previous?.cwd === cwd && previous.sessionId === sessionId ? previous : { cwd, sessionId };
+		const sessionName = manager.getSessionName() || undefined;
+		return previous?.cwd === cwd && previous.sessionId === sessionId && previous.sessionName === sessionName
+			? previous
+			: { cwd, sessionId, ...(sessionName ? { sessionName } : {}) };
 	});
 
 	readonly #sessionFacts = computed(() => this.#buildSessionFacts());
@@ -653,7 +665,6 @@ export class SessionStatusLine implements StatusLineModel {
 		const goal = modes.goal ? session.getGoalModeState()?.goal : undefined;
 		const thinkingLevel = session.state.thinkingLevel;
 		const sessionManager = session.sessionManager;
-		const sessionName = sessionManager.getSessionName();
 		const forkBaseline = sessionManager.getForkBaseline();
 		const subagents = this.#subagents();
 		const turnStartedAt = this.#meter().since;
@@ -689,7 +700,6 @@ export class SessionStatusLine implements StatusLineModel {
 					}
 				: {}),
 			...this.identity(),
-			...(sessionName ? { sessionName } : {}),
 			...(modes.pinned ? { pinned: true } : {}),
 			...(this.#focusedAgentId ? { focusedAgentId: this.#focusedAgentId } : {}),
 			...(getActiveProfile() ? { profile: getActiveProfile() } : {}),

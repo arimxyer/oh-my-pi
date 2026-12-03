@@ -523,7 +523,14 @@ export function Sidebar(props: SidebarProps): JSXNode {
 						() => {
 							const source = model.source();
 							if (!source) return line([{ t: "Session is starting", s: "muted" }]);
-							return line([{ t: "Preset: ", s: "muted" }, { t: sidebarText(source.preset()) }], "session");
+							// The viewed session's title, generated or renamed; none yet leaves only the preset.
+							const title = source.session().sessionName;
+							return (
+								<col>
+									{title && line([{ t: sidebarText(title) }], "session")}
+									{line([{ t: "Preset: ", s: "muted" }, { t: sidebarText(source.preset()) }], "session")}
+								</col>
+							);
 						},
 					)}
 				</col>
