@@ -10,7 +10,7 @@ import { cfgStashDefaultRestoreMode } from "../src/modes/settings";
 import { acceptPromptReceipt, copyPromptReceipt, splitPromptReceipt } from "../src/session/prompt-receipt";
 import { stubTool, useSessionHarness, type SessionOptions } from "./helpers/agent-session-9";
 import { SecretObfuscator } from "../src/secrets/obfuscator";
-import { DraftStash, savedDraftContent, savedDraftPreview } from "../src/session/draft-stash";
+import { DraftStash, savedDraftContent, savedDraftPreview, type SavedDraftContent } from "../src/session/draft-stash";
 import { SessionManager } from "../src/session/session-manager";
 import { isEmptySession } from "../src/session/session-listing";
 import { MemorySessionStorage, type WriteTextAtomicOptions } from "../src/session/session-storage";
@@ -97,6 +97,9 @@ describe("unsent session draft stash", () => {
 			expect(next.editor.pendingImages).toEqual(images);
 			expect(next.editor.pendingImageLinks).toEqual(links);
 			expect(next.saved()[0]?.id).toBe(saved.id);
+			await next.stash.shortcut();
+			expect(next.editor.richText()).toEqual([]);
+			expect(next.saved()).toEqual([saved]);
 			expect(reopened.buildSessionContext().messages).toEqual([]);
 			const info = (await SessionManager.list(dirs.cwd, path.join(dirs.dir, "sessions"))).find(
 				info => info.id === reopened.getSessionId(),
@@ -133,6 +136,104 @@ describe("unsent session draft stash", () => {
 		expect(t.saved()).toEqual([]);
 		t.ctx.sessionManager = original;
 		expect(t.saved().map(savedDraftPreview)).toEqual(["first draft"]);
+	});
+
+	it("reuses exact duplicate saves, keep/restash copies, and occupied drafts without changing their identity", async () => {
+		for (const mode of ["keep", "once"] as const) {
+			const t = harness();
+			t.editor.setText("saved");
+			await t.stash.shortcut();
+			const original = t.saved()[0]!;
+			await t.stash.command("save saved");
+			await t.stash.restore(original.id, mode);
+			await t.stash.shortcut();
+			expect(t.editor.text()).toBe("");
+			expect(t.saved()).toEqual([original]);
+			t.editor.setText("different");
+			await t.stash.shortcut();
+			const other = t.saved()[0]!;
+			await t.stash.restore(original.id, mode);
+			await t.stash.restore(other.id, mode);
+			expect(t.editor.text()).toBe("different");
+			expect(t.saved()).toEqual([other, original]);
+		}
+	});
+
+	it("compares rich content and every attachment field, with deduplication limited to the current session", async () => {
+		const manager = SessionManager.inMemory();
+		const store = new DraftStash(manager);
+		const rich = [
+			{ type: "paste", n: 1, content: "body" },
+			{ type: "image", n: 1 },
+		] as const;
+		const content = savedDraftContent(rich, [pngImage()], ["/tmp/original.png"]);
+		const original = await store.save(content);
+		expect(await store.save(savedDraftContent(rich, [pngImage()], ["/tmp/original.png"]))).toBe(original);
+		const variants = [
+			savedDraftContent(["body", { type: "image", n: 1 }], [pngImage()], ["/tmp/original.png"]),
+			savedDraftContent([...rich, " changed"], content.images, content.imageLinks),
+			savedDraftContent(rich, [pngImage("bmV3")], content.imageLinks),
+			savedDraftContent(rich, [{ ...pngImage(), mimeType: "image/jpeg" }], content.imageLinks),
+			savedDraftContent(rich, content.images, ["/tmp/changed.png"]),
+		];
+		for (const variant of variants) {
+			const saved = await store.save(variant);
+			expect(saved.id).not.toBe(original.id);
+			expect(await store.save(variant)).toBe(saved);
+		}
+		expect(store.list()).toHaveLength(variants.length + 1);
+		const separate = new DraftStash(SessionManager.inMemory());
+		const independent = await separate.save(content);
+		expect(independent.id).not.toBe(original.id);
+		expect(separate.list()).toEqual([independent]);
+		expect(store.list()).toContain(original);
+		await manager.newSession();
+		await expect(store.save(content)).rejects.toThrow("The session changed");
+		const next = new DraftStash(manager);
+		const nextSaved = await next.save(content);
+		expect(nextSaved.id).not.toBe(original.id);
+		expect(next.list()).toEqual([nextSaved]);
+	});
+
+	it("serializes duplicate detection with concurrent publication and failed-save rollback", async () => {
+		for (const failFirst of [false, true]) {
+			const storage = new HeldStorage();
+			const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "concurrent"), storage);
+			await manager.ensureOnDisk();
+			try {
+				const content = savedDraftContent(["concurrent ", { type: "image", n: 1 }], [pngImage()]);
+				const pause = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+				storage.pause = pause;
+				const first = new DraftStash(manager).save(content).catch(error => {
+					expect(error.message).toBe("stash storage unavailable");
+					return undefined;
+				});
+				await pause.entered.promise;
+				const second = new DraftStash(manager).save(content);
+				storage.failNext = failFirst;
+				pause.release.resolve();
+				const [firstSaved, secondSaved] = await Promise.all([first, second]);
+				if (failFirst) expect(firstSaved).toBeUndefined();
+				else expect(firstSaved).toBe(secondSaved);
+				expect(new DraftStash(manager).list()).toEqual([secondSaved]);
+				expect(
+					manager.getEntriesView().filter(entry => entry.type === "custom" && entry.customType === "draft-stash"),
+				).toHaveLength(1);
+				const reopened = await SessionManager.open(manager.getSessionFile()!, undefined, storage, {
+					suppressBreadcrumb: true,
+				});
+				try {
+					const store = new DraftStash(reopened);
+					expect(store.list()).toEqual([secondSaved]);
+					expect((await store.save(content)).id).toBe(secondSaved.id);
+					expect(store.list()).toEqual([secondSaved]);
+				} finally {
+					await reopened.close();
+				}
+			} finally {
+				await manager.close();
+			}
+		}
 	});
 
 	it("routes Enter and follow-up stash commands locally without hooks, history, messages, or model calls", async () => {
@@ -374,25 +475,81 @@ describe("unsent session draft stash", () => {
 		expect(t.editor.text()).toBe("");
 	});
 
-	it("removes only the exact restored once draft after acceptance, preserves edits, and updates sidebar count", async () => {
+	it("removes only an unchanged restored snapshot after acceptance, not unrelated or newer input", async () => {
 		const t = harness();
 		t.editor.setText("saved");
 		await t.stash.shortcut();
 		const id = t.saved()[0]!.id;
 		await t.stash.restore(id, "once");
-		t.editor.insertText(" edited");
 		const submitted = t.editor.richText();
-		const unrelated = ["saved edited"];
+		const unrelated = ["saved"];
 		await acceptPromptReceipt(unrelated, t.ctx.session);
 		expect(t.stash.sidebar().total).toBe(1);
 		const canonical = {};
 		copyPromptReceipt(submitted, canonical);
 		t.editor.clearDraft();
+		t.editor.insertText("next draft");
 		expect(t.saved()).toHaveLength(1);
 		await acceptPromptReceipt(canonical, t.ctx.session);
 		expect(t.stash.sidebar().total).toBe(0);
 		await acceptPromptReceipt(canonical, t.ctx.session);
 		expect(t.saved()).toEqual([]);
+		expect(t.editor.text()).toBe("next draft");
+	});
+
+	it("retains the original after ordinary edits or whole-text replacement, even if later input matches", async () => {
+		for (const replace of [false, true]) {
+			const t = harness();
+			t.editor.setText("saved");
+			await t.stash.shortcut();
+			const original = t.saved()[0]!;
+			await t.stash.restore(original.id, "once");
+			if (replace) t.editor.field.fieldSelection!.anchor = 0;
+			t.editor.insertText(replace ? "replacement" : " edited");
+			expect(t.editor.text()).toBe(replace ? "replacement" : "saved edited");
+			const submitted = t.editor.richText();
+			const canonical = {};
+			copyPromptReceipt(submitted, canonical);
+			t.editor.setText("saved");
+			await acceptPromptReceipt(canonical, t.ctx.session);
+			expect(t.saved()).toEqual([original]);
+		}
+	});
+
+	it("retains originals after attachment bytes, MIME type, links, or rich chips change", async () => {
+		for (const change of ["none", "bytes", "mime", "link", "chip"] as const) {
+			const t = harness();
+			t.editor.setRichText(
+				[
+					{ type: "mention", category: "file", label: "source", url: "local://original.ts" },
+					{ type: "image", n: 1 },
+				],
+				[pngImage()],
+				["/tmp/original.png"],
+			);
+			await t.stash.shortcut();
+			const original = t.saved()[0]!;
+			await t.stash.restore(original.id, "once");
+			if (change === "bytes") t.editor.pendingImages[0] = pngImage("bmV3");
+			if (change === "mime") t.editor.pendingImages[0] = { ...pngImage(), mimeType: "image/jpeg" };
+			if (change === "link") t.editor.pendingImageLinks[0] = "/tmp/changed.png";
+			if (change === "chip") {
+				t.editor.field.fieldSelection!.anchor = 0;
+				t.editor.insertRichText(
+					[
+						{ type: "mention", category: "file", label: "source", url: "local://changed.ts" },
+						{ type: "image", n: 1 },
+					],
+					original.images,
+					original.imageLinks,
+				);
+			}
+			const canonical = {};
+			copyPromptReceipt(t.editor.richText(), canonical);
+			t.editor.clearDraft();
+			await acceptPromptReceipt(canonical, t.ctx.session);
+			expect(t.saved()).toEqual(change === "none" ? [] : [original]);
+		}
 	});
 
 	it("keeps copies on replacement, restash, session/view change, and nonconsuming restore", async () => {
@@ -411,7 +568,7 @@ describe("unsent session draft stash", () => {
 			}
 			await acceptPromptReceipt(input, t.ctx.session);
 			t.ctx.sessionManager = t.manager;
-			expect(t.saved().length).toBe(action === "restash" ? 2 : 1);
+			expect(t.saved()).toHaveLength(1);
 		}
 	});
 
@@ -452,7 +609,10 @@ describe("unsent session draft stash", () => {
 describe("restore-once live dispatch", () => {
 	const sessions = useSessionHarness();
 
-	async function restored(options: Pick<SessionOptions, "streamFn" | "tools" | "mock"> = {}, text = "saved") {
+	async function restored(
+		options: Pick<SessionOptions, "streamFn" | "tools" | "mock"> = {},
+		draft: string | SavedDraftContent = "saved",
+	) {
 		const created = sessions.create({
 			...options,
 			settings: { "compaction.enabled": false, "todo.enabled": false, "retry.enabled": false },
@@ -461,7 +621,8 @@ describe("restore-once live dispatch", () => {
 		t.ctx.session = created.session;
 		// The fixture's default view is its stub; real dispatch uses this exact session identity.
 		Object.defineProperty(t.ctx, "viewSession", { value: created.session, configurable: true, writable: true });
-		t.editor.setText(text);
+		if (typeof draft === "string") t.editor.setText(draft);
+		else t.editor.setRichText(draft.richText, draft.images, draft.imageLinks);
 		await t.stash.shortcut();
 		await t.stash.restore(t.saved()[0]!.id, "once");
 		const input = new InputController(t.ctx);
@@ -473,21 +634,62 @@ describe("restore-once live dispatch", () => {
 		await session.sessionManager.appendEntriesAtomically(() => {});
 	}
 
-	it("accepts an edited Enter submission and never consumes an unrelated identical prompt", async () => {
-		const { session, t, input } = await restored();
-		await session.prompt("saved");
-		await settleWrites(session);
-		expect(t.saved()).toHaveLength(1);
-		t.editor.insertText(" edited");
-		t.editor.submit();
-		await input.waitForSubmissionDispatches();
-		await settleWrites(session);
-		expect(t.saved()).toEqual([]);
-		expect(t.stash.sidebar().total).toBe(0);
-		expect(session.messages.filter(message => message.role === "user")).toMatchObject([
-			{ content: [{ type: "text", text: "saved" }] },
-			{ content: [{ type: "text", text: "saved edited" }] },
-		]);
+	it("gates live Enter acceptance on unchanged submitted text, not unrelated identical prompts", async () => {
+		for (const change of ["none", "edit", "replace"] as const) {
+			const { session, t, input } = await restored();
+			await session.prompt("saved");
+			await settleWrites(session);
+			expect(t.saved()).toHaveLength(1);
+			if (change === "replace") t.editor.field.fieldSelection!.anchor = 0;
+			if (change !== "none") t.editor.insertText(change === "replace" ? "replacement" : " edited");
+			const submittedText = t.editor.text();
+			t.editor.submit();
+			t.editor.insertText("next draft");
+			await input.waitForSubmissionDispatches();
+			await settleWrites(session);
+			expect(t.saved()).toHaveLength(change === "none" ? 0 : 1);
+			expect(t.stash.sidebar().total).toBe(change === "none" ? 0 : 1);
+			expect(t.editor.text()).toBe("next draft");
+			expect(session.messages.filter(message => message.role === "user")).toMatchObject([
+				{ content: [{ type: "text", text: "saved" }] },
+				{ content: [{ type: "text", text: submittedText }] },
+			]);
+		}
+	});
+
+	it("gates live attachment submissions on the detached bytes, MIME type, links, and rich chips", async () => {
+		const draft = savedDraftContent(
+			[
+				{ type: "mention", category: "file", label: "source", url: "local://original.ts" },
+				{ type: "image", n: 1 },
+			],
+			[pngImage()],
+			["/tmp/original.png"],
+		);
+		for (const change of ["none", "bytes", "mime", "link", "chip"] as const) {
+			const { session, t, input } = await restored({}, draft);
+			if (change === "bytes") t.editor.pendingImages[0] = pngImage("bmV3");
+			if (change === "mime") t.editor.pendingImages[0] = { ...pngImage(), mimeType: "image/jpeg" };
+			if (change === "link") t.editor.pendingImageLinks[0] = "/tmp/changed.png";
+			if (change === "chip") {
+				t.editor.field.fieldSelection!.anchor = 0;
+				t.editor.insertRichText(
+					[
+						{ type: "mention", category: "file", label: "source", url: "local://changed.ts" },
+						{ type: "image", n: 1 },
+					],
+					draft.images,
+					draft.imageLinks,
+				);
+			}
+			t.editor.submit();
+			t.editor.insertText("next draft");
+			await input.waitForSubmissionDispatches();
+			await settleWrites(session);
+			expect(session.messages.filter(message => message.role === "user")).toHaveLength(1);
+			expect(t.saved()).toHaveLength(change === "none" ? 0 : 1);
+			expect(t.editor.text()).toBe("next draft");
+		}
 	});
 
 	it("keeps the saved copy when preflight rejects before live acceptance", async () => {
@@ -557,7 +759,7 @@ describe("restore-once live dispatch", () => {
 		}
 	});
 
-	it("consumes a split queued Enter draft only after all parts dispatch", async () => {
+	it.each([false, true])("checks split queued draft identity before dispatch (edited=%s)", async edited => {
 		const entered = Promise.withResolvers<void>();
 		const release = Promise.withResolvers<void>();
 		const { session, agent, t, input } = await restored(
@@ -581,21 +783,24 @@ describe("restore-once live dispatch", () => {
 		const running = session.prompt("active");
 		try {
 			await entered.promise;
+			if (edited) t.editor.insertText(" edited");
 			t.editor.submit();
 			await input.waitForSubmissionDispatches();
 			expect(agent.peekFollowUpQueue()).toHaveLength(2);
 			expect(t.saved()).toHaveLength(1);
+			t.editor.setText("next draft");
 		} finally {
 			release.resolve();
 		}
 		await running;
 		await session.waitForIdle();
 		await settleWrites(session);
-		expect(t.saved()).toEqual([]);
+		expect(t.saved()).toHaveLength(edited ? 1 : 0);
+		expect(t.editor.text()).toBe("next draft");
 		expect(session.messages.filter(message => message.role === "user")).toMatchObject([
 			{ content: [{ type: "text", text: "active" }] },
 			{ content: [{ type: "text", text: "first" }] },
-			{ content: [{ type: "text", text: "second" }] },
+			{ content: [{ type: "text", text: edited ? "second edited" : "second" }] },
 		]);
 	});
 });

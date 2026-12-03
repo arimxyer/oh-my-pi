@@ -153,10 +153,15 @@ export class DraftStash {
 		return cache.list;
 	}
 
-	async save(content: SavedDraftContent): Promise<SavedDraft> {
-		const draft: SavedDraft = { ...content, id: randomUUID(), createdAt: Date.now() };
-		await this.#write({ sessionId: this.#sessionId, operation: "save", draft });
-		return draft;
+	save(content: SavedDraftContent): Promise<SavedDraft> {
+		return this.manager.appendEntriesAtomically(() => {
+			// Check under the persistence lock: another save may still be publishing or rolling back.
+			const existing = this.list().find(draft => sameSavedDraft(draft, content));
+			if (existing) return existing;
+			const draft: SavedDraft = { ...content, id: randomUUID(), createdAt: Date.now() };
+			this.manager.appendCustomEntry(STASH_ENTRY, { sessionId: this.#sessionId, operation: "save", draft });
+			return draft;
+		});
 	}
 
 	async remove(id: string): Promise<void> {
