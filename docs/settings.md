@@ -1101,14 +1101,18 @@ On narrow or inline terminals, `/sidebar on` and `/sidebar focus` open a tempora
 Tern keeps its existing native layout.
 
 `/ports` shows the same project TCP listener data without opening the sidebar.
-Ports shows a snapshot and its scan age, not a live port monitor.
-Opening the Ports section or running `/ports` requests a new scan.
+Ports keeps a listener count and up to three addresses in the sidebar, without an always-visible snapshot timer.
+Select an address or **View details**, or press `v` with Ports selected by Tab, to open read-only details.
+The compact panel stays above the input in the conversation lane and returns focus to the sidebar when closed.
+Details include listener addresses, PIDs, commands, scope, limitations, and a grouped age such as `just now` or `2m ago`.
+The age describes the observation when details opened; it does not count seconds.
+Opening Ports, opening its details, or running `/ports` requests a new scan.
 While Ports is open, managed-service lifecycle changes in the project also refresh it.
 There is no periodic port scan. Elapsed time and unrelated sidebar updates do not scan processes.
-For servers started outside OMP, reopen Ports or run `/ports` to refresh the snapshot.
+For servers started outside OMP, reopen Ports or its details, or run `/ports`, to refresh the snapshot.
 Linux discovery includes processes started outside OMP when their working directory belongs to the project.
 It does not assign ports to projects from port numbers or process names.
-The sidebar summarizes scan limits; `/ports` includes the full scope and limitations.
+Details include the full scope and limitations; `/ports` also keeps the exact observation timestamp.
 Other platforms report unsupported discovery rather than an empty port list.
 
 #### Status line details

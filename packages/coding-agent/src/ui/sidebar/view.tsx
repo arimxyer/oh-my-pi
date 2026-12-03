@@ -44,12 +44,6 @@ export interface SidebarProps {
 export function Sidebar(props: SidebarProps): JSXNode {
 	const model = props.model;
 	const scrollRequest = signal<ScrollRequest | undefined>(undefined);
-	const portsAge = computed(() => {
-		model.revision();
-		const ports = model.ports();
-		if (!ports || ports.status === "unsupported" || ports.status === "unavailable") return "";
-		return `Snapshot · ${formatDuration(Math.max(0, Date.now() - ports.observedAt))} ago`;
-	});
 	const agents = computed(() => {
 		model.revision();
 		return model.source()?.agents() ?? [];
@@ -319,6 +313,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					openStash();
 					return true;
 				}
+				if (selectedSection() === "ports" && id === "v") {
+					model.source.peek()?.openPorts();
+					return true;
+				}
 				if (nativeRendering() && NATIVE_SCROLL_KEYS[id])
 					scrollRequest.set({ by: NATIVE_SCROLL_KEYS[id]!, n: (scrollRequest.peek()?.n ?? 0) + 1 });
 				if (id === "up" || id === "down") model.scroll(id === "up" ? -1 : 1);
@@ -348,6 +346,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 				else if (act.startsWith("job:")) source?.openJobs(act.slice(4));
 				else if (act.startsWith("agent:")) source?.focusAgent(act.slice(6));
 				else if (act === "session") source?.openSession();
+				else if (act === "ports") source?.openPorts();
 				else if (act.startsWith("stash:")) {
 					const [owner, id] = act.slice(6).split("/");
 					if (owner) source?.openStash(owner, id || undefined);
@@ -520,57 +519,32 @@ export function Sidebar(props: SidebarProps): JSXNode {
 						"Ports",
 						() => {
 							const ports = model.ports();
-							if (!ports || ports.status === "unsupported" || ports.status === "unavailable") return undefined;
+							if (!ports) return model.portsPending() ? "scanning" : undefined;
+							if (ports.status === "unsupported") return "unsupported";
+							if (ports.status === "unavailable") return "unavailable";
 							const count = ports.listeners.length;
-							return count ? `${count} ${count === 1 ? "listener" : "listeners"}` : "none";
+							return `${count ? `${count} ${count === 1 ? "listener" : "listeners"}` : "none"}${ports.status === "partial" ? " · partial" : ""}`;
 						},
 						() => {
 							const ports = model.ports();
-							if (!ports)
-								return line([
-									{
-										t: model.portsPending() ? "Scanning project listeners…" : "No scan available",
-										s: "muted",
-									},
-								]);
-							const sep = currentTheme().symbols.symbol("sep.dot");
-							if (ports.status === "unsupported" || ports.status === "unavailable")
-								return (
-									<col>
-										{line([
-											{
-												t: sidebarText(
-													`${ports.status === "unsupported" ? "Unsupported" : "Unavailable"}: ${ports.reason}`,
-												),
-												s: "muted",
-											},
-										])}
-										{line([{ t: "/ports for details", s: "dim" }])}
-									</col>
-								);
 							return (
 								<col>
-									{line([{ t: portsAge(), s: "muted" }])}
-									{model.portsPending() ? line([{ t: "Refreshing snapshot…", s: "muted" }]) : undefined}
-									{ports.listeners.map(port => (
-										<col>
-											{line([
-												{
-													t: `${port.family === "ipv6" ? `[${port.address}]` : port.address}:${port.port}`,
-												},
-												{ t: `${sep}${port.exposure}`, s: "dim" },
-											])}
-											{line([{ t: sidebarText(`${port.command}${sep}PID ${port.pid}`), s: "dim" }])}
-										</col>
-									))}
-									{line(
-										ports.status === "partial"
-											? [
-													{ t: "Partial scan", s: "warning" },
-													{ t: `${sep}/ports for limits`, s: "dim" },
-												]
-											: [{ t: "/ports for scope and limits", s: "dim" }],
-									)}
+									{ports &&
+										(ports.status === "ok" || ports.status === "partial") &&
+										ports.listeners.slice(0, 3).map(port =>
+											line(
+												[
+													{
+														t: `${port.family === "ipv6" ? `[${port.address}]` : port.address}:${port.port}`,
+														s: "muted",
+													},
+												],
+												"ports",
+											),
+										)}
+									{line([{ t: "View details ", s: "muted" }, ...keyHintSpans("v", "open")], "ports", {
+										title: "Project TCP listeners and scan limits. Read-only; never sends.",
+									})}
 								</col>
 							);
 						},
