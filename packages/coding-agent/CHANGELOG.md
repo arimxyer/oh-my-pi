@@ -205,6 +205,7 @@
 
 ### Fixed
 
+- Restore numbered actions in saved-draft menus.
 - Keep sidebar draft pickers compact above the input, within the conversation lane, and return focus to the sidebar when closed.
 - Place terminal Jobs above the composer, keeping drafts and the sidebar visible. The bounded modal keeps live output visible and restores nested sidebar focus when closed.
 - Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
