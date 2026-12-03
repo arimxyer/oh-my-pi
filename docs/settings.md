@@ -1085,8 +1085,8 @@ Sidebar text wraps to the available width.
 The session section shows only the preset; select it to open full details.
 
 The sidebar scrolls independently from the conversation.
-Shortcut hints stay at the bottom while content scrolls and show the configured sidebar toggle binding.
-Use `/sidebar focus` for keyboard navigation; Escape returns to the input.
+A single hint line at the bottom shows the configured sidebar toggle binding while content scrolls.
+Use `/sidebar focus` for keyboard navigation; navigation hints appear above that line while the sidebar has focus, and Escape returns to the input.
 Section headings collapse or expand their contents.
 Selecting an agent or job opens its existing detail view.
 On narrow or inline terminals, `/sidebar on` and `/sidebar focus` open a temporary panel instead.
