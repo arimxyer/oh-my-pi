@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { TranscriptReplica } from "../../../src/modes/interactive/transcript-replica";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
@@ -27,6 +28,7 @@ import {
 	createInteractiveModeContext,
 	renderTranscript,
 } from "../../helpers/interactive-mode-context";
+import { AGENT_START, agentEnd, toolEnd, toolStart, useControllerEnv } from "../../helpers/ucodingagen14";
 
 function bash(ctx: InteractiveModeContext, id: string, output: string, isError = false): void {
 	const pending = ctx.presentToolCall({
@@ -439,6 +441,244 @@ describe("grouped display boundaries", () => {
 		expect(text).not.toContain("tool calls");
 		ctx.toolActivity = "grouped";
 		expect(renderTranscript(ctx).join("\n")).toContain("▸ 2 tool calls");
+	});
+});
+
+describe("following live grouped activity", () => {
+	useControllerEnv({ "display.smoothStreaming": false });
+	const controllers: EventController[] = [];
+	afterEach(() => {
+		for (const controller of controllers) controller.dispose();
+		controllers.length = 0;
+	});
+
+	function fixture(enabled = true) {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		contextDisplay(ctx).followActiveActivity.set(enabled);
+		const controller = new EventController(ctx);
+		controllers.push(controller);
+		const start = (id: string) => controller.handleEvent(toolStart(id, "bash", { command: `echo ${id}` }));
+		const finish = (id: string) =>
+			controller.handleEvent(toolEnd(id, "bash", { content: [{ type: "text", text: `${id}-output` }] }));
+		const screen = () => renderTranscript(ctx).join("\n");
+		const children = () =>
+			renderTranscript(ctx)
+				.filter(row => /^[├└]─/.test(row))
+				.join("\n");
+		return { ctx, controller, start, finish, screen, children };
+	}
+
+	it.each([false, true])("follows call growth and quiet gaps only when enabled (%s)", async enabled => {
+		const { controller, start, finish, screen, children } = fixture(enabled);
+		await controller.handleEvent(AGENT_START);
+		await start("one");
+		expect(screen()).toContain(`${enabled ? "▾" : "▸"} 1 tool call`);
+		await finish("one");
+		expect(screen()).toContain(`${enabled ? "▾" : "▸"} 1 tool call`);
+		expect(children().includes("echo one")).toBe(enabled);
+		expect(screen()).not.toContain("one-output");
+		await start("two");
+		expect(screen()).toContain(`${enabled ? "▾" : "▸"} 2 tool calls`);
+		expect(children().includes("echo two")).toBe(enabled);
+		await finish("two");
+		expect(screen()).not.toContain("two-output");
+	});
+
+	it("folds at the first visible streamed reply, including its leading thinking, then follows the next group", async () => {
+		const { ctx, controller, start, finish, screen, children } = fixture();
+		await controller.handleEvent(AGENT_START);
+		await start("one");
+		await finish("one");
+		const view = ctx.presentAssistant();
+		ctx.noteActivity(view.block);
+		view.transient.set(true);
+		view.message.set(reply("   "));
+		expect(screen()).toContain("▾ 1 tool call");
+		view.message.set({
+			...reply(""),
+			content: [{ type: "thinking", thinking: "LEADING_THOUGHT" }],
+		});
+		expect(screen()).toContain("▾ 1 thinking block · 1 tool call");
+		view.message.set({
+			...reply(""),
+			content: [
+				{ type: "thinking", thinking: "LEADING_THOUGHT" },
+				{ type: "text", text: "An interim reply begins" },
+			],
+		});
+		expect(view.finalized()).toBe(false);
+		expect(screen()).toContain("▸ 1 thinking block · 1 tool call");
+		expect(screen()).toContain("An interim reply begins");
+		expect(children()).not.toContain("echo one");
+		view.transient.set(false);
+		view.finalized.set(true);
+		await start("two");
+		expect(screen()).toContain("▾ 1 tool call");
+		expect(children()).toContain("echo two");
+		expect(children()).not.toContain("echo one");
+	});
+
+	it("keeps manual group and child choices through growth, replies and automatic following", async () => {
+		const { ctx, controller, start, finish } = fixture();
+		await controller.handleEvent(AGENT_START);
+		await start("one");
+		await finish("one");
+		const term = attachTerminal(ctx, { columns: 140, rows: 60 });
+		const screen = () => term.screen().join("\n");
+		const click = (label: string) => {
+			const row = term
+				.screen()
+				.findIndex(
+					line => line.includes(label) && (label.startsWith("▸") || label.startsWith("▾") || /^[├└]─/.test(line)),
+				);
+			expect(row).toBeGreaterThanOrEqual(0);
+			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+		};
+		try {
+			expect(screen()).not.toContain("one-output");
+			click("echo one");
+			expect(screen()).toContain("one-output");
+			click("▾ 1 tool call");
+			await start("two");
+			await finish("two");
+			term.render();
+			expect(screen()).toContain("▸ 2 tool calls");
+			expect(term.screen().some(line => /^[├└]─/.test(line) && line.includes("echo two"))).toBe(false);
+			click("▸ 2 tool calls");
+			expect(screen()).toContain("one-output");
+			expect(screen()).not.toContain("two-output");
+			ctx.presentAssistant(reply("A final reply."));
+			term.render();
+			expect(screen()).toContain("▾ 2 tool calls");
+			expect(screen()).toContain("one-output");
+			await start("three");
+			term.render();
+			expect(screen()).toContain("▾ 1 tool call");
+			expect(screen()).toContain("echo three");
+			expect(screen()).toContain("one-output");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	it.each(["output", "groups"] as const)("keeps the global %s toggle above automatic following", async toggle => {
+		const { ctx, controller, start, finish, screen, children } = fixture();
+		await controller.handleEvent(AGENT_START);
+		await start("one");
+		await finish("one");
+		if (toggle === "output") {
+			ctx.toolOutputExpanded = true;
+			expect(screen()).toContain("one-output");
+			ctx.toolOutputExpanded = false;
+		} else {
+			expect(ctx.toggleToolRuns()).toBe("folded");
+		}
+		expect(screen()).toContain("▸ 1 tool call");
+		await start("two");
+		ctx.presentAssistant(reply("An interim reply."));
+		await start("three");
+		expect(screen()).toContain("▸ 2 tool calls");
+		expect(screen()).toContain("▸ 1 tool call");
+		expect(children()).not.toContain("echo three");
+		if (toggle === "output") ctx.toolOutputExpanded = true;
+		else expect(ctx.toggleToolRuns()).toBe("opened");
+		ctx.presentAssistant(reply("The final reply."));
+		await controller.handleEvent(agentEnd());
+		expect(screen()).toContain("▾ 2 tool calls");
+		expect(screen()).toContain("▾ 1 tool call");
+		expect(screen()).toContain("echo three");
+	});
+
+	it("never treats a replayed pending tool or restored thinking as live activity", () => {
+		const { ctx, screen, children } = fixture();
+		const messages: AgentMessage[] = [
+			{
+				...reply(""),
+				content: [
+					{ type: "thinking", thinking: "OLD_THOUGHT" },
+					{ type: "toolCall", id: "old", name: "bash", arguments: { command: "echo old" } },
+				],
+				stopReason: "toolUse",
+			},
+		];
+		const helpers = new UiHelpers(ctx);
+		const steps = helpers.replaySteps(ctx, { messages });
+		while (!steps.next().done) {
+			expect(screen()).not.toContain("▾");
+		}
+		expect(screen()).toContain("▸ 1 thinking block · 1 tool call");
+		expect(children()).not.toContain("echo old");
+		expect(screen()).not.toContain("OLD_THOUGHT");
+		contextDisplay(ctx).followActiveActivity.set(false);
+		contextDisplay(ctx).followActiveActivity.set(true);
+		expect(screen()).toContain("▸ 1 thinking block · 1 tool call");
+	});
+
+	it.each(["aborted", "error", "idle"] as const)(
+		"settles automatic expansion after %s without reopening old work",
+		async outcome => {
+			const { ctx, controller, start, finish, screen, children } = fixture();
+			await controller.handleEvent(AGENT_START);
+			await start("one");
+			await finish("one");
+			expect(screen()).toContain("▾ 1 tool call");
+			const message: AssistantMessage = { ...reply(""), stopReason: outcome === "idle" ? "stop" : outcome };
+			if (outcome !== "idle") {
+				await controller.handleEvent({ type: "message_start", message });
+				await controller.handleEvent({ type: "message_end", message });
+				expect(screen()).toContain("▸ 1 tool call");
+			}
+			await controller.handleEvent(agentEnd(outcome === "idle" ? [] : [message]));
+			expect(screen()).toContain("▸ 1 tool call");
+			expect(children()).not.toContain("echo one");
+			contextDisplay(ctx).followActiveActivity.set(false);
+			contextDisplay(ctx).followActiveActivity.set(true);
+			await controller.handleEvent(AGENT_START);
+			expect(screen()).toContain("▸ 1 tool call");
+			// Mount the next prompt through the presenter, without the fixture's inert message sink.
+			ctx.presentMessage({ role: "user", content: "Continue", attribution: "user", timestamp: 1 });
+			await start("two");
+			expect(screen()).toContain("▸ 1 tool call");
+			expect(screen()).toContain("▾ 1 tool call");
+		},
+	);
+
+	it("follows a live completion-only group, but leaves idle deliveries folded", async () => {
+		const active = { value: true };
+		const ctx = createInteractiveModeContext({
+			session: {
+				get runStartedAt() {
+					return active.value ? 0 : undefined;
+				},
+			},
+		});
+		ctx.toolActivity = "grouped";
+		contextDisplay(ctx).followActiveActivity.set(true);
+		const helpers = new UiHelpers(ctx);
+		ctx.addMessageToChat = helpers.addMessageToChat.bind(helpers);
+		const controller = new EventController(ctx);
+		controllers.push(controller);
+		const completion = (id: string, timestamp: number) =>
+			controller.handleEvent({
+				type: "message_start",
+				message: {
+					role: "custom",
+					customType: "async-result",
+					content: "Completed",
+					display: true,
+					details: { jobId: id, type: "task" },
+					timestamp,
+				},
+			});
+		await completion("live-job", 1);
+		expect(renderTranscript(ctx).join("\n")).toContain("▾ 1 completion");
+		ctx.presentAssistant(reply("The agent replied."));
+		active.value = false;
+		await completion("idle-job", 2);
+		const text = renderTranscript(ctx).join("\n");
+		expect(text.match(/▸ 1 completion/g)).toHaveLength(2);
+		expect(text).not.toContain("idle-job");
 	});
 });
 
@@ -925,6 +1165,7 @@ describe("synthetic file-change cards in groups", () => {
 			},
 		});
 		ctx.toolActivity = "grouped";
+		contextDisplay(ctx).followActiveActivity.set(true);
 		return ctx;
 	}
 
@@ -979,6 +1220,7 @@ describe("synthetic file-change cards in groups", () => {
 						display: {
 							toolOutputExpanded: display.toolOutputExpanded,
 							toolActivity: display.toolActivity,
+							followActiveActivity: display.followActiveActivity,
 							hideThinking: display.hideThinkingBlock,
 							proseOnlyThinking: display.proseOnlyThinking,
 							expandThinkingBlocks: display.expandThinkingBlocks,

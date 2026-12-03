@@ -931,7 +931,10 @@ export class EventController {
 	}
 
 	#getReadGroup(): PendingTool {
-		if (!this.#lastReadGroup) this.#lastReadGroup = this.ctx.presentReadGroup();
+		if (!this.#lastReadGroup) {
+			this.#lastReadGroup = this.ctx.presentReadGroup();
+			this.ctx.noteActivity(this.#lastReadGroup.block);
+		}
 		return this.#lastReadGroup;
 	}
 
@@ -1169,6 +1172,7 @@ export class EventController {
 			contentOffset,
 			before: this.#blockAfter(this.#toolTimelineComponents.get(toolCallId)?.block),
 		});
+		this.ctx.noteActivity(view.block);
 		batch(() => {
 			view.transient.set(opts?.transient === true);
 			view.message.set(segment);
@@ -1199,6 +1203,7 @@ export class EventController {
 			...(this.ctx.streamingMessage ? { timestamp: this.ctx.streamingMessage.timestamp } : {}),
 		});
 		if (run) card.call?.setRun(run);
+		this.ctx.noteActivity(card.block);
 		this.#trackPreview(toolCallId, name, tool);
 		this.#applyPendingStreamPreview(toolCallId, card);
 		this.ctx.pendingTools.set(toolCallId, card);
@@ -1704,6 +1709,7 @@ export class EventController {
 	 * session's transcript and must not bleed into the new one.
 	 */
 	resetTranscriptAnchors(): void {
+		this.ctx.noteActivity();
 		if (this.#messageUpdateTimer) {
 			clearTimeout(this.#messageUpdateTimer);
 			this.#messageUpdateTimer = undefined;
@@ -1860,6 +1866,7 @@ export class EventController {
 	}
 
 	async #handleAgentStart(_event: Extract<AgentSessionEvent, { type: "agent_start" }>): Promise<void> {
+		this.ctx.noteActivity();
 		// A loop started before the interrupt landed; that abort ends this loop
 		// as a plain user interrupt. Only main's run waits on outside work.
 		if (this.ctx.viewSession === this.ctx.session) this.#stoppedWaiting = false;
@@ -1964,7 +1971,10 @@ export class EventController {
 				!this.#displaceablePollComponent ||
 				!joinNotify(this.#displaceablePollComponent, event.message, this.ctx.shell.transcript)
 			) {
-				this.ctx.addMessageToChat(event.message);
+				const blocks = this.ctx.addMessageToChat(event.message);
+				if (this.ctx.viewSession.runStartedAt !== undefined) {
+					for (const block of blocks) this.ctx.noteActivity(block);
+				}
 				if (event.message.role !== "custom" || event.message.display) {
 					this.#closeOpenWait();
 					this.#repositionPendingReply();
@@ -2062,6 +2072,7 @@ export class EventController {
 				const live = this.ctx.viewSession.requests.live;
 				if (live && live.endedAt === undefined) view.request.set(live);
 			}
+			this.ctx.noteActivity(view.block);
 			this.ctx.streaming = view;
 			this.ctx.streamingMessage = event.message;
 			const timeline = splitAssistantMessageToolTimeline(event.message);
@@ -2504,6 +2515,7 @@ export class EventController {
 		const generation = this.#dispatchGeneration;
 		const streaming = this.ctx.streaming;
 		if (streaming) {
+			this.ctx.noteActivity(streaming.block);
 			// Rendered replies read the effective visibility reactively; the reveal caches it.
 			if (this.ctx.noteDisplayableThinkingContent(message)) this.#streamingReveal.resyncVisibility();
 			this.ctx.streamingMessage = message;
@@ -2961,6 +2973,7 @@ export class EventController {
 			const component =
 				this.ctx.pendingTools.get(event.toolCallId) ?? this.#toolTimelineComponents.get(event.toolCallId);
 			if (component) {
+				this.ctx.noteActivity(component.block);
 				component.updateArgs(renderArgsWithIntent(event.args, event.intent), event.toolCallId);
 				component.setArgsComplete(event.toolCallId);
 				component.setExecutionStarted(event.toolCallId);
@@ -2988,6 +3001,7 @@ export class EventController {
 		if (component) {
 			const parked = this.#backgroundCallIds.has(event.toolCallId);
 			const viewportOnly = parked && followsViewportOnly(event.toolName, this.ctx.shell.native());
+			if (!parked && this.ctx.viewSession.runStartedAt !== undefined) this.ctx.noteActivity(component.block);
 			if (viewportOnly && this.ctx.shell.transcript.contentInHistory(component.block)) {
 				// Its content is in scrollback: later frames would rewrite rows history already holds.
 				component.seal();
@@ -3259,6 +3273,7 @@ export class EventController {
 
 	async #handleAgentEnd(event: Extract<AgentSessionEvent, { type: "agent_end" }>): Promise<void> {
 		this.#dropStalePendingReply();
+		this.ctx.noteActivity();
 		const viewIsMain = this.ctx.viewSession === this.ctx.session;
 		// Only main's run waits on outside work; a focused worker's end must not consume that stop.
 		const stoppedWaiting = viewIsMain && this.#stoppedWaiting;

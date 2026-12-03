@@ -1089,6 +1089,19 @@ export const cfgDisplayToolActivity = register({
 /** {@link cfgDisplayToolActivity}'s value. */
 export type ToolActivityMode = (typeof TOOL_ACTIVITY_MODES)[number];
 
+export const cfgDisplayFollowActiveActivity = register({
+	id: "display.followActiveActivity",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Follow Active Activity",
+		description:
+			"In grouped mode, open the current activity list until the next assistant reply; keep manual expansion choices",
+	},
+});
+
 export const cfgDisplayUsageEnabled = register({
 	id: "display.usage.enabled",
 	type: "boolean",
