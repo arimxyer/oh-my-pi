@@ -262,7 +262,7 @@ export function thinkingTail(message: AssistantMessage): number | undefined {
 			tail = "text";
 			index = i;
 		} else if (content.type === "thinking" && canonicalizeMessage(content.thinking)) {
-			tail = "thinking";
+			tail = (content.duration ?? content.thinkingTiming?.durationMs) === undefined ? "thinking" : undefined;
 			index = i;
 		}
 	}

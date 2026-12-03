@@ -10,4 +10,10 @@ describe("declarative subcommand completion", () => {
 		expect(inlineHint).toBeTruthy();
 		expect(items?.map(item => item.hint)).toEqual([inlineHint]);
 	});
+
+	it("completes the optional /ports details request", async () => {
+		const ports = BUILTIN_SLASH_COMMANDS.find(command => command.name === "ports");
+		expect(ports?.subcommandOptional).toBe(true);
+		expect((await ports?.getArgumentCompletions?.("det"))?.map(item => item.value)).toEqual(["details "]);
+	});
 });

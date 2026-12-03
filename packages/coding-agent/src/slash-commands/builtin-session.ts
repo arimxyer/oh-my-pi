@@ -430,9 +430,20 @@ export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 		name: "ports",
 		icon: "jobs",
 		description: "Show project TCP listening ports and their owning processes",
-		handle: async (_command, runtime) => {
+		allowArgs: true,
+		inlineHint: "[details]",
+		subcommands: subcommands({
+			details: "Include full scan notes",
+		}),
+		subcommandOptional: true,
+		handle: async (command, runtime) => {
+			const arg = command.args.trim().toLowerCase();
+			if (arg && arg !== "details") {
+				await runtime.output("Usage: /ports [details]");
+				return;
+			}
 			const result = await scanProjectPorts(runtime.cwd);
-			const text = formatProjectPortsReport(runtime.cwd, result);
+			const text = formatProjectPortsReport(runtime.cwd, result, { details: arg === "details" });
 			if (runtime.report) runtime.report("Project TCP ports", text);
 			else await runtime.output(text);
 		},

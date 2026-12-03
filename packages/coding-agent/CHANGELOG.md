@@ -156,8 +156,9 @@
 
 ### Fixed
 
+- Finished thinking stops showing live group markers, hidden-thinking pulses and token rates as soon as its block ends.
 - Ports scans when opened or requested with `/ports`, and after project managed-service lifecycle changes while open, instead of polling. Its compact sidebar summary opens read-only details with `v` or a click; snapshot ages use grouped relative labels instead of a ticking timer.
-- Keep Ports popup notes brief, with a scope summary and partial-scan warning; `/ports` retains full scan details.
+- Keep both Ports popup paths brief, including `/ports`, with a scope summary and partial-scan warning; `/ports details` includes full scan notes.
 - Keep the original saved draft when a restored-once message changes before sending, including attachment changes. Exact duplicate saves reuse the existing session entry.
 - Restore numbered actions in saved-draft menus.
 - Keep sidebar draft pickers compact above the input, within the conversation lane, and return focus to the sidebar when closed.

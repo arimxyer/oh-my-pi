@@ -1100,19 +1100,20 @@ The section updates after draft changes. While viewing a subagent or shared gues
 On narrow or inline terminals, `/sidebar on` and `/sidebar focus` open a temporary panel instead.
 Tern keeps its existing native layout.
 
-`/ports` shows the same project TCP listener data without opening the sidebar.
+`/ports [details]` shows the same project TCP listener data without opening the sidebar.
 Ports keeps a listener count and up to three addresses in the sidebar, without an always-visible snapshot timer.
 Select an address or **View details**, or press `v` with Ports selected by Tab, to open read-only details.
 The compact panel stays above the input in the conversation lane and returns focus to the sidebar when closed.
 Details include listener addresses, PIDs, commands, a short scope summary, and a grouped age such as `just now` or `2m ago`.
 The age describes the observation when details opened; it does not count seconds.
-Opening Ports, opening its details, or running `/ports` requests a new scan.
+Opening Ports, opening its details, or running `/ports` or `/ports details` requests a new scan.
 While Ports is open, managed-service lifecycle changes in the project also refresh it.
 There is no periodic port scan. Elapsed time and unrelated sidebar updates do not scan processes.
 For servers started outside OMP, reopen Ports or its details, or run `/ports`, to refresh the snapshot.
 Linux discovery includes processes started outside OMP when their working directory belongs to the project.
 It does not assign ports to projects from port numbers or process names.
-Partial scans show a short warning. Run `/ports` for full scope and scan notes, plus the exact observation timestamp.
+Both default reports keep scan notes brief and show a short partial-scan warning. Run `/ports details` for full scan notes.
+Both slash reports include the exact observation timestamp; sidebar details use a grouped age.
 Other platforms report unsupported discovery rather than an empty port list.
 
 #### Status line details
