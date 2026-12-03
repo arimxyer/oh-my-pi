@@ -135,7 +135,11 @@ test("moves selection across a painted heading and cancels a tab without selecti
 		const theme = currentTheme();
 		const env = staticEnvironment(theme);
 		const last = theme.symbols.symbol("tree.last");
-		const groupRows = () => paintNode(env, root, 80).rows.slice(3, 7);
+		// Body rows of the box: its border cells and padding cut away.
+		const groupRows = () =>
+			paintNode(env, root, 80)
+				.rows.slice(3, 7)
+				.map(row => Bun.stripANSI(row).slice(2, -2).trimEnd());
 		expect(groupRows()).toEqual([
 			`> ${last} running  bash 1.0s  sort ledger`,
 			"  Verify",
