@@ -27,6 +27,7 @@ import { visitEntriesFromFileStream } from "@oh-my-pi/pi-coding-agent/session/se
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { getBundledAgent } from "@oh-my-pi/pi-coding-agent/task/agents";
 import { SessionObserverRegistry } from "@oh-my-pi/pi-coding-agent/task/session-observer-registry";
+import { renderSubagentUserPrompt } from "@oh-my-pi/pi-coding-agent/task/structured-subagent";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import { type HubProps, type MountedHub, mountAgentHub } from "./helpers/agent-hub";
 
@@ -272,23 +273,37 @@ describe("Agent hub Enter activation", () => {
 			],
 			"2026-07-30T01:13:30.000Z",
 		);
+		// The current prompt template, and an assignment far longer than any roster line.
+		const assignment = `Evaluate the sidebar design end to end. ${"Keep every requirement in view. ".repeat(60)}`;
 		const { hub, agents } = await persistedHub(
 			tempDir.path(),
 			{
 				"Worker.jsonl": childJsonl("worker-session", [
 					{ type: "session_init", systemPrompt: "system", task, tools: ["read"] },
 				]),
+				"Planner.jsonl": childJsonl("planner-session", [
+					{ type: "session_init", systemPrompt: "system", task: renderSubagentUserPrompt(assignment) },
+				]),
 				"Scout.jsonl": scout,
 			},
-			{ "Worker.jsonl": lastActivity, "Scout.jsonl": lastActivity },
+			// Older, so the inspector keeps the Scout selection below.
+			{
+				"Worker.jsonl": lastActivity,
+				"Planner.jsonl": new Date(lastActivity.getTime() - 60_000),
+				"Scout.jsonl": lastActivity,
+			},
 		);
 
+		// What it was asked is its task, never its current activity: a parked agent is doing nothing.
 		expect(agents.get("Worker")).toMatchObject({
-			activity: "Inspect dependency boundaries and report unsafe coupling.",
+			history: { task: "Inspect dependency boundaries and report unsafe coupling." },
 			createdAt: Date.parse(CREATED_AT),
 			lastActivity: lastActivity.getTime(),
 			status: "parked",
 		});
+		expect(agents.get("Worker")?.activity).toBeUndefined();
+		expect(agents.get("Planner")?.activity).toBeUndefined();
+		expect(agents.get("Planner")?.history?.task).toStartWith("Evaluate the sidebar design end to end.");
 		const workerEntry = renderedRosterEntry(hub, "Worker");
 		expect(workerEntry).toContain("Inspect dependency boundaries and report unsafe coupling.");
 		expect(workerEntry.replace(/\s+/g, " ")).toContain("usage ·");

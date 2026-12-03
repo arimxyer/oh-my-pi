@@ -1905,6 +1905,7 @@ export class InteractiveMode implements InteractiveModeContext {
 					.filter(ref => ref.id !== MAIN_AGENT_ID && (ref.id === viewed || isSessionTreeRef(ref, root)));
 			},
 			viewedAgent: () => (this.focusedAgentId === MAIN_AGENT_ID ? undefined : this.focusedAgentId),
+			agentFailed: id => this.#observerRegistry.getSession(id)?.status === "failed",
 			jobs: () => this.viewSession.getAsyncJobTree() ?? undefined,
 			openJobs: id => this.showJobsSheet(id),
 			openAgents: () => this.showAgentHub(),

@@ -51,8 +51,11 @@ export interface AgentRecordLike {
 	sessionFile: string | null;
 	createdAt: number;
 	lastActivity: number;
+	/** Current work while `running` only (see `AgentRef.activity`). */
 	activity?: string;
 	history?: {
+		/** What it was asked to do, restored from its transcript (see `AgentHistorySummary.task`). */
+		task?: string;
 		agent?: string;
 		modelRole?: string;
 		resolvedModel?: string;
