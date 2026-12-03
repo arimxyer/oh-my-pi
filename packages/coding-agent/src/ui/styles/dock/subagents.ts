@@ -10,15 +10,14 @@
  * Agent rows send `subagents.focus=<id>`; the main link uses the main id.
  * The expander sends `subagents.toggle`; the rest of the header folds the list.
  */
-import type { Accessor, UiNode } from "@oh-my-pi/pi-tui";
+import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { truncate, visibleWidth, wrap, wrapBeside } from "@oh-my-pi/pi-tui/text/width";
+import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { formatDuration, sanitizeText } from "@oh-my-pi/pi-utils";
 import { MAIN_AGENT_ID } from "../../../registry/agent-hub-types";
-import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
 import { terminalPaddingX } from "../terminal-padding";
-import { FEED_MODEL_BADGE_WIDTH, previewLine, shortenEmbeddedPaths } from "../../../utils/render-utils";
+import { FEED_MODEL_BADGE_WIDTH, previewLine } from "../../../utils/render-utils";
 import { keyLabel } from "../../keys/hints";
 import { type SubagentCall, type SubagentEntry, type SubagentHudModel, subagentLayout } from "../../dock/subagents";
 import { termOf } from "../messages/fill";
@@ -32,35 +31,31 @@ const MIN_DETAIL = 8;
 const MAX_DETAIL = 40;
 
 /** `label` is the entry's own id segment; nesting is drawn by the tree. */
-function headLine(theme: Theme, entry: SubagentEntry, label: string, width?: number): string {
-	const full = width === undefined;
-	const room = width ?? Number.MAX_SAFE_INTEGER;
-	const fit = (value: string, cells: number): string => (full ? value : truncate(value, cells));
-	const text = (value: string): string => (full ? shortenEmbeddedPaths(sanitizeDisplaySingleLine(value)) : value);
-	const accent = (value: string): string => theme.fg("accent", value);
+function headLine(theme: Theme, entry: SubagentEntry, label: string, width: number): string {
+	const accent = (text: string): string => theme.fg("accent", text);
 	const dot = theme.fg(entry.waiting ? "muted" : "accent", theme.symbols.symbol("status.running"));
-	const id = fit(text(label), Math.max(0, room - 2));
+	const id = truncate(label, Math.max(0, width - 2));
 	const type = entry.agent?.trim();
 	const badge =
 		type && type !== "task"
-			? fit(
-					` ${theme.fg("dim", `${theme.symbols.symbol("format.bracketLeft")}${text(type)}${theme.symbols.symbol("format.bracketRight")}`)}`,
-					Math.max(0, room - 2 - visibleWidth(id)),
+			? truncate(
+					` ${theme.fg("dim", `${theme.symbols.symbol("format.bracketLeft")}${type}${theme.symbols.symbol("format.bracketRight")}`)}`,
+					Math.max(0, width - 2 - visibleWidth(id)),
 				)
 			: "";
-	const titleRoom = Math.max(0, room - 2 - visibleWidth(id) - visibleWidth(badge));
+	const titleRoom = Math.max(0, width - 2 - visibleWidth(id) - visibleWidth(badge));
 	const model = entry.model
-		? styledModelBadge(theme, entry.model, full ? room : Math.min(FEED_MODEL_BADGE_WIDTH, titleRoom - 1))
+		? styledModelBadge(theme, entry.model, Math.min(FEED_MODEL_BADGE_WIDTH, titleRoom - 1))
 		: "";
 	let line = `${dot} ${model ? `${model} ` : ""}${theme.style("strong", accent(id))}${badge}`;
 	if (entry.description) {
-		const detailRoom = room - visibleWidth(line) - 2;
-		if (detailRoom > 0) line += `${accent(":")} ${accent(fit(text(entry.description), detailRoom))}`;
+		const room = width - visibleWidth(line) - 2;
+		if (room > 0) line += `${accent(":")} ${accent(truncate(entry.description, room))}`;
 	} else if (entry.preview) {
-		const detailRoom = room - visibleWidth(line) - 1;
-		if (detailRoom > 0) line += ` ${theme.fg("muted", fit(text(entry.preview), detailRoom))}`;
+		const room = width - visibleWidth(line) - 1;
+		if (room > 0) line += ` ${theme.fg("muted", truncate(entry.preview, room))}`;
 	}
-	return full ? line : truncate(line, room, "");
+	return truncate(line, width, "");
 }
 
 interface SubagentTreeNode {
@@ -115,76 +110,62 @@ function limitSubagentForest(
 	nodes.length = visible;
 }
 
-function callLine(theme: Theme, call: SubagentCall, width: number | undefined, now: number): string {
-	const full = width === undefined;
-	const maxWidth = width ?? Number.MAX_SAFE_INTEGER;
+function callLine(theme: Theme, call: SubagentCall, width: number, now: number): string {
 	const elapsed = call.live && call.startedAt ? now - call.startedAt : 0;
 	const marker =
 		elapsed > ELAPSED_MIN_MS
 			? `${theme.symbols.symbol("sep.dot")}${theme.fg("warning", formatDuration(elapsed))}`
 			: "";
-	const hook = full ? "" : `${theme.fg("dim", theme.symbols.symbol("tree.hook"))} `;
+	const hook = `${theme.fg("dim", theme.symbols.symbol("tree.hook"))} `;
 	const status = call.live
 		? ""
 		: `${call.error ? theme.fg("error", theme.symbols.symbol("status.error")) : theme.fg("success", theme.symbols.symbol("status.success"))} `;
 	const lead = visibleWidth(hook) + visibleWidth(status);
-	const tool = full
-		? sanitizeDisplaySingleLine(call.tool)
-		: truncate(call.tool, Math.max(0, maxWidth - lead - visibleWidth(marker)), "");
+	const tool = truncate(call.tool, Math.max(0, width - lead - visibleWidth(marker)), "");
 	let line = `${hook}${status}${theme.fg(call.live ? "muted" : "dim", tool)}`;
-	const room = maxWidth - lead - visibleWidth(tool) - visibleWidth(marker) - 2;
+	const room = width - lead - visibleWidth(tool) - visibleWidth(marker) - 2;
 	if (call.detail && room >= MIN_DETAIL)
-		line += `: ${theme.fg("dim", full ? shortenEmbeddedPaths(sanitizeDisplaySingleLine(call.detail)) : previewLine(call.detail, Math.min(MAX_DETAIL, room)))}`;
-	return full ? `${line}${marker}` : truncate(`${line}${marker}`, maxWidth, "");
+		line += `: ${theme.fg("dim", previewLine(call.detail, Math.min(MAX_DETAIL, room)))}`;
+	return truncate(`${line}${marker}`, width, "");
 }
 
 function paintSubagents(node: UiNode, cx: PaintContext): Block {
-	const {
-		subagents: model,
-		presentation,
-		entries: projected,
-	} = termOf<{
-		subagents: SubagentHudModel;
-		presentation?: "sidebar";
-		entries?: Accessor<readonly SubagentEntry[]>;
-	}>(node);
-	const entries = projected?.() ?? model?.entries() ?? [];
+	const model = termOf<{ subagents: SubagentHudModel }>(node).subagents;
+	const entries = model?.entries() ?? [];
 	if (!model || (entries.length === 0 && !model.viewing())) return EMPTY_BLOCK;
-	const sidebar = presentation === "sidebar";
 	const theme = cx.theme;
 	const dim = (text: string): string => theme.fg("dim", text);
 	const symbols = theme.symbols;
-	const paddingX = sidebar ? 0 : terminalPaddingX();
+	const paddingX = terminalPaddingX();
 	const pad = " ".repeat(paddingX);
 	const content = Math.max(0, cx.width - 2 * paddingX);
-	const rows: string[] = [];
+	const back = model.viewing() ? truncate(theme.style("accent underline", "← Main agent"), content) : "";
+	const backWidth = visibleWidth(back);
+	const title = truncate(
+		`${theme.fg("accent", symbols.symbol(model.collapsed() ? "nav.expand" : "nav.collapse"))} ${theme.style("strong", theme.fg("accent", "Subagents"))}${dim(`${symbols.symbol("sep.dot")}${entries.length} running`)}`,
+		Math.max(0, content - backWidth - (back ? 2 : 0)),
+	);
+	const titleWidth = visibleWidth(title);
+	const backGap = back && title ? "  " : "";
+	const heading = `${title}${backGap}${back}`;
+	const hubKey = model.hubKey();
+	const hint = hubKey ? dim(keyLabel(theme, hubKey)) : "";
+	const gap = content - visibleWidth(heading) - visibleWidth(hint);
+	const rows = [
+		"",
+		truncate(`${pad}${hint && gap >= 2 ? `${heading}${" ".repeat(gap)}${hint}` : heading}`, cx.width, ""),
+	];
 	const hits: Hit[] = [];
-	// The sidebar's own Main row is the way back there; the dock heading carries it inline.
-	if (!sidebar) {
-		const back = model.viewing() ? truncate(theme.style("accent underline", "← Main agent"), content) : "";
-		const backWidth = visibleWidth(back);
-		const title = truncate(
-			`${theme.fg("accent", symbols.symbol(model.collapsed() ? "nav.expand" : "nav.collapse"))} ${theme.style("strong", theme.fg("accent", "Subagents"))}${dim(`${symbols.symbol("sep.dot")}${entries.length} running`)}`,
-			Math.max(0, content - backWidth - (back ? 2 : 0)),
-		);
-		const titleWidth = visibleWidth(title);
-		const backGap = back && title ? "  " : "";
-		const heading = `${title}${backGap}${back}`;
-		const hubKey = model.hubKey();
-		const hint = hubKey ? dim(keyLabel(theme, hubKey)) : "";
-		const gap = content - visibleWidth(heading) - visibleWidth(hint);
-		rows.push(
-			"",
-			truncate(`${pad}${hint && gap >= 2 ? `${heading}${" ".repeat(gap)}${hint}` : heading}`, cx.width, ""),
-		);
-		if (backWidth > 0) {
-			const col = paddingX + titleWidth + backGap.length;
-			if (col > 0) hits.push({ row: 1, col: 0, width: col, height: 1, node, act: "subagents.collapse" });
-			hits.push({ row: 1, col, width: backWidth, height: 1, node, act: `subagents.focus=${MAIN_AGENT_ID}` });
-			const end = col + backWidth;
-			if (end < cx.width)
-				hits.push({ row: 1, col: end, width: cx.width - end, height: 1, node, act: "subagents.collapse" });
-		} else hits.push({ row: 1, col: 0, width: cx.width, height: 1, node, act: "subagents.collapse" });
+	if (backWidth > 0) {
+		const col = paddingX + titleWidth + backGap.length;
+		if (col > 0) hits.push({ row: 1, col: 0, width: col, height: 1, node, act: "subagents.collapse" });
+		hits.push({ row: 1, col, width: backWidth, height: 1, node, act: `subagents.focus=${MAIN_AGENT_ID}` });
+		const end = col + backWidth;
+		if (end < cx.width) {
+			hits.push({ row: 1, col: end, width: cx.width - end, height: 1, node, act: "subagents.collapse" });
+		}
+	} else {
+		hits.push({ row: 1, col: 0, width: cx.width, height: 1, node, act: "subagents.collapse" });
 	}
 	if (model.collapsed()) return { rows, hits };
 	const layout = subagentLayout(entries.length, model.expanded());
@@ -200,24 +181,18 @@ function paintSubagents(node: UiNode, cx: PaintContext): Block {
 	const walk = (siblings: readonly SubagentTreeNode[], guides: string): void => {
 		siblings.forEach((branch, index) => {
 			const last = index === siblings.length - 1;
-			const lead = `${sidebar ? "" : " "}${guides}${dim(symbols.symbol(last ? "tree.last" : "tree.branch"))} `;
+			const lead = ` ${guides}${dim(symbols.symbol(last ? "tree.last" : "tree.branch"))} `;
 			const top = rows.length;
 			const nextGuides = `${guides}${last ? blankGuide : verticalGuide}`;
 			if (branch.entry) {
-				const line = headLine(
-					theme,
-					branch.entry,
-					branch.label,
-					sidebar ? undefined : Math.max(0, content - visibleWidth(lead)),
-				);
-				if (sidebar) rows.push(...wrapBeside(lead, line, content, nextGuides));
-				else rows.push(`${pad}${truncate(`${lead}${line}`, content, "")}`);
+				const line = headLine(theme, branch.entry, branch.label, Math.max(0, content - visibleWidth(lead)));
+				rows.push(`${pad}${truncate(`${lead}${line}`, content, "")}`);
 				if (preview && branch.entry.call) {
-					const callLead = `${sidebar ? "" : " "}${nextGuides}${branch.children.length > 0 ? `${vertical} ` : ""}`;
-					const callWidth = sidebar ? undefined : Math.max(0, content - visibleWidth(callLead));
-					const call = callLine(theme, branch.entry.call, callWidth, now);
-					if (sidebar) rows.push(...wrapBeside(callLead, call, content, callLead));
-					else rows.push(`${pad}${truncate(`${callLead}${call}`, content, "")}`);
+					const callLead = ` ${nextGuides}${branch.children.length > 0 ? `${vertical} ` : ""}`;
+					const callWidth = Math.max(0, content - visibleWidth(callLead));
+					rows.push(
+						`${pad}${truncate(`${callLead}${callLine(theme, branch.entry.call, callWidth, now)}`, content, "")}`,
+					);
 				}
 				hits.push({
 					row: top,
@@ -229,13 +204,8 @@ function paintSubagents(node: UiNode, cx: PaintContext): Block {
 				});
 			} else {
 				const mark = `${dim(symbols.symbol("status.pending"))} `;
-				if (sidebar) {
-					const label = shortenEmbeddedPaths(sanitizeDisplaySingleLine(branch.label));
-					rows.push(...wrapBeside(`${lead}${mark}`, dim(label), content, nextGuides));
-				} else {
-					const label = truncate(branch.label, Math.max(0, content - visibleWidth(lead) - visibleWidth(mark)), "");
-					rows.push(`${pad}${truncate(`${lead}${mark}${dim(label)}`, content, "")}`);
-				}
+				const label = truncate(branch.label, Math.max(0, content - visibleWidth(lead) - visibleWidth(mark)), "");
+				rows.push(`${pad}${truncate(`${lead}${mark}${dim(label)}`, content, "")}`);
 			}
 			if (branch.children.length > 0) {
 				walk(branch.children, nextGuides);
@@ -249,11 +219,11 @@ function paintSubagents(node: UiNode, cx: PaintContext): Block {
 			row: rows.length,
 			col: 0,
 			width: cx.width,
-			height: sidebar ? wrap(label, content).length : 1,
+			height: 1,
 			node,
 			act: "subagents.toggle",
 		});
-		rows.push(...(sidebar ? wrap(dim(label), content) : [`${pad}${truncate(` ${dim(label)}`, content, "")}`]));
+		rows.push(`${pad}${truncate(` ${dim(label)}`, content, "")}`);
 	}
 	return { rows, hits };
 }

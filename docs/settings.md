@@ -1080,6 +1080,8 @@ Commands and the shortcut change the current session. Set `tui.sidebar: true` to
 Sidebar text wraps to the available width.
 The session section shows only the preset; select it to open full details.
 The subagents section lists running agents, the agent being viewed, and the three most recently finished ones; the agent hub keeps the full history and the section counts the rest.
+It draws them as a tree under the main session, by which agent spawned which (a listed agent's ancestors stay listed).
+Each branch shows the agent's status mark and name, its state when it is not simply running, and a running agent's current intent as a child row.
 
 The sidebar scrolls independently from the conversation.
 The bottom row shows the configured focus and hide bindings while content scrolls.

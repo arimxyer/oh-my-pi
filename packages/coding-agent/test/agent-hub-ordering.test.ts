@@ -514,7 +514,7 @@ describe("Agent hub row ordering", () => {
 		const agents = new AgentRegistry();
 		reg(agents, "Running", { status: "running" });
 		reg(agents, "Completed", { status: "idle" });
-		reg(agents, "Historical", { status: "parked", activity: "Restored task" });
+		reg(agents, "Historical", { status: "parked", history: { task: "Restored task" } });
 		const usage = (
 			status: string,
 			toolCount: number,
