@@ -512,7 +512,7 @@ import { setActiveTodoDescriptions } from "../ui/tools/todo";
 import { PlanReviewModel } from "../ui/overlays/panels/plan-review-model";
 import { PLAN_SAVE_SHEET, PlanSave } from "../ui/overlays/panels/plan-save";
 import { SESSION_INFO_SHEET, SessionInfo } from "../ui/overlays/panels/session-info";
-import { JOBS_SHEET, JobsPanel } from "../ui/overlays/pickers/jobs-panel";
+import { JOBS_SHEET, JobsPanel, jobsRowsSheet } from "../ui/overlays/pickers/jobs-panel";
 import { hasExtensionLinks, LinkBrowser, type LinkReply } from "../ui/overlays/pickers/link-browser";
 import { showSheet } from "../ui/overlays/sheet";
 import {
@@ -7465,6 +7465,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	/**
 	 * The jobs sheet: the viewed session's job tree, or the main session's when only it lists `selected`,
 	 * opened on `selected`; Cancel only on the main session's own tree.
+	 * Terminal rows draw it as a modal box on the top of the conversation lane ({@link jobsRowsSheet}).
 	 */
 	showJobsSheet(selected?: string): void {
 		if (this.#jobsSheetHandle) return;
@@ -7480,29 +7481,36 @@ export class InteractiveMode implements InteractiveModeContext {
 		// Output tails and pids change without events: the sheet reads the session again on this tick.
 		const tick = signal(0);
 		this.#jobsSheetTimer = setInterval(() => tick.set(tick.peek() + 1), JOBS_SHEET_REFRESH_MS);
-		this.#jobsSheetHandle = showSheet(
-			this.shell,
-			JOBS_SHEET,
-			() =>
-				jsx(JobsPanel, {
-					source: {
-						load: () => session.getAsyncJobTree() ?? { running: [], recent: [] },
-						inspect: (id: string) => session.inspectAsyncJob(id),
-						...(session !== this.session
-							? {}
-							: {
-									cancel: (id: string) => {
-										session.cancelAsyncJob(id);
-										tick.set(tick.peek() + 1);
-									},
-								}),
-						close: () => this.#jobsSheetHandle?.close(),
-					},
-					...(selected ? { selected } : {}),
-					refresh: tick,
-				}),
-			{ mouse: "off", onClose: () => this.#onSheetClosed("jobs") },
-		);
+		const native = this.shell.native();
+		const panel = () =>
+			jsx(JobsPanel, {
+				source: {
+					load: () => session.getAsyncJobTree() ?? { running: [], recent: [] },
+					inspect: (id: string) => session.inspectAsyncJob(id),
+					...(session !== this.session
+						? {}
+						: {
+								cancel: (id: string) => {
+									session.cancelAsyncJob(id);
+									tick.set(tick.peek() + 1);
+								},
+							}),
+					close: () => this.#jobsSheetHandle?.close(),
+				},
+				...(selected ? { selected } : {}),
+				refresh: tick,
+				...(native
+					? {}
+					: { lane: () => ({ columns: this.shell.contentSize().columns, rows: this.shell.size().rows }) }),
+			});
+		const onClose = () => this.#onSheetClosed("jobs");
+		this.#jobsSheetHandle = native
+			? showSheet(this.shell, JOBS_SHEET, panel, { mouse: "off", onClose })
+			: // The rows sheet answers the pointer itself (rows, keys, wheel) while its modal layer holds it.
+				this.shell.overlays.show(() => jobsRowsSheet(panel()), {
+					focus: root => root.children()[0] ?? root,
+					onClose,
+				});
 	}
 
 	/**

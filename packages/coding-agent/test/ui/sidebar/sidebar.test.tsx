@@ -12,11 +12,11 @@ import { AgentRegistry } from "../../../src/registry/agent-registry";
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../src/registry/agent-hub-types";
 import { Sidebar } from "../../../src/ui/sidebar/view";
 import { followSidebar } from "../../../src/ui/sidebar/controller";
-import type { StatusFacts } from "../../../src/ui/status/facts";
+import type { SessionIdentity } from "../../../src/ui/status/facts";
 import type { ProjectPortsResult } from "../../../src/exec/project-ports";
 
-function facts(cwd = "/project", sessionId = "one"): Pick<StatusFacts, "cwd" | "sessionId"> {
-	return { cwd, sessionId };
+function facts(cwd = "/project", sessionId = "one", sessionName?: string): SessionIdentity {
+	return { cwd, sessionId, ...(sessionName ? { sessionName } : {}) };
 }
 
 function source(value = signal(facts())): SidebarSource {
@@ -135,6 +135,62 @@ describe("session sidebar", () => {
 		);
 		try {
 			expect(term.screen().join("\n")).toContain("[::1]:3000");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	test("shows the viewed session's full title above the preset once it has one, following renames", () => {
+		const model = new SidebarModel();
+		const value = signal(facts());
+		let opened = 0;
+		model.source.set({ ...source(value), openSession: () => opened++ });
+		model.collapsed.set(new Set(["jobs", "ports"]));
+		const subagents = new SubagentHudModel();
+		subagents.collapsed.set(true);
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={subagents}
+						rows={() => 24}
+						focused={() => false}
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns: 36, rows: 24, theme: loadThemeSync("dark") },
+		);
+		const sessionRows = (): string[] => {
+			const screen = term.screen();
+			const heading = screen.findIndex(text => text.includes("Session"));
+			const preset = screen.findIndex(text => text.includes("Preset: custom"));
+			return screen.slice(heading + 1, preset).map(text => text.trim());
+		};
+		try {
+			// No title yet: the preset follows the heading directly.
+			expect(sessionRows()).toEqual([]);
+			const generated = "Investigate flaky reconnect handling\nacross collab guests and hosts";
+			value.set(facts("/project", "one", generated));
+			term.render();
+			const rows = sessionRows();
+			expect(rows.length).toBeGreaterThan(1);
+			expect(rows.join(" ")).toBe(generated.replace("\n", " "));
+			expect(term.rows().every(text => visibleWidth(text) <= 36)).toBe(true);
+			// A wrapped continuation row opens the session details like the preset row.
+			const continuation = term.screen().findIndex(text => text.includes(rows.at(-1)!));
+			term.mouse({ row: continuation, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: continuation, col: 4, button: "left", action: "release", mods: [] });
+			expect(opened).toBe(1);
+			value.set(facts("/project", "one", "Renamed by hand"));
+			term.render();
+			expect(sessionRows()).toEqual(["Renamed by hand"]);
+			expect(term.screen().join("\n")).not.toContain("Investigate");
+			value.set(facts("/project", "two"));
+			term.render();
+			expect(sessionRows()).toEqual([]);
 		} finally {
 			term.dispose();
 		}
@@ -523,6 +579,7 @@ describe("session sidebar", () => {
 			model.visible.set(true);
 			expect(requests.map(request => request.cwd)).toEqual(["/project"]);
 			model.revision.set(model.revision.peek() + 1);
+			value.set(facts("/project", "one", "Generated title"));
 			expect(requests).toHaveLength(1);
 			value.set(facts("/other"));
 			expect(requests.map(request => request.cwd)).toEqual(["/project", "/other"]);
