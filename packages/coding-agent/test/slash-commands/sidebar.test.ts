@@ -65,6 +65,7 @@ describe("/ports", () => {
 		const h = acpSlash({}, { cwd: "/tmp/project" });
 		expect(await h.run("/ports")).toEqual({ consumed: true });
 		expect(h.printed()).toContain("[::1]:3000");
+		expect(h.printed()).toContain("Snapshot: 1970-01-01T00:00:00.001Z");
 		expect(h.printed()).toContain("PID 123");
 		expect(h.printed()).toContain("bun run dev");
 		expect(h.printed()).toContain("Partial scan");
@@ -82,7 +83,7 @@ describe("/ports", () => {
 		expect(h.printed()).not.toContain("No matching listeners");
 	});
 
-	it("reports an observed empty result separately from unsupported discovery", async () => {
+	it("requests a fresh scan on each /ports and separates empty results from unsupported discovery", async () => {
 		const scan = vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue(noPorts);
 		const h = acpSlash({}, { cwd: "/tmp/project" });
 		await h.run("/ports");
@@ -92,5 +93,8 @@ describe("/ports", () => {
 		await h.run("/ports");
 		expect(h.printed()).toContain("Not supported");
 		expect(h.printed()).not.toContain("No matching listeners");
+		expect(scan).toHaveBeenCalledTimes(2);
+		expect(scan).toHaveBeenNthCalledWith(1, "/tmp/project");
+		expect(scan).toHaveBeenNthCalledWith(2, "/tmp/project");
 	});
 });
