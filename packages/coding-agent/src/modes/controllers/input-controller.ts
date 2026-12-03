@@ -818,6 +818,8 @@ export class InputController {
 			["app.btw.inject", () => this.ctx.handleBtwInjectKey()],
 			["app.agents.hub", () => this.ctx.showAgentHub({ trayFirst: true })],
 			["app.sidebar.toggle", () => this.ctx.toggleSidebar()],
+			// From the composer the sidebar is never focused; the focused sidebar handles the return itself.
+			["app.sidebar.focus", () => this.ctx.focusSidebar()],
 			["app.session.observe", () => this.ctx.showAgentHub()],
 		];
 		for (const [action, handler] of actions) if (km.matches(key, action)) return handler;

@@ -56,6 +56,7 @@ interface AppKeybindings {
 	"app.transcript.bottom": true;
 	"app.agents.hub": true;
 	"app.sidebar.toggle": true;
+	"app.sidebar.focus": true;
 	"app.session.new": true;
 	"app.session.tree": true;
 	"app.session.fork": true;
@@ -322,6 +323,11 @@ export const KEYBINDINGS = {
 	"app.sidebar.toggle": {
 		defaultKeys: "alt+shift+b",
 		description: "Toggle the project status sidebar",
+	},
+	"app.sidebar.focus": {
+		// Alt+B already moves the editor a word left (Emacs).
+		defaultKeys: "alt+s",
+		description: "Focus the project status sidebar, or return to the input from it",
 	},
 	"app.session.observe": {
 		defaultKeys: "ctrl+s",

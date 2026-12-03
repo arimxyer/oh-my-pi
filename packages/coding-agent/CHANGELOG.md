@@ -283,7 +283,7 @@
 
 - Press Ctrl+B to background a manual `!` command without restarting it. Escape still cancels foreground commands.
 - `/modelpreset status` shows the matching preset or custom configuration, current role assignments, and thinking levels; `/modelpreset list` marks the current match.
-- `/sidebar` shows todos, agents, jobs, ports, and session status in a compact panel with wrapped text and persistent shortcut hints.
+- `/sidebar` shows todos, agents, jobs, ports, and session status in a compact panel with wrapped text and persistent shortcut hints. `Alt+S` focuses it and returns to the input; its agent list keeps running, viewed and the three latest finished agents, with the rest in the agent hub.
 - `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
 
 ### Fixed
