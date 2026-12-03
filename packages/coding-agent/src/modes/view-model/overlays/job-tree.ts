@@ -81,6 +81,30 @@ export function buildJobTree<J extends JobTreeJob>(
 	return flatten(top);
 }
 
+/**
+ * `agents` as tree rows under one root row, by their parent links, siblings in input order. `root`
+ * heads the tree; an agent whose parent is the root, unlisted, or a link that would close a cycle,
+ * sits directly under it.
+ */
+export function buildAgentTree(
+	root: JobTreeAgent,
+	agents: readonly JobTreeAgent[],
+): (JobTreePlace & { readonly agent: JobTreeAgent })[] {
+	const node = (agent: JobTreeAgent): TreeNode<JobTreeJob> => ({
+		agent,
+		children: [],
+		size: 0,
+		running: false,
+		startTime: Infinity,
+	});
+	const top = node(root);
+	const agentNodes = new Map<string, TreeNode<JobTreeJob>>();
+	for (const agent of agents) if (agent.id !== root.id) agentNodes.set(agent.id, node(agent));
+	for (const child of agentNodes.values())
+		(parentNode(agentNodes, child.agent!)?.children ?? top.children).push(child);
+	return flatten([top]).flatMap(row => (row.kind === "agent" ? [row] : []));
+}
+
 /** `agent`'s parent node, or undefined for the top level: the root, an unknown agent, or a link that would close a cycle. */
 function parentNode<J>(agentNodes: ReadonlyMap<string, TreeNode<J>>, agent: JobTreeAgent): TreeNode<J> | undefined {
 	const parent = agent.parentId === undefined ? undefined : agentNodes.get(agent.parentId);
@@ -155,6 +179,11 @@ function railPrefix(rails: readonly boolean[], symbols: SymbolSet): string {
 	return rails.map(continues => (continues ? `${symbols.symbol("tree.vertical")}  ` : "   ")).join("");
 }
 
+/** The rails beside a row's continuation lines at its own level: its guide with the branch glyph replaced. */
+export function jobTreeRails(row: JobTreePlace, symbols: SymbolSet): string {
+	return row.depth === 0 ? "" : railPrefix([...row.rails, !row.last], symbols);
+}
+
 /** The guide drawn before a row's first line: rails plus its branch glyph; empty at the top level. */
 export function jobTreeGuide(row: JobTreePlace, symbols: SymbolSet): string {
 	if (row.depth === 0) return "";
@@ -163,6 +192,5 @@ export function jobTreeGuide(row: JobTreePlace, symbols: SymbolSet): string {
 
 /** The indent of a row's continuation lines: rails, plus a rail into its children when it has any. */
 export function jobTreeIndent(row: JobTreePlace, symbols: SymbolSet): string {
-	const rails = row.depth === 0 ? "" : railPrefix([...row.rails, !row.last], symbols);
-	return `${rails}${row.parent ? `${symbols.symbol("tree.vertical")} ` : "  "}`;
+	return `${jobTreeRails(row, symbols)}${row.parent ? `${symbols.symbol("tree.vertical")} ` : "  "}`;
 }

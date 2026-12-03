@@ -1,17 +1,26 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { type Accessor, computed, type JSXNode, nativeRendering, type ScrollRequest, signal } from "@oh-my-pi/pi-tui";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { formatDuration } from "@oh-my-pi/pi-utils";
 import { matchesSelectCancel, selectKeyId } from "../../config/keybindings/matchers";
 import { getKeybindings } from "../../config/keybindings/keybindings";
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
-import { buildJobTree, jobTreeGuide } from "../../modes/view-model/overlays/job-tree";
-import { MAIN_AGENT_ID } from "../../registry/agent-hub-types";
+import {
+	buildAgentTree,
+	buildJobTree,
+	jobTreeGuide,
+	jobTreeRails,
+	type JobTreePlace,
+} from "../../modes/view-model/overlays/job-tree";
+import { type AgentRecordLike, MAIN_AGENT_ID } from "../../registry/agent-hub-types";
+import { formatTaskId } from "../../task/task-details";
 import { shortenEmbeddedPaths } from "../../utils/render-utils";
-import { SubagentHud, type SubagentHudModel } from "../dock/subagents";
+import type { SubagentHudModel } from "../dock/subagents";
 import { TodoHud, type TodoHudModel } from "../dock/todo";
 import { actionHintSpans, actionKey, keyHintSpans } from "../keys/hints";
+import { STATUS_COLOR, STATUS_SYMBOL } from "../overlays/pickers/agent-hub-model";
 import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection, sidebarAgents } from "./model";
 import "./painter";
 
@@ -42,10 +51,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		props.subagents.viewing();
 		return sidebarAgents(agents(), model.source()?.viewedAgent());
 	});
-	const liveAgents = computed(() => {
-		const ids = new Set(listed().shown.map(agent => agent.id));
-		return props.subagents.entries().filter(entry => ids.has(entry.id));
-	});
+	/** Running agents the HUD sees waiting only on their own agents or jobs. */
+	const waiting = computed(
+		() => new Set(props.subagents.entries().flatMap(entry => (entry.waiting ? [entry.id] : []))),
+	);
 	const jobs = computed(() => {
 		model.revision();
 		return model.source()?.jobs();
@@ -64,17 +73,106 @@ export function Sidebar(props: SidebarProps): JSXNode {
 			: section === "agents"
 				? props.subagents.collapsed()
 				: model.collapsed().has(section);
-	/** `look.lead` leading spans hang beside the wrapped rest; `look.title` is a native tooltip. */
-	const line = (spans: readonly TspSpan[], action?: string, look?: { title?: string; lead?: number }): JSXNode => (
+	/**
+	 * `look.lead` leading spans hang beside the wrapped rest; `look.hang` spans start each wrapped row
+	 * (a tree's continuing rails); `look.title` is a native tooltip.
+	 */
+	const line = (
+		spans: readonly TspSpan[],
+		action?: string,
+		look?: { title?: string; lead?: number; hang?: readonly TspSpan[] },
+	): JSXNode => (
 		<text
 			role="omp.sidebar.line"
 			spans={spans}
 			wrap="word"
 			actions={action ? { click: action } : undefined}
 			title={look?.title}
-			term={look?.lead ? { lead: look.lead } : undefined}
+			term={look?.lead || look?.hang ? { lead: look.lead, hang: look.hang } : undefined}
 		/>
 	);
+	/** A tree row's continuation prefix: its rails, then a rail into its children (if any) across `under`'s cells. */
+	const treeHang = (row: JobTreePlace, under: string): string => {
+		const symbols = currentTheme().symbols;
+		const width = visibleWidth(under);
+		const into = row.parent
+			? `${symbols.symbol("tree.vertical")}${" ".repeat(Math.max(1, width - 1))}`
+			: " ".repeat(width);
+		return `${jobTreeRails(row, symbols)}${into}`;
+	};
+	/**
+	 * One subagent's branch: its lifecycle mark (the hub's status glyphs and tones; a failed run says so),
+	 * its name and type, a status word unless it simply runs, then its current work as its first child.
+	 * Every row opens the agent.
+	 */
+	const agentRows = (
+		agent: AgentRecordLike,
+		row: JobTreePlace,
+		facts: { readonly viewed: boolean; readonly waiting: boolean; readonly failed: boolean },
+	): JSXNode[] => {
+		const symbols = currentTheme().symbols;
+		const running = agent.status === "running";
+		const [glyph, tone, word]: readonly [string, string, string?] = running
+			? facts.waiting
+				? [STATUS_SYMBOL.running, "muted", "waiting"]
+				: [STATUS_SYMBOL.running, STATUS_COLOR.running, undefined]
+			: facts.failed
+				? ["status.error", "error", "failed"]
+				: [STATUS_SYMBOL[agent.status], STATUS_COLOR[agent.status], agent.status];
+		const mark = `${symbols.symbol(glyph)} `;
+		// A task subagent's display name is its agent type; a restored one's is its id.
+		const type =
+			agent.kind === "advisor"
+				? undefined
+				: agent.displayName !== agent.id
+					? agent.displayName
+					: agent.history?.agent;
+		const activity = running ? agent.activity : undefined;
+		const action = `agent:${agent.id}`;
+		const header = line(
+			[
+				{ t: jobTreeGuide(row, symbols), s: "dim" },
+				{ t: mark, s: tone },
+				{
+					t: sidebarText(agent.kind === "advisor" ? agent.displayName : formatTaskId(agent.id)),
+					s: facts.viewed ? "accent strong" : running ? "strong" : undefined,
+				},
+				...(type && type !== "task"
+					? [
+							{
+								t: ` ${symbols.symbol("format.bracketLeft")}${sidebarText(type)}${symbols.symbol("format.bracketRight")}`,
+								s: "dim",
+							},
+						]
+					: []),
+				...(word ? [{ t: `${symbols.symbol("sep.dot")}${word}`, s: tone }] : []),
+			],
+			action,
+			{ lead: 2, hang: [{ t: treeHang(activity ? { ...row, parent: true } : row, mark), s: "dim" }] },
+		);
+		if (!activity) return [header];
+		// Current work is the agent's first child: its last one unless agents nest under it too.
+		const work: JobTreePlace = {
+			depth: row.depth + 1,
+			rails: [...row.rails, !row.last],
+			last: !row.parent,
+			parent: false,
+		};
+		return [
+			header,
+			line(
+				[
+					{ t: jobTreeGuide(work, symbols), s: "dim" },
+					{ t: sidebarText(activity), s: "muted" },
+				],
+				action,
+				{
+					lead: 1,
+					hang: [{ t: jobTreeRails(work, symbols), s: "dim" }],
+				},
+			),
+		];
+	};
 	/**
 	 * Headings share the dock's grammar (disclosure, title, dotted summary) in quieter tones: the
 	 * summary keeps a folded section informative, and accent marks only the keyboard selection.
@@ -231,7 +329,6 @@ export function Sidebar(props: SidebarProps): JSXNode {
 				else if (act === "close") props.onEscape();
 				else if (act === "toggle-sidebar") source?.toggleSidebar();
 				else if (act === "focus-sidebar") source?.focusSidebar();
-				else if (act === "subagents.toggle") props.subagents.onToggle?.();
 				else if (act.startsWith("subagents.focus="))
 					props.subagents.onFocus?.(act.slice("subagents.focus=".length));
 			}}
@@ -267,51 +364,35 @@ export function Sidebar(props: SidebarProps): JSXNode {
 								{() => {
 									model.revision();
 									const symbols = currentTheme().symbols;
+									const sep = symbols.symbol("sep.dot");
+									const viewed = model.source()?.viewedAgent();
 									// Viewing a subagent turns the main row into the way back, through the HUD's own route.
 									const viewing = props.subagents.viewing();
-									return line(
-										[
-											{
-												t: viewing ? `${symbols.symbol("nav.back")} Main` : "Main",
-												s: viewing ? "accent" : undefined,
-											},
-											{
-												t: `${symbols.symbol("sep.dot")}${sidebarText(model.source()?.activity() ?? "unavailable")}`,
-												s: "dim",
-											},
-										],
-										viewing ? `subagents.focus=${MAIN_AGENT_ID}` : `agent:${MAIN_AGENT_ID}`,
-									);
-								}}
-								{() =>
-									!nativeRendering() && (
-										<SubagentHud model={props.subagents} entries={liveAgents} presentation="sidebar" />
-									)
-								}
-								{() => {
-									const sep = currentTheme().symbols.symbol("sep.dot");
-									const viewed = model.source()?.viewedAgent();
-									return listed()
-										.shown.filter(
-											agent => nativeRendering() || !liveAgents().some(entry => entry.id === agent.id),
-										)
-										.map(agent =>
-											line(
+									const shown = new Map(listed().shown.map(agent => [agent.id, agent]));
+									return buildAgentTree({ id: MAIN_AGENT_ID }, [...shown.values()]).flatMap(row => {
+										const agent = shown.get(row.agent.id);
+										// The root is the main session, which has no listed record.
+										if (!agent)
+											return line(
 												[
 													{
-														t: sidebarText(agent.displayName),
-														s:
-															agent.id === viewed
-																? "accent strong"
-																: agent.status === "running"
-																	? undefined
-																	: "muted",
+														t: viewing ? `${symbols.symbol("nav.back")} Main` : "Main",
+														s: viewing ? "accent" : undefined,
 													},
-													{ t: `${sep}${sidebarText(agent.activity ?? agent.status)}`, s: "dim" },
+													{
+														t: `${sep}${sidebarText(model.source()?.activity() ?? "unavailable")}`,
+														s: "dim",
+													},
 												],
-												`agent:${agent.id}`,
-											),
-										);
+												viewing ? `subagents.focus=${MAIN_AGENT_ID}` : `agent:${MAIN_AGENT_ID}`,
+												{ hang: [{ t: treeHang(row, ""), s: "dim" }] },
+											);
+										return agentRows(agent, row, {
+											viewed: agent.id === viewed,
+											waiting: waiting().has(agent.id),
+											failed: model.source()?.agentFailed(agent.id) ?? false,
+										});
+									});
 								}}
 								{() => {
 									// Finished agents past the recent few stay in the hub; the hub row counts them.
