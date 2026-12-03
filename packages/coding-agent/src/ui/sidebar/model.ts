@@ -4,10 +4,17 @@ import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
 import type { SessionIdentity } from "../status/facts";
 
-export type SidebarSection = "todo" | "agents" | "jobs" | "ports" | "session";
+export type SidebarSection = "todo" | "agents" | "jobs" | "stash" | "ports" | "session";
 /** Display and Tab order: live work first, the static session preset last. */
-export const SIDEBAR_SECTIONS: readonly SidebarSection[] = ["todo", "agents", "jobs", "ports", "session"];
+export const SIDEBAR_SECTIONS: readonly SidebarSection[] = ["todo", "agents", "jobs", "stash", "ports", "session"];
 export const SIDEBAR_WIDTH = 36;
+
+/** Text-only projection: attachment bytes and secret values never enter the sidebar model. */
+export interface SidebarStash {
+	readonly sessionId: string;
+	readonly total: number;
+	readonly previews: readonly { readonly id: string; readonly text: string }[];
+}
 
 /** Read-only projections of existing session models, shared by the lane and its sheet. */
 export interface SidebarSource {
@@ -22,6 +29,9 @@ export interface SidebarSource {
 	agentFailed(id: string): boolean;
 	readonly jobs: Accessor<JobsPanelSnapshot | undefined>;
 	openJobs(id?: string): void;
+	/** Undefined outside the local main session; never project its drafts into another session's view. */
+	readonly stash: Accessor<SidebarStash | undefined>;
+	openStash(sessionId: string, id?: string): void;
 	openAgents(): void;
 	focusAgent(id: string): void;
 	openSession(): void;
