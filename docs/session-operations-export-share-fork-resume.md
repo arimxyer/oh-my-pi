@@ -46,6 +46,10 @@ Configure the shortcut with `app.message.stash` in `keybindings.json`.
 Select a draft, then select **Restore** or **Remove**. Restore keeps the saved copy.
 If the input contains another draft, Restore saves that input first. It never appends, sends, or discards either draft.
 If input changes during saving, OMP keeps the newer input and cancels the restore.
+The sidebar's **Stash** section shows the count and three newest masked previews.
+Select a preview for the same Restore/Remove/Back menu, or select **View all** for the picker.
+With the sidebar focused, Tab to Stash and press `v` for View all.
+Sidebar drafts belong to the local main session; subagent and shared guest views do not show them.
 
 Drafts belong to the current session and survive restart and `/resume`. New or forked sessions have separate stashes.
 RichText chips, pasted blocks, images, video previews, and attachment links stay attached.

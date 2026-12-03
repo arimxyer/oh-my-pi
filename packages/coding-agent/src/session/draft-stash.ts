@@ -3,6 +3,7 @@ import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-
 import { compactImageAtoms, obfuscateRichText, richTextToPlainCopy } from "../atoms";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import type { DraftImage } from "../ui/composer/attachments";
+import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 
 const STASH_ENTRY = "draft-stash";
@@ -91,6 +92,17 @@ export function assertDraftSecretsAvailable(draft: SavedDraftContent, obfuscator
 	visit(draft.richText);
 }
 
+type StashCache = {
+	sessionId: string;
+	entries: readonly SessionEntry[];
+	cursor: number;
+	tail: SessionEntry | undefined;
+	saved: Map<string, SavedDraft>;
+	list: SavedDraft[];
+};
+
+const stashCaches = new WeakMap<SessionManager, StashCache>();
+
 /** Metadata-only journal entries never enter model messages or prompt history. */
 export class DraftStash {
 	readonly #sessionId: string;
@@ -103,25 +115,42 @@ export class DraftStash {
 		return this.manager.getSessionId() === this.#sessionId;
 	}
 
-	list(): SavedDraft[] {
+	/** A shared read-only list; scan only journal additions until a reload or rollback replaces them. */
+	list(): readonly SavedDraft[] {
 		this.#assertCurrent();
-		const saved = new Map<string, SavedDraft>();
-		for (const entry of this.manager.getEntriesView()) {
+		const entries = this.manager.getEntriesView();
+		let cache = stashCaches.get(this.manager);
+		if (
+			!cache ||
+			cache.sessionId !== this.#sessionId ||
+			cache.entries !== entries ||
+			cache.cursor > entries.length ||
+			(cache.cursor > 0 && entries[cache.cursor - 1] !== cache.tail)
+		) {
+			cache = { sessionId: this.#sessionId, entries, cursor: 0, tail: undefined, saved: new Map(), list: [] };
+			stashCaches.set(this.manager, cache);
+		}
+		let changed = false;
+		for (; cache.cursor < entries.length; cache.cursor++) {
+			const entry = entries[cache.cursor]!;
 			if (entry.type !== "custom" || entry.customType !== STASH_ENTRY) continue;
 			const change = entry.data as StashChange | undefined;
 			if (change?.sessionId !== this.#sessionId) continue;
 			if (change.operation === "save") {
 				const draft = change.draft;
 				// JSON arrays encode missing links as null; the composer uses undefined slots.
-				saved.set(
+				cache.saved.set(
 					draft.id,
 					draft.imageLinks.some(link => link === null)
 						? { ...draft, imageLinks: draft.imageLinks.map(link => link ?? undefined) }
 						: draft,
 				);
-			} else if (change.operation === "remove") saved.delete(change.id);
+				changed = true;
+			} else if (change.operation === "remove") changed = cache.saved.delete(change.id) || changed;
 		}
-		return Array.from(saved.values()).reverse();
+		cache.tail = entries[cache.cursor - 1];
+		if (changed) cache.list = Array.from(cache.saved.values()).reverse();
+		return cache.list;
 	}
 
 	async save(content: SavedDraftContent): Promise<SavedDraft> {

@@ -86,6 +86,7 @@ import { type ApprovalChoice, ApprovalDialog } from "../../ui/overlays/panels/ap
 import { AskDialog, AskDialogModel } from "../../ui/overlays/panels/ask-dialog";
 import { HookEditor, type HookEditorHandle, HookInput } from "../../ui/overlays/panels/hook-dialogs";
 import { HookSelector } from "../../ui/overlays/pickers/hook-selector";
+import { showSheet } from "../../ui/overlays/sheet";
 import { type OverlayHandle, type OverlayOptions, within } from "../../ui/shell";
 import { findNode } from "../../ui/node-tree";
 import { registerComposerShape } from "../../ui/styles/composer/shapes";
@@ -1499,7 +1500,7 @@ export class ExtensionUiController {
 		title: string,
 		options: ExtensionUISelectItem[],
 		dialogOptions?: InteractiveSelectorDialogOptions,
-		extra?: { slider?: HookSelectorSlider; kind?: BlockedKind },
+		extra?: { slider?: HookSelectorSlider; kind?: BlockedKind; overlay?: boolean },
 	): Promise<string | undefined> {
 		return this.#presentDialog({ kind: extra?.kind ?? "question", msg: title }, dialogOptions?.signal, settle => {
 			const maxVisible = Math.max(4, Math.min(15, this.ctx.shell.size().rows - 12));
@@ -1510,22 +1511,23 @@ export class ExtensionUiController {
 					dialogOptions[key]?.();
 					settle(undefined);
 				});
-			this.ctx.hookSelector = this.#showEditorAreaDialog(
-				() =>
-					HookSelector({
-						...dialogOptions,
-						initialIndex: dialogOptions?.initialIndex,
-						title,
-						options,
-						onSelect: option => settle(option),
-						onCancel: () => settle(undefined),
-						onLeft: thenCancel("onLeft"),
-						onRight: thenCancel("onRight"),
-						maxVisible,
-						slider: extra?.slider,
-					}),
-				focusKind("picker", "list"),
-			);
+			const selector = () =>
+				HookSelector({
+					...dialogOptions,
+					initialIndex: dialogOptions?.initialIndex,
+					title,
+					options,
+					onSelect: option => settle(option),
+					onCancel: () => settle(undefined),
+					onLeft: thenCancel("onLeft"),
+					onRight: thenCancel("onRight"),
+					maxVisible,
+					slider: extra?.slider,
+				});
+			// Sidebar actions nest above its narrow modal; ordinary hook dialogs keep the editor-area path.
+			this.ctx.hookSelector = extra?.overlay
+				? showSheet(this.ctx.shell, { title, size: "md", modal: true }, selector, focusKind("picker", "list"))
+				: this.#showEditorAreaDialog(selector, focusKind("picker", "list"));
 			return () => this.hideHookSelector();
 		});
 	}

@@ -199,6 +199,7 @@
 - The sidebar's session section shows the full conversation title, generated or renamed, above the preset.
 - `display.followActiveActivity` opens the current grouped activity list while the agent works and folds it at the next assistant reply. It defaults off and respects manual expansion choices.
 - `/stash` browses saved unsent drafts for the current session. `Alt+Shift+S` saves and clears the input, or opens the list when empty. Restore saves occupied input first and keeps the selected copy; chips and attachments survive restart.
+- The sidebar's Stash section shows the saved-draft count and three newest masked previews. Select a preview for Restore/Remove/Back, or use View all; drafts remain unsent and local to the main session.
 - `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
 
 ### Fixed
