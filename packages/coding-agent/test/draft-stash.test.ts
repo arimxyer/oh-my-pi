@@ -124,7 +124,7 @@ describe("unsent session draft stash", () => {
 				const first = items[0];
 				return typeof first === "string" ? first : first?.label;
 			})
-			.mockResolvedValueOnce("Remove")
+			.mockResolvedValueOnce("3. Remove")
 			.mockResolvedValueOnce(undefined);
 		await t.stash.command("");
 		expect(t.saved().map(savedDraftPreview)).toEqual(["first draft"]);
@@ -318,28 +318,28 @@ describe("unsent session draft stash", () => {
 		expect(snapshot.previews.map(draft => draft.text)).toEqual(["draft 3", "draft 2", "draft 1"]);
 		const selected = snapshot.previews[0]!;
 		t.editor.setText("occupied");
-		t.picker.mockResolvedValueOnce("Restore and keep");
+		t.picker.mockResolvedValueOnce("2. Restore and keep");
 		await t.stash.open(snapshot.sessionId, selected.id);
 		expect(t.picker.mock.calls[0]?.[1]).toMatchObject([
-			{ label: "Restore once" },
-			{ label: "Restore and keep" },
-			{ label: "Remove" },
-			"Back",
+			{ label: "1. Restore once" },
+			{ label: "2. Restore and keep" },
+			{ label: "3. Remove" },
+			"4. Back",
 		]);
 		expect(t.editor.text()).toBe("draft 3");
 		expect(t.stash.sidebar().total).toBe(5);
 		expect(t.stash.sidebar().previews[0]?.text).toBe("occupied");
 		expect(t.addToHistory).not.toHaveBeenCalled();
 		expect(t.session.prompt).not.toHaveBeenCalled();
-		t.picker.mockResolvedValueOnce("Remove");
+		t.picker.mockResolvedValueOnce("3. Remove");
 		await t.stash.open(snapshot.sessionId, selected.id);
 		expect(t.stash.sidebar().total).toBe(4);
-		t.picker.mockResolvedValueOnce("Back");
+		t.picker.mockResolvedValueOnce("4. Back");
 		await t.stash.open(snapshot.sessionId, snapshot.previews[1]!.id);
 		expect(t.editor.text()).toBe("draft 3");
 		t.picker.mockImplementationOnce(async () => {
 			t.ctx.sessionManager = SessionManager.inMemory();
-			return "Restore and keep";
+			return "2. Restore and keep";
 		});
 		await t.stash.open(snapshot.sessionId, snapshot.previews[1]!.id);
 		expect(t.editor.text()).toBe("draft 3");
