@@ -68,7 +68,8 @@ function windowRows(theme: Theme, view: TodoWindow, sidebar = false): ContentRow
 	const dim = (text: string): string => theme.fg("dim", text);
 	const rows: ContentRow[] = [];
 	for (const stage of view.stages) {
-		const progress = dim(` · ${stage.closed}/${stage.phase.tasks.length}`);
+		// The sidebar heading already counts a lone stage's tasks.
+		const progress = sidebar && !view.multi ? "" : dim(` · ${stage.closed}/${stage.phase.tasks.length}`);
 		const label = sidebar ? shortenEmbeddedPaths(sanitizeDisplaySingleLine(stage.name)) : stage.name;
 		const name = stage.active ? theme.style("strong", theme.fg("accent", label)) : theme.fg("muted", label);
 		rows.push({

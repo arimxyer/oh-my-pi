@@ -63,6 +63,27 @@ describe("fullscreen sidebar integration", () => {
 		h.term.press("escape");
 		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
 		expect(shows(h.term.screen(), "keep this draft intact")).toBe(true);
+
+		// The focus shortcut focuses a visible lane without hiding it, returns on a second press, and
+		// opens a hidden sidebar; `/sidebar focus` stays an idempotent focus.
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.focused() !== h.mode.composer.field);
+		expect(h.mode.shell.contentSize().columns).toBe(74);
+		h.mode.focusSidebar();
+		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+		expect(h.mode.shell.contentSize().columns).toBe(74);
+		h.mode.toggleSidebar(false);
+		await h.term.waitFor(() => h.mode.shell.contentSize().columns === 110);
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.contentSize().columns === 74);
+		expect(cfgTuiSidebar.get(h.mode.settings)).toBe(true);
+		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+		h.term.type(" again");
+		await h.term.waitFor(screen => shows(screen, "keep this draft intact again"));
 	});
 
 	it("opens the narrow fallback only on an explicit request and restores dock focus on close", async () => {
@@ -94,5 +115,12 @@ describe("fullscreen sidebar integration", () => {
 		expect(cfgTuiSidebar.get(h.mode.settings)).toBe(true);
 		h.term.type(" preserved");
 		await h.term.waitFor(screen => shows(screen, "unsubmitted preserved"));
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.overlays.open());
+		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
+		h.term.press("alt+s");
+		await h.term.waitFor(() => !h.mode.shell.overlays.open());
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+		expect(cfgTuiSidebar.get(h.mode.settings)).toBe(true);
 	});
 });

@@ -2023,12 +2023,12 @@ export class InteractiveMode implements InteractiveModeContext {
 			preset: () => findActiveModelPreset(this.settings) ?? "custom",
 			agents: () => {
 				const root = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionFile();
+				const viewed = this.focusedAgentId;
 				return getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global())
 					.list()
-					.filter(
-						ref => ref.id !== MAIN_AGENT_ID && ref.id !== this.focusedAgentId && isSessionTreeRef(ref, root),
-					);
+					.filter(ref => ref.id !== MAIN_AGENT_ID && (ref.id === viewed || isSessionTreeRef(ref, root)));
 			},
+			viewedAgent: () => (this.focusedAgentId === MAIN_AGENT_ID ? undefined : this.focusedAgentId),
 			jobs: () => this.viewSession.getAsyncJobTree() ?? undefined,
 			openJobs: id => this.showJobsSheet(id),
 			openAgents: () => this.showAgentHub(),
@@ -2044,6 +2044,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				return this.viewSession === this.session && row?.kind === "working" ? workingLabel(row.spec) : main;
 			},
 			toggleSidebar: () => this.toggleSidebar(),
+			focusSidebar: () => this.focusSidebar(),
 		});
 		this.#eventBusUnsubscribers.push(followSidebar(this.#frame.sidebar));
 		this.#effect(() => {

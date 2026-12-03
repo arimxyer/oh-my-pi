@@ -7,7 +7,8 @@ import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../src/config/keybindings/keybindings";
 import { actionKey } from "../../../src/ui/keys/hints";
 import { SubagentHudModel, TodoHudModel } from "../../../src/ui/dock";
-import { SidebarModel, type SidebarSource } from "../../../src/ui/sidebar/model";
+import { SidebarModel, type SidebarSource, sidebarAgents } from "../../../src/ui/sidebar/model";
+import type { AgentRecordLike, AgentStatus } from "../../../src/registry/agent-hub-types";
 import { Sidebar } from "../../../src/ui/sidebar/view";
 import { followSidebar } from "../../../src/ui/sidebar/controller";
 import type { StatusFacts } from "../../../src/ui/status/facts";
@@ -22,6 +23,7 @@ function source(value = signal(facts())): SidebarSource {
 		session: value,
 		preset: () => "custom",
 		agents: () => [],
+		viewedAgent: () => undefined,
 		jobs: () => ({ running: [], recent: [] }),
 		activity: () => "Working",
 		openJobs() {},
@@ -29,6 +31,7 @@ function source(value = signal(facts())): SidebarSource {
 		focusAgent() {},
 		openSession() {},
 		toggleSidebar() {},
+		focusSidebar() {},
 	};
 }
 
@@ -62,6 +65,8 @@ describe("session sidebar", () => {
 		try {
 			const text = term.screen().join("\n");
 			expect(text.match(/TODO/g)).toHaveLength(1);
+			// A lone stage leaves its count to the heading.
+			expect(text.match(/0\/1/g)).toHaveLength(1);
 			expect(text).toContain("A task");
 			expect(text.match(/Subagents/g)).toHaveLength(1);
 			expect(text).toContain("Working");
@@ -71,6 +76,13 @@ describe("session sidebar", () => {
 			// Unfocused, only the toggle line and its gap leave the content viewport.
 			expect(model.geometry.rows).toBe(28);
 			expect(term.screen().at(-1)).toContain(actionKey("app.sidebar.toggle"));
+			expect(term.screen().at(-1)).toContain(actionKey("app.sidebar.focus"));
+			todo.phases.set([
+				{ name: "Plan", tasks: [{ content: "A task", status: "pending" }] },
+				{ name: "Ship", tasks: [{ content: "B task", status: "pending" }] },
+			]);
+			term.render();
+			expect(term.screen().join("\n")).toMatch(/Plan · 0\/1/);
 			model.collapsed.set(new Set(["session", "jobs", "ports"]));
 			todo.collapsed.set(true);
 			term.render();
@@ -173,8 +185,8 @@ describe("session sidebar", () => {
 			const before = term.screen().join("\n");
 			const unfocusedRows = model.geometry.rows;
 			let footer = term.screen().slice(model.geometry.rows);
-			expect(footer.at(-1)).toContain("toggle sidebar");
-			expect(footer.join("\n")).not.toContain("close sidebar");
+			expect(footer.at(-1)).toContain("hide");
+			expect(footer.join("\n")).not.toContain("close");
 			term.mouse({ row: 5, col: 5, button: "wheel-down", action: "press", mods: [] });
 			expect(model.offset()).toBeGreaterThan(0);
 			expect(term.screen().join("\n")).not.toBe(before);
@@ -185,8 +197,8 @@ describe("session sidebar", () => {
 			expect(model.geometry.rows).toBeLessThan(unfocusedRows);
 			expect(term.screen().slice(0, model.geometry.rows)).toEqual(scrolled.slice(0, model.geometry.rows));
 			footer = term.screen().slice(model.geometry.rows);
-			expect(footer.at(-1)).toBe(scrolled.at(-1));
-			expect(footer.join("\n")).toContain("close sidebar");
+			expect(footer.at(-1)).toContain("hide");
+			expect(footer.join("\n")).toContain("close");
 			model.offset.set(0);
 			term.press("pageDown");
 			expect(model.offset()).toBe(model.geometry.rows - 1);
@@ -207,16 +219,16 @@ describe("session sidebar", () => {
 			term.press("end");
 			expect(model.offset()).toBe(model.geometry.maxOffset);
 			expect(model.geometry.rows).toBeLessThan(rows());
-			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("close sidebar");
+			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("close");
 			expect(term.screen()[model.geometry.rows]?.trim()).toBe("");
-			const closeRow = term.screen().findIndex(text => text.includes("close sidebar"));
+			const closeRow = term.screen().findIndex(text => text.includes("close"));
 			term.mouse({ row: closeRow, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row: closeRow, col: 4, button: "left", action: "release", mods: [] });
 			expect(closed).toBe(1);
 			focused.set(false);
 			term.render();
-			expect(term.screen().join("\n")).not.toContain("close sidebar");
-			expect(term.screen().at(-1)).toContain("toggle sidebar");
+			expect(term.screen().join("\n")).not.toContain("close");
+			expect(term.screen().at(-1)).toContain("hide");
 		} finally {
 			term.dispose();
 		}
@@ -227,6 +239,7 @@ describe("session sidebar", () => {
 		setKeybindings(
 			KeybindingsManager.inMemory({
 				"app.sidebar.toggle": "f8",
+				"app.sidebar.focus": "f6",
 				"app.agents.hub": "f7",
 				"tui.select.cancel": "ctrl+g",
 				"tui.select.confirm": "f9",
@@ -247,32 +260,35 @@ describe("session sidebar", () => {
 						model={model}
 						todo={new TodoHudModel()}
 						subagents={subagents}
-						rows={() => 24}
+						rows={() => 20}
 						focused={() => true}
 						lane
 						onEscape={() => closed++}
 					/>
 				),
 			}),
-			{ columns: 14, rows: 24, theme: loadThemeSync("dark") },
+			{ columns: 14, rows: 20, theme: loadThemeSync("dark") },
 		);
 		try {
 			term.focus(term.surface.main()[0]!);
 			const footer = term.screen().slice(model.geometry.rows).join("\n");
 			expect(footer).toContain(actionKey("app.sidebar.toggle"));
+			expect(footer).toContain(actionKey("app.sidebar.focus"));
 			expect(footer).toContain(actionKey("tui.select.cancel"));
 			expect(footer).toContain(actionKey("tui.select.confirm"));
 			expect(term.screen().slice(0, model.geometry.rows).join("\n")).toContain(actionKey("app.agents.hub"));
 			term.press("f7");
 			expect(hub).toBe(1);
 			expect(toggled).toBe(0);
-			const continuation = term.screen().findIndex(text => text.includes("input"));
+			const continuation = term.screen().findIndex(text => text.includes("return"));
 			expect(continuation).toBeGreaterThan(model.geometry.rows);
 			term.mouse({ row: continuation, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row: continuation, col: 4, button: "left", action: "release", mods: [] });
 			expect(closed).toBe(1);
 			term.press("ctrl+g");
 			expect(closed).toBe(2);
+			term.press("f6");
+			expect(closed).toBe(3);
 			term.press("f8");
 			expect(toggled).toBe(1);
 			term.press("ctrl+d");
@@ -284,6 +300,41 @@ describe("session sidebar", () => {
 			term.dispose();
 			setKeybindings(original);
 		}
+	});
+
+	test("lists running, viewed and the three latest finished agents, leaving the rest to the hub", () => {
+		const agent = (id: string, status: AgentStatus, terminalAt?: number, lastActivity = 0): AgentRecordLike => ({
+			id,
+			displayName: id,
+			kind: "sub",
+			status,
+			session: null,
+			sessionFile: null,
+			createdAt: 0,
+			lastActivity,
+			...(terminalAt === undefined ? {} : { lifecycle: { terminalAt } }),
+		});
+		const all = [
+			agent("Old", "idle", 10),
+			agent("Live", "running", undefined, 999),
+			agent("Viewed", "parked", 5),
+			// Restored from disk without lifecycle milestones: its last activity dates the finish.
+			agent("Restored", "parked", undefined, 40),
+			agent("Killed", "aborted", 30),
+			agent("Recent", "idle", 50),
+			agent("Live2", "running", undefined, 1),
+		];
+		const ids = (viewed: string | undefined) => {
+			const { shown, hidden } = sidebarAgents(all, viewed);
+			return { shown: shown.map(entry => entry.id), hidden };
+		};
+		// A finished viewed agent stays listed without taking one of the recent slots.
+		expect(ids("Viewed")).toEqual({ shown: ["Live", "Live2", "Recent", "Restored", "Killed", "Viewed"], hidden: 1 });
+		// A running viewed agent is listed once, among the running.
+		expect(ids("Live")).toEqual({ shown: ["Live", "Live2", "Recent", "Restored", "Killed"], hidden: 2 });
+		expect(ids(undefined)).toEqual(ids("Live"));
+		// The projection leaves the shared records and their order alone.
+		expect(all.map(entry => entry.id)).toEqual(["Old", "Live", "Viewed", "Restored", "Killed", "Recent", "Live2"]);
 	});
 
 	test("preserves content space when an unbound footer cannot fit a tiny viewport", () => {
@@ -310,7 +361,7 @@ describe("session sidebar", () => {
 			{ columns: 36, rows: rows(), theme: loadThemeSync("dark") },
 		);
 		try {
-			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("/sidebar");
+			expect(term.screen().slice(model.geometry.rows).join("\n")).toContain("/sidebar off");
 			focused.set(true);
 			term.focus(term.surface.main()[0]!);
 			term.press("escape");
