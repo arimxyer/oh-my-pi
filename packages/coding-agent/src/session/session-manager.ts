@@ -5424,6 +5424,8 @@ export async function cleanupEmptyMoveSession(
 	if (!sessionFile || !movedFromEmptySessionFile) return;
 	if (path.resolve(sessionFile) !== path.resolve(movedFromEmptySessionFile)) return;
 	if (hasConversationalHistory(sessionManager.getEntries())) return;
+	if (sessionManager.getEntriesView().some(entry => entry.type === "custom" && entry.customType === "draft-stash"))
+		return;
 	try {
 		await sessionManager.dropSession(sessionFile);
 	} catch (err) {

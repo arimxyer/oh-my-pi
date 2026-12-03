@@ -81,6 +81,8 @@ export interface SessionInfo {
 	messageCount: number;
 	/** Persisted assistant turns; zero means the agent never replied (0-turn session). */
 	assistantTurns?: number;
+	/** Saved draft metadata keeps an otherwise empty conversation resumable. */
+	hasDraftStash?: boolean;
 	/** File size in bytes on disk; used for compact list rendering. */
 	size: number;
 	firstMessage: string;
@@ -678,6 +680,8 @@ async function scanSessionFile(
 		let firstMessage = "";
 		const allMessages: string[] = [];
 		let shortSummary: string | undefined;
+		let hasDraftStash =
+			content.includes('"customType":"draft-stash"') || suffix.includes('"customType":"draft-stash"');
 
 		for (let i = 1; i < entries.length; i++) {
 			const entry = entries[i] as {
@@ -725,6 +729,7 @@ async function scanSessionFile(
 		let needTurn = assistantTurns === 0;
 		if ((needPrompt || needTurn) && size > SESSION_LIST_PREFIX_BYTES) {
 			const recover = (line: string): boolean => {
+				if (!hasDraftStash && line.includes('"customType":"draft-stash"')) hasDraftStash = true;
 				// A skill-started session's first record holds the whole SKILL.md, past the prefix window.
 				const invocation = needPrompt ? skillInvocationLine(line) : undefined;
 				if (invocation) {
@@ -787,6 +792,7 @@ async function scanSessionFile(
 			modified: mtime,
 			messageCount,
 			assistantTurns,
+			hasDraftStash,
 			size,
 			firstMessage: firstMessage || "(no messages)",
 			allMessagesText: allMessages.length > 0 ? allMessages.join(" ") : firstMessage,
@@ -997,6 +1003,7 @@ export function isForeignSession(session: SessionInfo): boolean {
  * consumer (GC, ACP, `resolveResumableSession`) keeps the unfiltered scan.
  */
 export function isEmptySession(session: SessionInfo): boolean {
+	if (session.hasDraftStash) return false;
 	if (session.status !== undefined && session.status !== "pending" && session.status !== "unknown") return false;
 	if ((session.assistantTurns ?? 1) > 0) return false;
 	if (sanitizeSessionName(session.title)) return false;

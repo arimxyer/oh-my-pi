@@ -379,6 +379,19 @@ async function handleSecretsTui(command: ParsedSlashCommand, runtime: TuiSlashCo
 
 export const BUILTIN_SESSION_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
 	{
+		name: "stash",
+		icon: "history",
+		description: "Browse, restore, or remove this session's saved unsent drafts",
+		allowArgs: true,
+		inlineHint: "[list | save <draft>]",
+		subcommands: subcommands({
+			list: "Browse saved drafts",
+			save: ["Save a draft without sending it", "<draft>"],
+		}),
+		subcommandOptional: true,
+		handleTui: (command, runtime) => runtime.ctx.handleStashCommand(command.args, runtime.input),
+	},
+	{
 		name: "secrets",
 		icon: "lock",
 		description: "Manage saved and session secrets (list, add, rm)",

@@ -15,8 +15,8 @@
  * `refresh` changes (the host ticks it while the sheet is open). A selected
  * job the session evicts stays listed until the selection moves.
  *
- * The terminal draws the list and the selected job's facts in a box on the
- * top edge of the conversation lane, with its keys (look `omp.jobs.sheet`,
+ * The terminal draws the list and the selected job's facts in a box above the
+ * composer and lower dock, with its keys (look `omp.jobs.sheet`,
  * `src/ui/styles/pickers/jobs.ts`); see {@link jobsRowsSheet}.
  */
 import { type Accessor, computed, type JSXNode, type KeyEvent, signal, untrack } from "@oh-my-pi/pi-tui";
@@ -116,14 +116,15 @@ export interface JobsPanelProps {
 	readonly refresh?: Accessor<unknown>;
 	/** Wall clock (ms); default `Date.now`. */
 	readonly now?: () => number;
-	/** Terminal rows only: the conversation lane the sheet sits in (its columns) and the screen's rows. */
+	/** Terminal rows only: the conversation lane above the composer and lower dock. */
 	readonly lane?: Accessor<JobsSheetLane>;
 }
 
-/** Where the terminal sheet may draw: the conversation lane's columns, the screen's rows. */
+/** Where the terminal sheet may draw, and the dock rows it must leave visible below. */
 export interface JobsSheetLane {
 	readonly columns: number;
 	readonly rows: number;
+	readonly below: number;
 }
 
 const STATUS_LABEL: Record<JobsPanelJob["status"], string> = {
@@ -249,13 +250,13 @@ export const JOBS_SHEET: SheetAttributes = {
 };
 
 /**
- * The terminal's jobs sheet: `panel` in a modal layer on the top edge. It takes the keyboard and the
- * pointer while open. The newest conversation rows, which stream at the bottom, and the composer with
- * its draft stay in view under it; its box spans only the conversation lane, so a sidebar stays drawn.
+ * The terminal's jobs sheet: `panel` in a modal layer above the composer and lower dock. It takes the
+ * keyboard and pointer while open. The conversation stays live above it and the draft stays visible
+ * below it; its box spans only the conversation lane, so a sidebar stays drawn.
  */
 export function jobsRowsSheet(panel: JSXNode): JSXNode {
 	return (
-		<overlay key="jobs" role="omp.jobs.lane" anchor="top" modal term={{ width: "full" }}>
+		<overlay key="jobs" role="omp.jobs.lane" anchor="bottom" modal term={{ width: "full" }}>
 			{panel}
 		</overlay>
 	);
