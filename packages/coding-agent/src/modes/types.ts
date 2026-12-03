@@ -826,6 +826,8 @@ export interface InteractiveModeContext {
 	 * placeholder. The block stays live until `view.finalized.set(true)`.
 	 */
 	presentAssistant(message?: AssistantMessage, options?: PresentAssistantOptions): AssistantView;
+	/** Mark a block from live event delivery; omit it to end activity. History replay never calls this. */
+	noteActivity(block?: TranscriptBlock): void;
 	/** Mount request statistics inside their activity group, or below an ordinary reply. */
 	presentUsage(props: UsageRowProps): TranscriptBlock;
 	/**

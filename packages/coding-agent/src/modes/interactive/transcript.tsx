@@ -114,6 +114,8 @@ export interface DisplayFlags {
 	readonly toolOutputExpanded: Signal<boolean>;
 	/** `display.toolActivity`. */
 	readonly toolActivity: Signal<ToolActivityMode>;
+	/** `display.followActiveActivity`: open the current live activity list until the next reply. */
+	readonly followActiveActivity: Signal<boolean>;
 	/** Thinking hidden (the effective state: the setting, or thinking off with nothing to reveal). */
 	readonly hideThinking: Signal<boolean>;
 	readonly proseOnlyThinking: Signal<boolean>;
@@ -278,6 +280,7 @@ export class TranscriptPresenter {
 			entryOf: block => this.transcriptEntry(block),
 			grouped: () => host.display.toolActivity() === "grouped",
 			expandAll: () => host.display.toolOutputExpanded(),
+			followActive: host.display.followActiveActivity,
 			redraw: blocks => {
 				if (blocks.some(block => untrack(() => host.shell.transcript.retired(block)))) this.#oweReplay();
 			},
@@ -397,6 +400,11 @@ export class TranscriptPresenter {
 	/** Record what a block the mode mounted itself shows. */
 	register(block: TranscriptBlock, entry: TranscriptEntry): void {
 		(block as EntryTagged)[kEntry] = entry;
+	}
+
+	/** Live event provenance and lifecycle, kept separate from replayed presentation. */
+	noteActivity(block?: TranscriptBlock): void {
+		this.#toolRuns.noteActivity(block);
 	}
 
 	// ─── Assistant replies ──────────────────────────────────────────────────
