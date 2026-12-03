@@ -1,6 +1,8 @@
 import * as fs from "node:fs/promises";
 import { scanProjectTcpListeners } from "@oh-my-pi/pi-natives";
 import { errorMessage } from "@oh-my-pi/pi-utils";
+import { onDaemonUnit } from "../daemon/client";
+import type { UnitSnapshot } from "../daemon/protocol";
 
 /** A project process holding a TCP listening socket, not an exclusive socket owner. */
 export interface ProjectListener {
@@ -21,10 +23,25 @@ export type ProjectPortsResult =
 	| { status: "unavailable"; reason: string };
 
 const inFlight = new Map<string, Promise<ProjectPortsResult>>();
-let cached: { root: string; until: number; result: ProjectPortsResult } | undefined;
-const CACHE_MS = 1000;
 
-/** Share short-lived observations between /ports and the visible sidebar; never poll internally. */
+/** Refresh only for process lifecycle changes in this project, not output, leases, or policy updates. */
+export async function watchProjectServices(projectDir: string, onChange: () => void): Promise<() => void> {
+	const root = await fs.realpath(projectDir);
+	const seen = new Map<string, string>();
+	return onDaemonUnit(({ unit, removed }) => {
+		if (unit.kind !== "proc" || unit.scope.kind !== "project" || unit.scope.dir !== root) return;
+		const signature = serviceLifecycle(unit, removed);
+		if (seen.get(unit.id) === signature) return;
+		seen.set(unit.id, signature);
+		onChange();
+	});
+}
+
+function serviceLifecycle(unit: UnitSnapshot, removed: boolean | undefined): string {
+	return `${unit.generation}/${unit.state}/${unit.pids.join(",")}/${unit.readyAt ?? ""}/${removed === true}`;
+}
+
+/** Share concurrent observations between /ports and the visible sidebar; each later request scans again. */
 export async function scanProjectPorts(projectDir: string): Promise<ProjectPortsResult> {
 	if (process.platform !== "linux") {
 		return { status: "unsupported", reason: "Project TCP listener discovery is supported only on Linux." };
@@ -35,15 +52,12 @@ export async function scanProjectPorts(projectDir: string): Promise<ProjectPorts
 	} catch (error) {
 		return { status: "unavailable", reason: `Cannot resolve project directory: ${errorMessage(error)}` };
 	}
-	if (cached?.root === root && cached.until > Date.now()) return cached.result;
 	const existing = inFlight.get(root);
 	if (existing) return existing;
 	const pending = observe(root);
 	inFlight.set(root, pending);
 	try {
-		const result = await pending;
-		cached = { root, until: Date.now() + CACHE_MS, result };
-		return result;
+		return await pending;
 	} finally {
 		inFlight.delete(root);
 	}
