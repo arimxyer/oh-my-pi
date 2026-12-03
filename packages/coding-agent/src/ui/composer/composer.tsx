@@ -674,7 +674,10 @@ export class Composer {
 	/** The draft's exact structure, including attachments and inline chips. */
 	richText(): readonly RichTextPart[] {
 		const rich = this.#document().toRichText();
-		setPromptReceipt(rich, this.#promptReceipt);
+		const receipt = this.#promptReceipt;
+		if (!receipt?.matchesDraft || receipt.matchesDraft(rich, this.pendingImages, this.pendingImageLinks)) {
+			setPromptReceipt(rich, receipt);
+		}
 		return rich;
 	}
 
@@ -685,7 +688,7 @@ export class Composer {
 
 	#promptReceipt?: PromptReceipt;
 
-	/** A local acceptance receipt follows edits, but never draft replacement, recall or history. */
+	/** A local receipt checks detached snapshots after edits; replacement, recall and history clear it. */
 	setPromptReceipt(receipt: PromptReceipt | undefined): void {
 		this.#promptReceipt = receipt;
 	}
