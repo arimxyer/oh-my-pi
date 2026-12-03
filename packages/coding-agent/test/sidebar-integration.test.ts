@@ -17,7 +17,7 @@ describe("fullscreen sidebar integration", () => {
 		h.mode.hud.todo.phases.set([{ name: "Plan", tasks: [{ content: "SIDEBAR TASK", status: "pending" }] }]);
 		h.term.type("keep this draft");
 		h.mode.toggleSidebar(true);
-		await h.term.waitFor(screen => shows(screen, "Session cost:"));
+		await h.term.waitFor(() => h.mode.shell.contentSize().columns === 84 && shows(h.term.screen(), "SIDEBAR TASK"));
 		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 		expect(h.mode.shell.contentSize().columns).toBe(84);
 		expect(
@@ -27,6 +27,10 @@ describe("fullscreen sidebar integration", () => {
 				.match(/SIDEBAR TASK/g),
 		).toHaveLength(1);
 		expect(h.mode.hud.todo.hidden()).toBe(false);
+		const details = h.mode.shell.overlays.show(() => jsx("text", { text: "Read-only job details" }));
+		expect(h.term.frame.sidebar.active()).toBe(true);
+		details.close();
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 		h.mode.focusSidebar();
 		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
 		h.term.press("escape");

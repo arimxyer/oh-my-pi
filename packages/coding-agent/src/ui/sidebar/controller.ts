@@ -18,9 +18,14 @@ export function followSidebar(
 		portTimer = tickTimer = undefined;
 	};
 	const dispose = createRoot(dispose => {
-		const projectDir = computed(() => model.source()?.facts().cwd);
-		const sessionId = computed(() => model.source()?.facts().sessionId);
+		const projectDir = computed(() => model.source()?.session().cwd);
+		const sessionId = computed(() => model.source()?.session().sessionId);
 		const portsExpanded = computed(() => !model.collapsed().has("ports"));
+		effect(() => {
+			projectDir();
+			sessionId();
+			untrack(() => model.ports.set(undefined));
+		});
 		effect(() => {
 			const active = model.active();
 			const source = model.source();
@@ -29,7 +34,6 @@ export function followSidebar(
 			const expanded = portsExpanded();
 			untrack(() => {
 				clear();
-				model.ports.set(undefined);
 				model.portsPending.set(false);
 				if (!active || !source) return;
 				tickTimer = setInterval(() => model.revision.set(model.revision.peek() + 1), 1000);

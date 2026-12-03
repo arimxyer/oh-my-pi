@@ -10,7 +10,7 @@ export const SIDEBAR_WIDTH = 36;
 
 /** Read-only projections of existing session models, shared by the lane and its sheet. */
 export interface SidebarSource {
-	readonly facts: Accessor<StatusFacts>;
+	readonly session: Accessor<Pick<StatusFacts, "cwd" | "sessionId">>;
 	readonly preset: Accessor<string>;
 	readonly agents: Accessor<readonly AgentRecordLike[]>;
 	readonly jobs: Accessor<JobsPanelSnapshot | undefined>;

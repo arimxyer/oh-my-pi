@@ -223,7 +223,7 @@ export class AppFrame {
 	/** A covered temporary sheet stays mounted but does not refresh its data. */
 	readonly sidebarSheetVisible: Accessor<boolean> = () => {
 		const node = this.#sidebarSheetNode();
-		return node !== undefined && this.shell.overlays.top()?.node === node;
+		return node !== undefined && this.shell.overlays.nodes().at(-1) === node;
 	};
 	#sidebarPreviousFocus: UiNode | null = null;
 	readonly #shape: Signal<string>;
@@ -308,6 +308,11 @@ export class AppFrame {
 					todo={this.hud.todo}
 					subagents={this.hud.subagents}
 					rows={() => this.shell.size().rows}
+					focused={() => {
+						const root = this.#sidebarView?.node;
+						const focused = this.shell.focused();
+						return !!root && !!focused && (focused === root || within(focused, root));
+					}}
 					lane
 					onEscape={() => this.releaseSidebarFocus()}
 				/>
@@ -393,6 +398,11 @@ export class AppFrame {
 					todo={this.hud.todo}
 					subagents={this.hud.subagents}
 					rows={() => Math.max(1, this.shell.size().rows - 2)}
+					focused={() => {
+						const root = this.#sidebarSheetNode();
+						const focused = this.shell.focused();
+						return !!root && !!focused && (focused === root || within(focused, root));
+					}}
 					onEscape={() => this.closeSidebarSheet()}
 				/>
 			),
