@@ -189,16 +189,16 @@ export function subagentEntries(sessions: readonly ObservableSession[], modelBad
 /** See the module docs. */
 export function SubagentHud(props: {
 	readonly model: SubagentHudModel;
-	readonly summary?: Accessor<string>;
+	readonly presentation?: "sidebar";
 	readonly entries?: Accessor<readonly SubagentEntry[]>;
 }): JSXNode {
 	const model = props.model;
 	return () => {
-		if ((props.entries?.() ?? model.entries()).length === 0 && !model.viewing() && !props.summary) return undefined;
+		if ((props.entries?.() ?? model.entries()).length === 0 && !model.viewing()) return undefined;
 		return (
 			<col
 				role="omp.hud.subagents"
-				term={{ subagents: model, summary: props.summary, entries: props.entries }}
+				term={{ subagents: model, presentation: props.presentation, entries: props.entries }}
 				onAction={act => {
 					if (act === "subagents.collapse") model.collapsed.set(!model.collapsed());
 					else if (act === "subagents.toggle") model.onToggle?.();

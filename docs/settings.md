@@ -1081,8 +1081,11 @@ The side lane appears in fullscreen terminals with at least 110 columns.
 Todos and subagents move out of the bottom dock while the side lane is visible.
 Use `/sidebar off` to restore the compact dock.
 Commands and the shortcut change the current session. Set `tui.sidebar: true` to enable it at startup.
+Sidebar text wraps to the available width.
+The session section shows only the preset; select it to open full details.
 
 The sidebar scrolls independently from the conversation.
+Shortcut hints stay at the bottom while content scrolls and show the configured sidebar toggle binding.
 Use `/sidebar focus` for keyboard navigation; Escape returns to the input.
 Section headings collapse or expand their contents.
 Selecting an agent or job opens its existing detail view.
@@ -1092,7 +1095,7 @@ Tern keeps its existing native layout.
 `/ports` shows the same project TCP listener data without opening the sidebar.
 Linux discovery includes processes started outside OMP when their working directory belongs to the project.
 It does not assign ports to projects from port numbers or process names.
-Permission and namespace limits appear explicitly in the results.
+The sidebar summarizes scan limits; `/ports` includes the full scope and limitations.
 Other platforms report unsupported discovery rather than an empty port list.
 
 #### Status line details

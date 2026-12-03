@@ -14,8 +14,10 @@
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { replaceTabs, truncate, visibleWidth, wrap, wrapBeside } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
+import { sanitizeDisplaySingleLine } from "../../../extensibility/inventory/display-text";
+import { shortenEmbeddedPaths } from "../../../utils/render-utils";
 import { terminalPaddingX } from "../terminal-padding";
 import type { TodoItem } from "../../../tools/details/todo";
 import { moreStages, nextTodo, type TodoHudModel, type TodoWindow } from "../../dock/todo";
@@ -61,13 +63,14 @@ interface ContentRow {
 	readonly opens: boolean;
 }
 
-function windowRows(theme: Theme, view: TodoWindow): ContentRow[] {
+function windowRows(theme: Theme, view: TodoWindow, sidebar = false): ContentRow[] {
 	const tree = theme.symbols;
 	const dim = (text: string): string => theme.fg("dim", text);
 	const rows: ContentRow[] = [];
 	for (const stage of view.stages) {
 		const progress = dim(` · ${stage.closed}/${stage.phase.tasks.length}`);
-		const name = stage.active ? theme.style("strong", theme.fg("accent", stage.name)) : theme.fg("muted", stage.name);
+		const label = sidebar ? shortenEmbeddedPaths(sanitizeDisplaySingleLine(stage.name)) : stage.name;
+		const name = stage.active ? theme.style("strong", theme.fg("accent", label)) : theme.fg("muted", label);
 		rows.push({
 			lead: "",
 			hang: "",
@@ -77,15 +80,25 @@ function windowRows(theme: Theme, view: TodoWindow): ContentRow[] {
 		});
 		const tasks = stage.tasks;
 		if (!tasks) continue;
-		const lines = tasks.items.map(todo => todoLine(theme, todo, view.matched(todo)));
+		const lines = tasks.items.map(todo =>
+			todoLine(
+				theme,
+				sidebar ? { ...todo, content: shortenEmbeddedPaths(sanitizeDisplaySingleLine(todo.content)) } : todo,
+				view.matched(todo),
+			),
+		);
 		if (tasks.summary) lines.push(theme.fg("muted", tasks.summary));
 		lines.forEach((body, index) => {
 			const last = index === lines.length - 1;
-			const branch = tree.symbol(last ? "tree.last" : "tree.branch");
-			const width = visibleWidth(branch) + 1;
+			const branch = sidebar ? "" : tree.symbol(last ? "tree.last" : "tree.branch");
+			const width = sidebar ? 0 : visibleWidth(branch) + 1;
 			rows.push({
-				lead: `${dim(branch)} `,
-				hang: last ? " ".repeat(width) : `${dim(tree.symbol("tree.vertical"))}${" ".repeat(width - 1)}`,
+				lead: sidebar ? "" : `${dim(branch)} `,
+				hang: sidebar
+					? ""
+					: last
+						? " ".repeat(width)
+						: `${dim(tree.symbol("tree.vertical"))}${" ".repeat(width - 1)}`,
 				leadWidth: width,
 				body,
 				opens: false,
@@ -146,9 +159,15 @@ export function todoCompactLine(theme: Theme, view: TodoWindow): string {
 }
 
 function paintTodoHud(node: UiNode, cx: PaintContext): Block {
-	const { todo: model, compact } = termOf<{ todo: TodoHudModel; compact?: boolean }>(node);
+	const { todo: model, presentation } = termOf<{ todo: TodoHudModel; presentation?: "sidebar" }>(node);
 	const view = model?.window();
-	if (!model || !view || (compact ?? model.compact())) return EMPTY_BLOCK;
+	if (!model || !view || (presentation !== "sidebar" && model.compact())) return EMPTY_BLOCK;
+	if (presentation === "sidebar")
+		return {
+			rows: windowRows(cx.theme, view, true).flatMap(row =>
+				wrapBeside(row.opens ? "" : " ".repeat(Math.min(2, Math.max(0, cx.width - 1))), row.body, cx.width),
+			),
+		};
 	const theme = cx.theme;
 	const collapsed = model.collapsed();
 	const disclosure = theme.symbols.symbol(collapsed ? "nav.expand" : "nav.collapse");
