@@ -65,7 +65,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-sessi
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { ServedModelTracker } from "@oh-my-pi/pi-coding-agent/session/transcript/served-model-marker";
 import { getAssistantMessageLinkTargets } from "../../src/session/transcript/link-targets";
-import type { BlockOptions, InputInterceptor, OverlayOptions } from "../../src/ui/shell";
+import type { BlockOptions, InputInterceptor, OverlayOptions, TranscriptBlock } from "../../src/ui/shell";
 import type { OverlayHandle } from "../../src/ui/shell/overlays";
 import { ViewList } from "../../src/ui/shell/views";
 import type { StatusFacts, StatusLineSettings } from "@oh-my-pi/pi-coding-agent/ui/status/facts";
@@ -323,6 +323,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		presentAssistant: vi.fn((...args: Parameters<TranscriptPresenter["presentAssistant"]>) =>
 			presenter().presentAssistant(...args),
 		),
+		noteActivity: vi.fn((block?: TranscriptBlock) => presenter().noteActivity(block)),
 		presentUsage: vi.fn((...args: Parameters<TranscriptPresenter["presentUsage"]>) =>
 			presenter().presentUsage(...args),
 		),
@@ -505,6 +506,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 			display: {
 				toolOutputExpanded: display.toolOutputExpanded,
 				toolActivity: display.toolActivity,
+				followActiveActivity: display.followActiveActivity,
 				hideThinking: display.hideThinkingBlock,
 				proseOnlyThinking: display.proseOnlyThinking,
 				expandThinkingBlocks: display.expandThinkingBlocks,
@@ -544,6 +546,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 export interface ContextDisplay {
 	readonly toolOutputExpanded: Signal<boolean>;
 	readonly toolActivity: Signal<ToolActivityMode>;
+	readonly followActiveActivity: Signal<boolean>;
 	readonly hideThinkingBlock: Signal<boolean>;
 	readonly proseOnlyThinking: Signal<boolean>;
 	readonly expandThinkingBlocks: Signal<boolean>;
@@ -555,6 +558,7 @@ function createDisplay(): ContextDisplay {
 	return {
 		toolOutputExpanded: signal(false),
 		toolActivity: signal<ToolActivityMode>("detailed"),
+		followActiveActivity: signal(false),
 		hideThinkingBlock: signal(false),
 		proseOnlyThinking: signal(true),
 		expandThinkingBlocks: signal(false),
