@@ -143,8 +143,22 @@ describe("fullscreen sidebar integration", () => {
 			h.term.frame.sidebar.selectedSection.set("stash");
 			const sidebarFocus = h.mode.shell.focused();
 			const sidebarSheet = h.mode.shell.overlays.top();
+			const assertCompactPicker = (title: string) => {
+				const screen = h.term.screen();
+				const lane = h.mode.shell.contentSize().columns;
+				const top = screen.findIndex(row => row.startsWith("╭") && row.slice(0, lane).includes(title));
+				const bottom = screen.findIndex((row, index) => index > top && row.startsWith("╰"));
+				expect(top).toBeGreaterThan(0);
+				expect(bottom).toBe(32 - h.mode.shell.rowsBelow("report")! - 1);
+				for (const row of screen.slice(top, bottom + 1)) {
+					expect("╭│├╰").toContain(row[0]!);
+					expect("╮│┤╯").toContain(row[lane - 1]!);
+				}
+				expect(h.mode.composer.text()).toBe("protected input");
+			};
 			h.term.press("v");
-			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
+			await h.term.waitFor(screen => h.mode.hookSelector !== undefined && shows(screen, "Saved drafts"));
+			assertCompactPicker("Saved drafts");
 			expect(h.mode.composer.text()).toBe("protected input");
 			if (columns < 110) expect(h.mode.shell.overlays.top()).not.toBe(sidebarSheet);
 			h.term.press("escape");
@@ -159,6 +173,7 @@ describe("fullscreen sidebar integration", () => {
 			};
 			clickDraft();
 			await h.term.waitFor(screen => h.mode.hookSelector !== undefined && shows(screen, "Restore"));
+			assertCompactPicker("DRAFT 3");
 			expect(h.mode.composer.text()).toBe("protected input");
 			h.mode.clearTransientSessionUi({ viewOnly: true });
 			await h.term.waitFor(() => h.mode.hookSelector === undefined && h.mode.shell.focused() === sidebarFocus);
@@ -171,8 +186,13 @@ describe("fullscreen sidebar integration", () => {
 			expect(h.mode.shell.focused()).toBe(sidebarFocus);
 			clickDraft();
 			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
-			h.term.press("down");
-			h.term.press("enter");
+			const lane = h.mode.shell.contentSize().columns;
+			const removeLabel = (row: string) => /\bRemove\s*│$/.test(row.slice(0, lane));
+			await h.term.waitFor(screen => screen.some(removeLabel));
+			const screen = h.term.screen();
+			const removeRow = screen.findIndex(removeLabel);
+			// Hit positions follow the compact box's actual wrapped rows and bottom offset.
+			h.term.mouse({ x: screen[removeRow]!.indexOf("Remove") + 1, y: removeRow });
 			await h.term.waitFor(screen => h.mode.hookSelector === undefined && shows(screen, "Stash · 4"));
 			expect(source.stash()?.previews.map(draft => draft.text)).toEqual(["protected input", "DRAFT 2", "DRAFT 1"]);
 			expect(h.mode.shell.focused()).toBe(sidebarFocus);
