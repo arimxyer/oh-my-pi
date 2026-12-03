@@ -11,7 +11,7 @@ import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/eve
 import type { InteractiveModeContext, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { isSettled } from "@oh-my-pi/pi-tui";
 import { initTheme } from "../../../src/ui/theme/service";
-import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
+import { contextDisplay, createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import {
 	assistantMessage,
 	feed,
@@ -118,6 +118,8 @@ describe("EventController reconciles streamed tool-call ids at message_end", () 
 			stale,
 		]);
 		const { ctx, controller } = setup(streamed);
+		// Terminal thoughts fold by default; open them so the transcript shows which attempt survived.
+		contextDisplay(ctx).expandThinkingBlocks.set(true);
 		const dispatch = async (...events: object[]) => {
 			for (const event of events) await controller.dispatchSessionEvent(event as never);
 		};

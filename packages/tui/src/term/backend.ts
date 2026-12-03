@@ -1262,7 +1262,7 @@ export class TermBackend {
 			this.#hits = hits;
 			// The normal screen stays as it was under the alternate one.
 			this.#nextPin = this.#pin;
-			return { viewport: [], cursor, fullscreen: session.rows };
+			return { viewport: [], cursor, fullscreen: session.rows, fullscreenSplit: sidebarWidth > 0 };
 		}
 		// Decided by the first inline frame: a fullscreen layer leaves the normal screen as it was.
 		const release = this.#releaseHeld;
