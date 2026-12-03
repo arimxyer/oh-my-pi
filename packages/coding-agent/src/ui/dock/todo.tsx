@@ -176,8 +176,8 @@ function taskNode(todo: TodoItem, id: string, matched: boolean): TspTreeNode {
 	return { id, label, icon: todo.status === "completed" ? "check" : "circle" };
 }
 
-/** The window as tree nodes: stages (open ones with their tasks) and the summary rows. */
-export function todoTreeNodes(view: TodoWindow): TspTreeNode[] {
+/** The window as tree nodes: stages (open ones with their tasks, `stageCounts` their progress) and the summary rows. */
+export function todoTreeNodes(view: TodoWindow, stageCounts = true): TspTreeNode[] {
 	const nodes: TspTreeNode[] = view.stages.map(stage => {
 		const children = stage.tasks?.items.map(todo =>
 			taskNode(todo, `${stage.index}.${stage.phase.tasks.indexOf(todo)}`, view.matched(todo)),
@@ -191,7 +191,7 @@ export function todoTreeNodes(view: TodoWindow): TspTreeNode[] {
 			id: `${stage.index}`,
 			label: [
 				{ t: stage.name, s: stage.active ? "accent strong" : "muted" },
-				{ t: ` · ${stage.closed}/${stage.phase.tasks.length}`, s: "dim" },
+				...(stageCounts ? [{ t: ` · ${stage.closed}/${stage.phase.tasks.length}`, s: "dim" }] : []),
 			],
 			open: stage.tasks !== undefined,
 			children,
@@ -252,7 +252,7 @@ export function TodoHud(props: { readonly model: TodoHudModel; readonly presenta
 						<progress value={view.closed / view.total} label={`${view.closed}/${view.total}`} />
 					</row>
 				)}
-				<tree nodes={todoTreeNodes(view)} />
+				<tree nodes={todoTreeNodes(view, props.presentation !== "sidebar" || view.multi)} />
 			</col>
 		);
 	};

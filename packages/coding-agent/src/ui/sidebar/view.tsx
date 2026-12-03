@@ -12,7 +12,7 @@ import { shortenEmbeddedPaths } from "../../utils/render-utils";
 import { SubagentHud, type SubagentHudModel } from "../dock/subagents";
 import { TodoHud, type TodoHudModel } from "../dock/todo";
 import { actionHintSpans, actionKey, keyHintSpans } from "../keys/hints";
-import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection } from "./model";
+import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection, sidebarAgents } from "./model";
 import "./painter";
 
 export function sidebarText(text: string): string {
@@ -38,8 +38,12 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		model.revision();
 		return model.source()?.agents() ?? [];
 	});
+	const listed = computed(() => {
+		props.subagents.viewing();
+		return sidebarAgents(agents(), model.source()?.viewedAgent());
+	});
 	const liveAgents = computed(() => {
-		const ids = new Set(agents().map(agent => agent.id));
+		const ids = new Set(listed().shown.map(agent => agent.id));
 		return props.subagents.entries().filter(entry => ids.has(entry.id));
 	});
 	const jobs = computed(() => {
@@ -104,26 +108,34 @@ export function Sidebar(props: SidebarProps): JSXNode {
 			}}
 		</col>
 	);
-	const closeDescription = props.lane ? "return to input" : "close sidebar";
-	const closeHint = (compact: boolean): JSXNode => {
-		const description = compact ? (props.lane ? "return" : "close") : closeDescription;
-		return line(
-			actionKey("tui.select.cancel")
-				? actionHintSpans("tui.select.cancel", description)
-				: [{ t: description, s: "muted" }],
-			"close",
+	const closeDescription = props.lane ? "return" : "close";
+	/**
+	 * The bottom row in both focus states: what the focus key does now (focus, or return like Escape),
+	 * then hiding the sidebar. Each part keeps its own click target.
+	 */
+	const controls = (focused: boolean): JSXNode => {
+		const bindings = getKeybindings();
+		const focusKey = bindings.keysFor("app.sidebar.focus").slice(0, 1);
+		const returnKeys = [...bindings.keysFor("tui.select.cancel").slice(0, 1), ...focusKey];
+		return (
+			<row role="omp.sidebar.controls">
+				{focused
+					? line(
+							returnKeys.length
+								? keyHintSpans(returnKeys, closeDescription)
+								: [{ t: closeDescription, s: "muted" }],
+							"close",
+						)
+					: focusKey.length > 0 && line(keyHintSpans(focusKey, "focus"), "focus-sidebar")}
+				{line(
+					actionKey("app.sidebar.toggle")
+						? actionHintSpans("app.sidebar.toggle", "hide")
+						: [{ t: "/sidebar off", s: "dim" }],
+					"toggle-sidebar",
+				)}
+			</row>
 		);
 	};
-	const toggleHint = (): JSXNode =>
-		line(
-			actionKey("app.sidebar.toggle")
-				? actionHintSpans("app.sidebar.toggle", "toggle sidebar")
-				: [
-						{ t: "/sidebar", s: "dim" },
-						{ t: " toggle sidebar", s: "muted" },
-					],
-			"toggle-sidebar",
-		);
 	const navigationHint = (): JSXNode => {
 		const bindings = getKeybindings();
 		const pages = [
@@ -142,17 +154,17 @@ export function Sidebar(props: SidebarProps): JSXNode {
 			</col>
 		);
 	};
-	// The toggle line keeps the bottom row in every mode; focus only grows hints above it.
+	// The controls keep the bottom row in every mode; focus only grows navigation hints above them.
 	const footer = (mode: SidebarFooter): JSXNode => (
 		<col key={mode}>
 			{mode === "full" && navigationHint()}
-			{(mode === "full" || mode === "compact" || mode === "close") && closeHint(mode === "close")}
+			{(mode === "full" || mode === "focused") && controls(true)}
+			{mode === "unfocused" && controls(false)}
 			{mode === "close-key" &&
 				line([{ t: actionKey("tui.select.cancel") || "×", s: "dim" }], "close", { title: closeDescription })}
-			{(mode === "full" || mode === "compact" || mode === "toggle") && toggleHint()}
 			{mode === "toggle-key" &&
 				line([{ t: actionKey("app.sidebar.toggle") || "/sidebar", s: "dim" }], "toggle-sidebar", {
-					title: "toggle sidebar",
+					title: "hide sidebar",
 				})}
 		</col>
 	);
@@ -170,6 +182,11 @@ export function Sidebar(props: SidebarProps): JSXNode {
 				const bindings = getKeybindings();
 				if (bindings.matches(key, "app.sidebar.toggle")) {
 					model.source.peek()?.toggleSidebar();
+					return true;
+				}
+				// Only a focused sidebar sees this key: it returns like Escape (the composer's handler focuses).
+				if (bindings.matches(key, "app.sidebar.focus")) {
+					props.onEscape();
 					return true;
 				}
 				// The Subagents section advertises the hub key; it must work while the sidebar holds focus.
@@ -213,6 +230,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 				else if (act === "session") source?.openSession();
 				else if (act === "close") props.onEscape();
 				else if (act === "toggle-sidebar") source?.toggleSidebar();
+				else if (act === "focus-sidebar") source?.focusSidebar();
 				else if (act === "subagents.toggle") props.subagents.onToggle?.();
 				else if (act.startsWith("subagents.focus="))
 					props.subagents.onFocus?.(act.slice("subagents.focus=".length));
@@ -272,14 +290,22 @@ export function Sidebar(props: SidebarProps): JSXNode {
 								}
 								{() => {
 									const sep = currentTheme().symbols.symbol("sep.dot");
-									return agents()
-										.filter(agent => nativeRendering() || !liveAgents().some(entry => entry.id === agent.id))
+									const viewed = model.source()?.viewedAgent();
+									return listed()
+										.shown.filter(
+											agent => nativeRendering() || !liveAgents().some(entry => entry.id === agent.id),
+										)
 										.map(agent =>
 											line(
 												[
 													{
 														t: sidebarText(agent.displayName),
-														s: agent.status === "running" ? undefined : "muted",
+														s:
+															agent.id === viewed
+																? "accent strong"
+																: agent.status === "running"
+																	? undefined
+																	: "muted",
 													},
 													{ t: `${sep}${sidebarText(agent.activity ?? agent.status)}`, s: "dim" },
 												],
@@ -287,14 +313,22 @@ export function Sidebar(props: SidebarProps): JSXNode {
 											),
 										);
 								}}
-								{() =>
-									line(
-										actionKey("app.agents.hub")
-											? actionHintSpans("app.agents.hub", "open agent hub")
-											: [{ t: "Open agent hub", s: "muted" }],
+								{() => {
+									// Finished agents past the recent few stay in the hub; the hub row counts them.
+									const hidden = listed().hidden;
+									const earlier = hidden
+										? [{ t: `${currentTheme().symbols.symbol("sep.dot")}${hidden} earlier`, s: "dim" }]
+										: [];
+									return line(
+										[
+											...(actionKey("app.agents.hub")
+												? actionHintSpans("app.agents.hub", "open agent hub")
+												: [{ t: "Open agent hub", s: "muted" }]),
+											...earlier,
+										],
 										"agents",
-									)
-								}
+									);
+								}}
 							</col>
 						),
 					)}
@@ -423,7 +457,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					// Native layout has no painter, so it picks one candidate by row budget; its sheet is modal.
 					const rows = props.rows();
 					if (rows < 2) return undefined;
-					return footer(rows >= 12 ? "full" : rows >= 6 ? "compact" : rows >= 4 ? "close" : "close-key");
+					return footer(rows >= 8 ? "full" : rows >= 4 ? "focused" : "close-key");
 				}}
 			</col>
 		</col>
@@ -431,9 +465,9 @@ export function Sidebar(props: SidebarProps): JSXNode {
 }
 
 /** Footer candidates, largest first; the painter picks the group by focus, then the first that fits. */
-type SidebarFooter = "full" | "compact" | "close" | "close-key" | "toggle" | "toggle-key";
-const FOCUSED_FOOTERS: readonly SidebarFooter[] = ["full", "compact", "close", "close-key"];
-const UNFOCUSED_FOOTERS: readonly SidebarFooter[] = ["toggle", "toggle-key"];
+type SidebarFooter = "full" | "focused" | "close-key" | "unfocused" | "toggle-key";
+const FOCUSED_FOOTERS: readonly SidebarFooter[] = ["full", "focused", "close-key"];
+const UNFOCUSED_FOOTERS: readonly SidebarFooter[] = ["unfocused", "toggle-key"];
 
 /** A job's state as a status glyph in its tone, the symbols and tones session and agent lists use. */
 const JOB_STATUS: Readonly<Record<"running" | "completed" | "failed" | "cancelled", readonly [string, string]>> = {
