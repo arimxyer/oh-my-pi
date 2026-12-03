@@ -3,11 +3,11 @@ import { collapseCommand } from "../../cli/ps-model";
 import type { ProjectPortsResult } from "../../exec/project-ports";
 import { shortenEmbeddedPaths, shortenPath } from "../../utils/render-utils";
 
-/** `/ports` keeps full scan notes; sidebar details use a concise summary and coarse relative age. */
+/** Reports stay concise by default; full scan notes require explicit details. */
 export function formatProjectPortsReport(
 	projectDir: string,
 	result: ProjectPortsResult,
-	options: { relativeTo?: number; compact?: boolean } = {},
+	options: { relativeTo?: number; details?: boolean } = {},
 ): string {
 	const lines = [
 		`Project: ${shortenEmbeddedPaths(sanitizeText(shortenPath(projectDir)))}`,
@@ -35,8 +35,8 @@ export function formatProjectPortsReport(
 		lines.push(`  ${shortenEmbeddedPaths(collapseCommand(sanitizeText(listener.command)))}`);
 	}
 	if (result.status === "partial") lines.push("", "Partial scan; some listeners may be unavailable.");
-	if (options.compact) {
-		if (result.limitations.length > 0) lines.push("", "/ports for scan details.");
+	if (!options.details) {
+		if (result.limitations.length > 0) lines.push("", "/ports details for scan notes.");
 	} else if (result.limitations.length > 0) {
 		lines.push(
 			"",

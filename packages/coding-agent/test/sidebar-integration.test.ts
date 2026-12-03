@@ -290,7 +290,7 @@ describe("fullscreen sidebar integration", () => {
 				expect(screen.join("\n")).toContain("PID 42");
 				expect(screen.join("\n")).toContain("bun run dev");
 				h.term.press("end");
-				await h.term.waitFor(screen => shows(screen, "/ports for scan details") && shows(screen, "Partial scan"));
+				await h.term.waitFor(screen => shows(screen, "/ports details") && shows(screen, "Partial scan"));
 				expect(h.term.screen().join("\n")).not.toContain("Restricted inspection");
 				h.term.press("escape");
 				await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
@@ -302,6 +302,10 @@ describe("fullscreen sidebar integration", () => {
 				const row = summary.findIndex(line => line.includes("View details"));
 				h.term.mouse({ x: summary[row]!.indexOf("View details") + 1, y: row });
 				await h.term.waitFor(screen => shows(screen, "Snapshot: 2m ago"));
+				h.term.press("end");
+				await h.term.waitFor(screen => shows(screen, "/ports details") && shows(screen, "Partial scan"));
+				expect(h.term.screen().join("\n")).not.toContain("Restricted inspection");
+				expect(h.term.screen().join("\n")).not.toContain("Note:");
 				h.term.press("escape");
 				await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
 				for (const [result, text] of [
