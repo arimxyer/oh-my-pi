@@ -37,6 +37,25 @@ This document describes operator-visible behavior for session export, sharing, c
 | `/restart`                                | Interactive slash command    | Yes (process relaunches)                      | Keeps configuration flags; restores a materialized session (`--restore`), otherwise starts fresh                                                                             | None                                                                                |
 | `--continue`                              | CLI startup                  | Yes after session creation                    | Opens terminal breadcrumb or most-recent session; creates new one if none exists                                                                                             | None                                                                                |
 
+## Saved message drafts
+
+`Alt+Shift+S` saves the current nonempty draft and clears the input. With empty input, it opens the saved-draft picker.
+Configure the shortcut with `app.message.stash` in `keybindings.json`.
+
+`/stash` or `/stash list` opens the same picker. `/stash save <draft>` saves the supplied draft without sending it.
+Select a draft, then select **Restore** or **Remove**. Restore keeps the saved copy.
+If the input contains another draft, Restore saves that input first. It never appends, sends, or discards either draft.
+If input changes during saving, OMP keeps the newer input and cancels the restore.
+
+Drafts belong to the current session and survive restart and `/resume`. New or forked sessions have separate stashes.
+RichText chips, pasted blocks, images, video previews, and attachment links stay attached.
+OMP waits for pending attachments before saving or restoring.
+Secret chips stay references; previews do not expand secrets. If a referenced secret is unavailable, Restore keeps the saved draft unchanged.
+
+Saved drafts do not enter prompt history, the send queue, or model context.
+They use the session's local metadata. **Remove** removes an item from the active list, not from historical session records.
+Session exports or backups can contain saved draft metadata; do not treat Remove as secure erasure.
+
 ## Export and dump
 
 ### `/export [--themes] [outputPath]` (slash command)
