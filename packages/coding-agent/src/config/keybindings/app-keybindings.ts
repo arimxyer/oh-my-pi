@@ -30,6 +30,7 @@ interface AppKeybindings {
 	"app.message.followUp": true;
 	"app.retry": true;
 	"app.message.dequeue": true;
+	"app.message.stash": true;
 	"app.btw.inject": true;
 	"app.clipboard.pasteImage": true;
 	"app.clipboard.pasteTextRaw": true;
@@ -330,6 +331,10 @@ export const KEYBINDINGS = {
 		// Alt+B already moves the editor a word left (Emacs).
 		defaultKeys: "alt+s",
 		description: "Focus the project status sidebar, or return to the input from it",
+	},
+	"app.message.stash": {
+		defaultKeys: "alt+shift+s",
+		description: "Save the current draft, or browse this session's saved drafts when empty",
 	},
 	"app.session.observe": {
 		defaultKeys: "ctrl+s",

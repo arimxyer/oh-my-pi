@@ -384,6 +384,8 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 		},
 		commandSession: () => viewSession ?? session,
 		sessionManager,
+		stashDraft: vi.fn(async () => {}),
+		handleStashCommand: vi.fn(async () => {}),
 		focusedAgentId: undefined,
 		settings: contextSettings,
 		mcpManager: undefined,
