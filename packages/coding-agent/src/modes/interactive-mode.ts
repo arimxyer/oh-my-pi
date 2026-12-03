@@ -2019,7 +2019,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		);
 		this.#eventBusUnsubscribers.push(() => this.#tangents.dispose());
 		this.#frame.sidebar.source.set({
-			facts: this.statusLine.facts,
+			session: this.statusLine.identity,
 			preset: () => findActiveModelPreset(this.settings) ?? "custom",
 			agents: () => {
 				const root = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionFile();
@@ -2048,10 +2048,9 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#eventBusUnsubscribers.push(followSidebar(this.#frame.sidebar));
 		this.#effect(() => {
 			const visible = this.#frame.sidebarVisible();
-			const unobscured = !this.shell.overlays.open();
 			const sheetVisible = this.#frame.sidebarSheetVisible();
 			untrack(() => {
-				this.#frame.sidebar.visible.set(visible && unobscured);
+				this.#frame.sidebar.visible.set(visible);
 				this.#frame.sidebar.overlay.set(sheetVisible);
 				this.hud.status.suppressTodo.set(visible);
 				if (visible) this.#frame.closeSidebarSheet();
