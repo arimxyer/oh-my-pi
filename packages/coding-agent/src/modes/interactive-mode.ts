@@ -1388,6 +1388,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Leaving restored the local transcript while the guest held it, so its blocks re-ask the presenters. */
 	setCollabGuest(guest: CollabGuestLink | undefined): void {
 		this.#collabGuest = guest;
+		if (guest) this.#stashController.cancel();
+		this.#frame.sidebar.revision.update(value => value + 1);
 		if (!guest) this.#syncTranscriptPresenters();
 	}
 	#streamPublisher: StreamPublisher | undefined;
@@ -1628,6 +1630,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	clearTransientSessionUi(options?: { viewOnly?: boolean; sessionReplaced?: boolean }): void {
+		this.#stashController.cancel();
 		this.#hideSessionInfo();
 		this.#working.clear();
 		this.#presenter.noteActivity();
@@ -2040,6 +2043,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			agentFailed: id => this.#observerRegistry.getSession(id)?.status === "failed",
 			jobs: () => this.viewSession.getAsyncJobTree() ?? undefined,
 			openJobs: id => this.showJobsSheet(id),
+			stash: () =>
+				!this.collabGuest && this.viewSession === this.session ? this.#stashController.sidebar() : undefined,
+			openStash: (sessionId, id) => void this.#stashController.open(sessionId, id),
 			openAgents: () => this.showAgentHub(),
 			focusAgent: id => {
 				const ref = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).get(id);
@@ -8338,7 +8344,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		title: string,
 		options: ExtensionUISelectItem[],
 		dialogOptions?: InteractiveSelectorDialogOptions,
-		extra?: { slider?: HookSelectorSlider; kind?: DialogKind },
+		extra?: { slider?: HookSelectorSlider; kind?: DialogKind; overlay?: boolean },
 	): Promise<string | undefined> {
 		return this.#extensionUiController.showHookSelector(title, options, dialogOptions, extra);
 	}

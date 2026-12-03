@@ -17,6 +17,7 @@ import {
 import { type AgentRecordLike, MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { formatTaskId } from "../../task/task-details";
 import { shortenEmbeddedPaths } from "../../utils/render-utils";
+import { truncateToWidth } from "../../utils/text-width";
 import type { SubagentHudModel } from "../dock/subagents";
 import { TodoHud, type TodoHudModel } from "../dock/todo";
 import { actionHintSpans, actionKey, keyHintSpans } from "../keys/hints";
@@ -59,6 +60,17 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		model.revision();
 		return model.source()?.jobs();
 	});
+	const stash = computed(() => {
+		model.revision();
+		// Identity and focus can change independently of the sidebar clock.
+		model.source()?.session();
+		props.subagents.viewing();
+		return model.source()?.stash();
+	});
+	const openStash = (): void => {
+		const current = stash();
+		if (current) model.source.peek()?.openStash(current.sessionId);
+	};
 	const selectedSection = computed(() =>
 		model.selectedSection() === "todo" && !props.todo.window() ? "agents" : model.selectedSection(),
 	);
@@ -297,6 +309,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					return true;
 				}
 				const id = selectKeyId(key);
+				if (selectedSection() === "stash" && id === "v") {
+					openStash();
+					return true;
+				}
 				if (nativeRendering() && NATIVE_SCROLL_KEYS[id])
 					scrollRequest.set({ by: NATIVE_SCROLL_KEYS[id]!, n: (scrollRequest.peek()?.n ?? 0) + 1 });
 				if (id === "up" || id === "down") model.scroll(id === "up" ? -1 : 1);
@@ -326,7 +342,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 				else if (act.startsWith("job:")) source?.openJobs(act.slice(4));
 				else if (act.startsWith("agent:")) source?.focusAgent(act.slice(6));
 				else if (act === "session") source?.openSession();
-				else if (act === "close") props.onEscape();
+				else if (act.startsWith("stash:")) {
+					const [owner, id] = act.slice(6).split("/");
+					if (owner) source?.openStash(owner, id || undefined);
+				} else if (act === "close") props.onEscape();
 				else if (act === "toggle-sidebar") source?.toggleSidebar();
 				else if (act === "focus-sidebar") source?.focusSidebar();
 				else if (act.startsWith("subagents.focus="))
@@ -454,6 +473,38 @@ export function Sidebar(props: SidebarProps): JSXNode {
 											{ lead: 2 },
 										);
 									})}
+								</col>
+							);
+						},
+					)}
+					{section(
+						"stash",
+						"Stash",
+						() => {
+							const current = stash();
+							return current ? String(current.total) : "unavailable";
+						},
+						() => {
+							const current = stash();
+							if (!current) return line([{ t: "Local main session only", s: "muted" }]);
+							return (
+								<col>
+									{current.previews.map(draft =>
+										line(
+											[{ t: truncateToWidth(sidebarText(draft.text), 64), s: "muted" }],
+											`stash:${current.sessionId}/${draft.id}`,
+											{ title: "Saved draft: Restore, Remove, or Back. Never sends." },
+										),
+									)}
+									{!current.total &&
+										line([
+											{ t: "No saved drafts. ", s: "muted" },
+											...actionHintSpans("app.message.stash", "save input"),
+										])}
+									{line(
+										[{ t: "View all ", s: "muted" }, ...keyHintSpans("v", "open")],
+										`stash:${current.sessionId}/`,
+									)}
 								</col>
 							);
 						},

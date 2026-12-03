@@ -7,7 +7,7 @@ import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../src/config/keybindings/keybindings";
 import { actionKey } from "../../../src/ui/keys/hints";
 import { SubagentHudModel, TodoHudModel } from "../../../src/ui/dock";
-import { SidebarModel, type SidebarSource, sidebarAgents } from "../../../src/ui/sidebar/model";
+import { SidebarModel, type SidebarSource, type SidebarStash, sidebarAgents } from "../../../src/ui/sidebar/model";
 import { AgentRegistry } from "../../../src/registry/agent-registry";
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../src/registry/agent-hub-types";
 import { Sidebar } from "../../../src/ui/sidebar/view";
@@ -28,6 +28,8 @@ function source(value = signal(facts())): SidebarSource {
 		agentFailed: () => false,
 		jobs: () => ({ running: [], recent: [] }),
 		activity: () => "Working",
+		stash: () => ({ sessionId: value().sessionId ?? "one", total: 0, previews: [] }),
+		openStash() {},
 		openJobs() {},
 		openAgents() {},
 		focusAgent() {},
@@ -38,6 +40,73 @@ function source(value = signal(facts())): SidebarSource {
 }
 
 describe("session sidebar", () => {
+	test("bounds safe stash previews, opens menus rather than restoring, and keeps View all keyboard-accessible", () => {
+		const model = new SidebarModel();
+		const current = signal<SidebarStash | undefined>({
+			sessionId: "owner",
+			total: 4,
+			previews: [
+				{ id: "newest", text: "newest \x1b[31munsafe\tpreview\n" + "long ".repeat(40) },
+				{ id: "second", text: "second draft" },
+				{ id: "third", text: "third draft" },
+			],
+		});
+		const opened: [string, string | undefined][] = [];
+		model.source.set({ ...source(), stash: current, openStash: (owner, id) => opened.push([owner, id]) });
+		model.collapsed.set(new Set(["agents", "jobs", "ports", "session"]));
+		model.selectedSection.set("stash");
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={new SubagentHudModel()}
+						rows={() => 28}
+						focused={() => true}
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns: 36, rows: 28, theme: loadThemeSync("dark") },
+		);
+		try {
+			term.focus(term.surface.main()[0]!);
+			const text = term.screen().join("\n");
+			expect(text).toContain("Stash · 4");
+			expect(text).toContain("second draft");
+			expect(text).toContain("third draft");
+			expect(text).not.toContain("\x1b");
+			expect(text).not.toContain("[31m");
+			expect(text.match(/long/g)?.length).toBeLessThan(15);
+			const row = term.screen().findIndex(line => line.includes("newest"));
+			term.mouse({ row, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
+			expect(opened).toEqual([["owner", "newest"]]);
+			term.press("v");
+			expect(opened.at(-1)).toEqual(["owner", undefined]);
+			term.press("enter");
+			expect(term.screen().join("\n")).not.toContain("second draft");
+			expect(term.screen().join("\n")).toContain("Stash · 4");
+			term.press("v");
+			expect(opened.at(-1)).toEqual(["owner", undefined]);
+			term.press("enter");
+			current.set(undefined);
+			term.render();
+			expect(term.screen().join("\n")).toContain("Local main session only");
+			expect(term.screen().join("\n")).not.toContain("second draft");
+			const calls = opened.length;
+			term.press("v");
+			expect(opened).toHaveLength(calls);
+			current.set({ sessionId: "next", total: 0, previews: [] });
+			term.render();
+			expect(term.screen().join("\n")).toContain("No saved drafts.");
+			expect(term.screen().join("\n")).toContain("View all");
+		} finally {
+			term.dispose();
+		}
+	});
+
 	test("reuses the compact todo in one clipped lane without changing its visibility state", () => {
 		const model = new SidebarModel();
 		model.source.set(source());
