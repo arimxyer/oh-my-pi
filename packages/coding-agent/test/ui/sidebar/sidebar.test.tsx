@@ -1,5 +1,5 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, vi } from "bun:test";
 import { signal } from "@oh-my-pi/pi-tui";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
@@ -164,13 +164,14 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("distinguishes an IPv6 listener address from its port", () => {
+	test("distinguishes an IPv6 listener address and updates the snapshot age without changing its observation", () => {
+		vi.useFakeTimers({ now: 1_000_000 });
 		const model = new SidebarModel();
 		model.source.set(source());
 		model.collapsed.set(new Set(["session", "jobs"]));
 		model.ports.set({
 			status: "ok",
-			observedAt: 1,
+			observedAt: Date.now() - 65_000,
 			limitations: [],
 			listeners: [
 				{
@@ -204,8 +205,14 @@ describe("session sidebar", () => {
 		);
 		try {
 			expect(term.screen().join("\n")).toContain("[::1]:3000");
+			expect(term.screen().join("\n")).toContain("Snapshot · 1m5s ago");
+			vi.advanceTimersByTime(1000);
+			model.revision.set(model.revision.peek() + 1);
+			term.render();
+			expect(term.screen().join("\n")).toContain("Snapshot · 1m6s ago");
 		} finally {
 			term.dispose();
+			vi.useRealTimers();
 		}
 	});
 
@@ -627,16 +634,21 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("does not rescan display updates and discards replies after project, session, or visibility changes", async () => {
+	test("does not poll or rescan display updates and discards stale project, session, hidden, or collapsed replies", async () => {
+		vi.useFakeTimers();
 		const model = new SidebarModel();
 		const value = signal(facts());
 		model.source.set(source(value));
 		const requests: { cwd: string; resolve: (result: ProjectPortsResult) => void }[] = [];
-		const stop = followSidebar(model, cwd => {
-			const { promise, resolve } = Promise.withResolvers<ProjectPortsResult>();
-			requests.push({ cwd, resolve });
-			return promise;
-		});
+		const stop = followSidebar(
+			model,
+			cwd => {
+				const { promise, resolve } = Promise.withResolvers<ProjectPortsResult>();
+				requests.push({ cwd, resolve });
+				return promise;
+			},
+			async () => () => {},
+		);
 		const result: ProjectPortsResult = {
 			status: "partial",
 			listeners: [],
@@ -650,6 +662,7 @@ describe("session sidebar", () => {
 			model.revision.set(model.revision.peek() + 1);
 			value.set(facts("/project", "one", "Generated title"));
 			expect(requests).toHaveLength(1);
+			model.toggle("session");
 			value.set(facts("/other"));
 			expect(requests.map(request => request.cwd)).toEqual(["/project", "/other"]);
 			requests[0]!.resolve(result);
@@ -658,6 +671,10 @@ describe("session sidebar", () => {
 			requests[1]!.resolve(result);
 			await Promise.resolve();
 			expect(model.ports()).toBe(result);
+			const before = model.revision.peek();
+			vi.advanceTimersByTime(60_000);
+			expect(model.revision.peek()).toBeGreaterThan(before);
+			expect(requests).toHaveLength(2);
 			model.visible.set(false);
 			expect(model.ports()).toBe(result);
 			expect(model.portsPending()).toBe(false);
@@ -675,6 +692,76 @@ describe("session sidebar", () => {
 			model.collapsed.set(new Set(["ports"]));
 			model.visible.set(true);
 			expect(requests).toHaveLength(4);
+			model.toggle("ports");
+			expect(requests).toHaveLength(5);
+			model.toggle("ports");
+			requests[4]!.resolve(result);
+			await Promise.resolve();
+			expect(model.ports()).toBeUndefined();
+			expect(model.portsPending()).toBe(false);
+		} finally {
+			stop();
+			vi.useRealTimers();
+		}
+	});
+
+	test("refreshes on service changes, coalesces changes during a scan, and recovers after a failed scan", async () => {
+		const model = new SidebarModel();
+		model.source.set(source());
+		const requests: {
+			resolve: (result: ProjectPortsResult) => void;
+			reject: (error: Error) => void;
+		}[] = [];
+		const watchers: { changed: () => void; stopped: boolean }[] = [];
+		const stop = followSidebar(
+			model,
+			() => {
+				const { promise, resolve, reject } = Promise.withResolvers<ProjectPortsResult>();
+				requests.push({ resolve, reject });
+				return promise;
+			},
+			async (_cwd, changed) => {
+				const watcher = { changed, stopped: false };
+				watchers.push(watcher);
+				return () => {
+					watcher.stopped = true;
+				};
+			},
+		);
+		const result: ProjectPortsResult = { status: "ok", listeners: [], observedAt: 1, limitations: [] };
+		try {
+			model.visible.set(true);
+			await Promise.resolve();
+			watchers[0]!.changed();
+			watchers[0]!.changed();
+			expect(requests).toHaveLength(1);
+			requests[0]!.resolve(result);
+			await Promise.resolve();
+			expect(requests).toHaveLength(2);
+			expect(model.portsPending()).toBe(true);
+			requests[1]!.reject(new Error("Cannot inspect processes"));
+			await Promise.resolve();
+			expect(model.ports()).toEqual({ status: "unavailable", reason: "Cannot inspect processes" });
+			expect(model.portsPending()).toBe(false);
+			watchers[0]!.changed();
+			expect(requests).toHaveLength(3);
+			requests[2]!.resolve(result);
+			await Promise.resolve();
+			expect(model.ports()).toBe(result);
+			model.toggle("ports");
+			expect(watchers[0]!.stopped).toBe(true);
+			watchers[0]!.changed();
+			expect(requests).toHaveLength(3);
+			model.toggle("ports");
+			expect(requests).toHaveLength(4);
+			// A late subscription must be removed even when its section has already closed.
+			model.visible.set(false);
+			await Promise.resolve();
+			expect(watchers[1]!.stopped).toBe(true);
+			requests[3]!.reject(new Error("Late failure"));
+			await Promise.resolve();
+			expect(model.ports()).toBe(result);
+			expect(model.portsPending()).toBe(false);
 		} finally {
 			stop();
 		}

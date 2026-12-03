@@ -12,7 +12,10 @@ export function formatProjectPortsReport(projectDir: string, result: ProjectPort
 		);
 		return lines.join("\n");
 	}
-	lines.push("Listening TCP ports attributed to this project:");
+	lines.push(
+		`Snapshot: ${new Date(result.observedAt).toISOString()}`,
+		"Listening TCP ports attributed to this project:",
+	);
 	if (result.listeners.length === 0) lines.push("No matching listeners found.");
 	for (const listener of result.listeners) {
 		const address = listener.family === "ipv6" ? `[${listener.address}]` : listener.address;
