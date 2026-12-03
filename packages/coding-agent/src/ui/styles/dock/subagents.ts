@@ -106,19 +106,8 @@ function paintSubagents(node: UiNode, cx: PaintContext): Block {
 	const content = Math.max(0, cx.width - 2 * paddingX);
 	const rows: string[] = [];
 	const hits: Hit[] = [];
-	if (sidebar) {
-		if (model.viewing()) {
-			rows.push(...wrap(theme.style("underline", "← Main agent"), content));
-			hits.push({
-				row: 0,
-				col: 0,
-				width: cx.width,
-				height: rows.length,
-				node,
-				act: `subagents.focus=${MAIN_AGENT_ID}`,
-			});
-		}
-	} else {
+	// The sidebar's own Main row is the way back there; the dock heading carries it inline.
+	if (!sidebar) {
 		const back = model.viewing() ? truncate(theme.style("accent underline", "← Main agent"), content) : "";
 		const backWidth = visibleWidth(back);
 		const title = truncate(

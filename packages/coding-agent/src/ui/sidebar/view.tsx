@@ -7,6 +7,7 @@ import { matchesSelectCancel, selectKeyId } from "../../config/keybindings/match
 import { getKeybindings } from "../../config/keybindings/keybindings";
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
 import { buildJobTree, jobTreeGuide } from "../../modes/view-model/overlays/job-tree";
+import { MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { shortenEmbeddedPaths } from "../../utils/render-utils";
 import { SubagentHud, type SubagentHudModel } from "../dock/subagents";
 import { TodoHud, type TodoHudModel } from "../dock/todo";
@@ -23,7 +24,8 @@ export interface SidebarProps {
 	readonly todo: TodoHudModel;
 	readonly subagents: SubagentHudModel;
 	readonly rows: Accessor<number>;
-	readonly focused?: Accessor<boolean>;
+	/** Keyboard focus expands the footer from the toggle line to navigation and return hints. */
+	readonly focused: Accessor<boolean>;
 	readonly lane?: boolean;
 	onEscape(): void;
 }
@@ -40,10 +42,12 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		const ids = new Set(agents().map(agent => agent.id));
 		return props.subagents.entries().filter(entry => ids.has(entry.id));
 	});
-	const agentSummary = (): string =>
-		`${agents().filter(agent => agent.status === "running").length} active / ${agents().length} total`;
+	const jobs = computed(() => {
+		model.revision();
+		return model.source()?.jobs();
+	});
 	const selectedSection = computed(() =>
-		model.selectedSection() === "todo" && !props.todo.window() ? "session" : model.selectedSection(),
+		model.selectedSection() === "todo" && !props.todo.window() ? "agents" : model.selectedSection(),
 	);
 	const toggleSection = (section: SidebarSection): void => {
 		if (section === "todo") props.todo.collapsed.set(!props.todo.collapsed.peek());
@@ -56,43 +60,54 @@ export function Sidebar(props: SidebarProps): JSXNode {
 			: section === "agents"
 				? props.subagents.collapsed()
 				: model.collapsed().has(section);
-	const line = (text: string, action?: string, style?: string): JSXNode => (
-		<text
-			role="omp.sidebar.line"
-			spans={[{ t: sidebarText(text), ...(style ? { s: style } : {}) }]}
-			wrap="word"
-			actions={action ? { click: action } : undefined}
-		/>
-	);
-	const section = (id: SidebarSection, title: string | Accessor<string>, content: () => JSXNode): JSXNode => (
-		<col key={id}>
-			<text
-				role="omp.sidebar.line"
-				spans={() => [
-					{
-						t: `${currentTheme().symbols.symbol(collapsed(id) ? "nav.expand" : "nav.collapse")} ${typeof title === "string" ? title : title()}`,
-						s: props.focused?.() && selectedSection() === id ? "accent strong" : "strong",
-					},
-				]}
-				wrap="word"
-				actions={{ click: `section:${id}` }}
-			/>
-			{() => !collapsed(id) && <col role="omp.sidebar.content">{content()}</col>}
-		</col>
-	);
-	const hint = (spans: readonly TspSpan[], action?: string, title?: string): JSXNode => (
+	/** `look.lead` leading spans hang beside the wrapped rest; `look.title` is a native tooltip. */
+	const line = (spans: readonly TspSpan[], action?: string, look?: { title?: string; lead?: number }): JSXNode => (
 		<text
 			role="omp.sidebar.line"
 			spans={spans}
 			wrap="word"
 			actions={action ? { click: action } : undefined}
-			title={title}
+			title={look?.title}
+			term={look?.lead ? { lead: look.lead } : undefined}
 		/>
 	);
+	/**
+	 * Headings share the dock's grammar (disclosure, title, dotted summary) in quieter tones: the
+	 * summary keeps a folded section informative, and accent marks only the keyboard selection.
+	 */
+	const section = (
+		id: SidebarSection,
+		title: string,
+		summary: () => string | undefined,
+		content: () => JSXNode,
+	): JSXNode => (
+		<col key={id}>
+			<text
+				role="omp.sidebar.line"
+				spans={() => {
+					const symbols = currentTheme().symbols;
+					const selected = props.focused() && selectedSection() === id;
+					const note = summary();
+					return [
+						{ t: symbols.symbol(collapsed(id) ? "nav.expand" : "nav.collapse"), s: selected ? "accent" : "dim" },
+						{ t: ` ${title}`, s: selected ? "accent strong" : "strong" },
+						...(note ? [{ t: `${symbols.symbol("sep.dot")}${note}`, s: "dim" }] : []),
+					];
+				}}
+				wrap="word"
+				actions={{ click: `section:${id}` }}
+			/>
+			{() => {
+				if (collapsed(id)) return undefined;
+				const body = content();
+				return body && <col role="omp.sidebar.content">{body}</col>;
+			}}
+		</col>
+	);
 	const closeDescription = props.lane ? "return to input" : "close sidebar";
-	const closeHint = (compact = false): JSXNode => {
+	const closeHint = (compact: boolean): JSXNode => {
 		const description = compact ? (props.lane ? "return" : "close") : closeDescription;
-		return hint(
+		return line(
 			actionKey("tui.select.cancel")
 				? actionHintSpans("tui.select.cancel", description)
 				: [{ t: description, s: "muted" }],
@@ -100,7 +115,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		);
 	};
 	const toggleHint = (): JSXNode =>
-		hint(
+		line(
 			actionKey("app.sidebar.toggle")
 				? actionHintSpans("app.sidebar.toggle", "toggle sidebar")
 				: [
@@ -122,18 +137,23 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		}
 		return (
 			<col>
-				{spans.length > 0 && hint(spans)}
-				{pages.length > 0 && hint(keyHintSpans(pages, "scroll"))}
+				{spans.length > 0 && line(spans)}
+				{pages.length > 0 && line(keyHintSpans(pages, "scroll"))}
 			</col>
 		);
 	};
-	const footer = (mode: "full" | "compact" | "close" | "key"): JSXNode => (
+	// The toggle line keeps the bottom row in every mode; focus only grows hints above it.
+	const footer = (mode: SidebarFooter): JSXNode => (
 		<col key={mode}>
 			{mode === "full" && navigationHint()}
-			{(mode === "full" || mode === "compact") && toggleHint()}
-			{mode === "key"
-				? hint([{ t: actionKey("tui.select.cancel") || "×", s: "dim" }], "close", closeDescription)
-				: closeHint(mode === "close")}
+			{(mode === "full" || mode === "compact" || mode === "close") && closeHint(mode === "close")}
+			{mode === "close-key" &&
+				line([{ t: actionKey("tui.select.cancel") || "×", s: "dim" }], "close", { title: closeDescription })}
+			{(mode === "full" || mode === "compact" || mode === "toggle") && toggleHint()}
+			{mode === "toggle-key" &&
+				line([{ t: actionKey("app.sidebar.toggle") || "/sidebar", s: "dim" }], "toggle-sidebar", {
+					title: "toggle sidebar",
+				})}
 		</col>
 	);
 	const Body = nativeRendering() ? "list" : "col";
@@ -141,13 +161,20 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		<col
 			gap={() => (props.rows() >= 4 ? "sm" : "none")}
 			role={() => (nativeRendering() ? undefined : "omp.sidebar")}
-			term={() => ({ model, rows: props.rows(), lane: props.lane === true })}
+			// Focus is read when painting, never while children resolve: the host's focus check walks this tree.
+			term={() => ({ model, rows: props.rows(), lane: props.lane === true, focused: props.focused() })}
 			min={() => (nativeRendering() ? { h: `${Math.max(0, props.rows())}lines` } : undefined)}
 			max={() => (nativeRendering() ? { h: `${Math.max(0, props.rows())}lines` } : undefined)}
 			onKey={key => {
 				if (key.kind === "release") return false;
-				if (getKeybindings().matches(key, "app.sidebar.toggle")) {
+				const bindings = getKeybindings();
+				if (bindings.matches(key, "app.sidebar.toggle")) {
 					model.source.peek()?.toggleSidebar();
+					return true;
+				}
+				// The Subagents section advertises the hub key; it must work while the sidebar holds focus.
+				if (bindings.matches(key, "app.agents.hub")) {
+					model.source.peek()?.openAgents();
 					return true;
 				}
 				if (matchesSelectCancel(key)) {
@@ -181,7 +208,6 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					model.selectedSection.set(section);
 					toggleSection(section);
 				} else if (act === "agents") source?.openAgents();
-				else if (act === "jobs") source?.openJobs();
 				else if (act.startsWith("job:")) source?.openJobs(act.slice(4));
 				else if (act.startsWith("agent:")) source?.focusAgent(act.slice(6));
 				else if (act === "session") source?.openSession();
@@ -194,117 +220,228 @@ export function Sidebar(props: SidebarProps): JSXNode {
 		>
 			<Body key="body" grow={1} basis={0} min={{ h: 0 }} scroll={scrollRequest}>
 				<col gap="sm">
-					{section("session", "Session", () => {
-						const source = model.source();
-						if (!source) return line("Session is starting");
-						return line(`Preset: ${source.preset()}`, "session");
-					})}
 					{() =>
 						props.todo.window() &&
 						section(
 							"todo",
+							"TODO",
 							() => {
-								const view = props.todo.window()!;
-								return `TODO ${view.closed}/${view.total}`;
+								const view = props.todo.window();
+								return view && `${view.closed}/${view.total}`;
 							},
 							() => <TodoHud model={props.todo} presentation="sidebar" />,
 						)
 					}
 					{section(
 						"agents",
-						() => `Subagents · ${agentSummary()}`,
+						"Subagents",
+						() => {
+							const total = agents().length;
+							const running = agents().filter(agent => agent.status === "running").length;
+							if (!total) return undefined;
+							const sep = currentTheme().symbols.symbol("sep.dot");
+							return running
+								? `${running} running${total > running ? `${sep}${total} total` : ""}`
+								: `${total} total`;
+						},
 						() => (
 							<col>
-								{line("Open agent hub", "agents")}
 								{() => {
 									model.revision();
-									return line(`Main: ${model.source()?.activity() ?? "unavailable"}`, "agent:Main");
+									const symbols = currentTheme().symbols;
+									// Viewing a subagent turns the main row into the way back, through the HUD's own route.
+									const viewing = props.subagents.viewing();
+									return line(
+										[
+											{
+												t: viewing ? `${symbols.symbol("nav.back")} Main` : "Main",
+												s: viewing ? "accent" : undefined,
+											},
+											{
+												t: `${symbols.symbol("sep.dot")}${sidebarText(model.source()?.activity() ?? "unavailable")}`,
+												s: "dim",
+											},
+										],
+										viewing ? `subagents.focus=${MAIN_AGENT_ID}` : `agent:${MAIN_AGENT_ID}`,
+									);
 								}}
 								{() =>
 									!nativeRendering() && (
 										<SubagentHud model={props.subagents} entries={liveAgents} presentation="sidebar" />
 									)
 								}
-								{() =>
-									agents()
+								{() => {
+									const sep = currentTheme().symbols.symbol("sep.dot");
+									return agents()
 										.filter(agent => nativeRendering() || !liveAgents().some(entry => entry.id === agent.id))
 										.map(agent =>
-											line(`${agent.displayName}: ${agent.activity ?? agent.status}`, `agent:${agent.id}`),
-										)
+											line(
+												[
+													{
+														t: sidebarText(agent.displayName),
+														s: agent.status === "running" ? undefined : "muted",
+													},
+													{ t: `${sep}${sidebarText(agent.activity ?? agent.status)}`, s: "dim" },
+												],
+												`agent:${agent.id}`,
+											),
+										);
+								}}
+								{() =>
+									line(
+										actionKey("app.agents.hub")
+											? actionHintSpans("app.agents.hub", "open agent hub")
+											: [{ t: "Open agent hub", s: "muted" }],
+										"agents",
+									)
 								}
 							</col>
 						),
 					)}
-					{section("jobs", "Jobs", () => {
-						model.revision();
-						const snapshot = model.source()?.jobs();
-						if (!snapshot) return line("Jobs unavailable");
-						const jobs = [...snapshot.running, ...snapshot.recent];
-						if (!jobs.length) return line("No background jobs", "jobs");
-						return (
-							<col>
-								{buildJobTree(jobs, snapshot.agents ?? [], snapshot.rootId).map(row => {
-									const guide = jobTreeGuide(row, currentTheme().symbols);
-									if (row.kind === "agent") return line(`${guide}${row.agent.id}`, `agent:${row.agent.id}`);
-									const job = row.job;
-									const elapsed = formatDuration(Math.max(0, (job.endTime ?? Date.now()) - job.startTime));
-									return line(
-										`${guide}${job.status} ${elapsed} · ${job.caption ?? job.intent ?? job.label}`,
-										`job:${job.id}`,
-									);
-								})}
-							</col>
-						);
-					})}
-					{section("ports", "Project TCP ports", () => {
-						const ports = model.ports();
-						if (!ports) return line(model.portsPending() ? "Scanning project listeners…" : "No scan available");
-						if (ports.status === "unsupported" || ports.status === "unavailable")
+					{section(
+						"jobs",
+						"Jobs",
+						() => {
+							const snapshot = jobs();
+							if (!snapshot) return undefined;
+							if (snapshot.running.length) return `${snapshot.running.length} running`;
+							return snapshot.recent.length ? undefined : "none";
+						},
+						() => {
+							const snapshot = jobs();
+							if (!snapshot) return line([{ t: "Jobs unavailable", s: "muted" }]);
+							const all = [...snapshot.running, ...snapshot.recent];
+							if (!all.length) return undefined;
+							const symbols = currentTheme().symbols;
+							const sep = symbols.symbol("sep.dot");
 							return (
 								<col>
-									{line(`${ports.status === "unsupported" ? "Unsupported" : "Unavailable"}: ${ports.reason}`)}
-									{line("/ports for details", undefined, "dim")}
+									{buildJobTree(all, snapshot.agents ?? [], snapshot.rootId).map(row => {
+										const guide = { t: jobTreeGuide(row, symbols), s: "dim" };
+										if (row.kind === "agent")
+											return line([guide, { t: sidebarText(row.agent.id) }], `agent:${row.agent.id}`, {
+												lead: 1,
+											});
+										const job = row.job;
+										const [glyph, tone] = JOB_STATUS[job.status];
+										const elapsed = formatDuration(Math.max(0, (job.endTime ?? Date.now()) - job.startTime));
+										return line(
+											[
+												guide,
+												{ t: `${symbols.symbol(glyph)} `, s: tone },
+												{
+													t: sidebarText(job.caption ?? job.intent ?? job.label),
+													s: job.status === "running" ? undefined : "muted",
+												},
+												{ t: `${sep}${elapsed}`, s: "dim" },
+											],
+											`job:${job.id}`,
+											{ lead: 2 },
+										);
+									})}
 								</col>
 							);
-						return (
-							<col>
-								{ports.listeners.length
-									? ports.listeners.map(port => (
-											<col>
-												{line(
-													`${port.family === "ipv6" ? `[${port.address}]` : port.address}:${port.port} · ${port.exposure}`,
-												)}
-												{line(`${port.command} · PID ${port.pid}`)}
-											</col>
-										))
-									: line("No attributed TCP listeners")}
-								{ports.status === "partial" && line("Partial scan", undefined, "warning")}
-								{line("/ports for scope and limits", undefined, "dim")}
-							</col>
-						);
-					})}
+						},
+					)}
+					{section(
+						"ports",
+						"Ports",
+						() => {
+							const ports = model.ports();
+							if (!ports || ports.status === "unsupported" || ports.status === "unavailable") return undefined;
+							const count = ports.listeners.length;
+							return count ? `${count} ${count === 1 ? "listener" : "listeners"}` : "none";
+						},
+						() => {
+							const ports = model.ports();
+							if (!ports)
+								return line([
+									{
+										t: model.portsPending() ? "Scanning project listeners…" : "No scan available",
+										s: "muted",
+									},
+								]);
+							const sep = currentTheme().symbols.symbol("sep.dot");
+							if (ports.status === "unsupported" || ports.status === "unavailable")
+								return (
+									<col>
+										{line([
+											{
+												t: sidebarText(
+													`${ports.status === "unsupported" ? "Unsupported" : "Unavailable"}: ${ports.reason}`,
+												),
+												s: "muted",
+											},
+										])}
+										{line([{ t: "/ports for details", s: "dim" }])}
+									</col>
+								);
+							return (
+								<col>
+									{ports.listeners.map(port => (
+										<col>
+											{line([
+												{
+													t: `${port.family === "ipv6" ? `[${port.address}]` : port.address}:${port.port}`,
+												},
+												{ t: `${sep}${port.exposure}`, s: "dim" },
+											])}
+											{line([{ t: sidebarText(`${port.command}${sep}PID ${port.pid}`), s: "dim" }])}
+										</col>
+									))}
+									{line(
+										ports.status === "partial"
+											? [
+													{ t: "Partial scan", s: "warning" },
+													{ t: `${sep}/ports for limits`, s: "dim" },
+												]
+											: [{ t: "/ports for scope and limits", s: "dim" }],
+									)}
+								</col>
+							);
+						},
+					)}
+					{section(
+						"session",
+						"Session",
+						() => undefined,
+						() => {
+							const source = model.source();
+							if (!source) return line([{ t: "Session is starting", s: "muted" }]);
+							return line([{ t: "Preset: ", s: "muted" }, { t: sidebarText(source.preset()) }], "session");
+						},
+					)}
 				</col>
 			</Body>
 			<col key="footer" shrink={0}>
-				{() =>
-					nativeRendering() ? (
-						props.rows() >= 2 &&
-						footer(
-							props.rows() >= 12 ? "full" : props.rows() >= 6 ? "compact" : props.rows() >= 4 ? "close" : "key",
-						)
-					) : (
-						<>
-							{footer("full")}
-							{footer("compact")}
-							{footer("close")}
-							{footer("key")}
-						</>
-					)
-				}
+				{() => {
+					if (!nativeRendering())
+						return [
+							<col key="focused">{FOCUSED_FOOTERS.map(footer)}</col>,
+							<col key="unfocused">{UNFOCUSED_FOOTERS.map(footer)}</col>,
+						];
+					// Native layout has no painter, so it picks one candidate by row budget; its sheet is modal.
+					const rows = props.rows();
+					if (rows < 2) return undefined;
+					return footer(rows >= 12 ? "full" : rows >= 6 ? "compact" : rows >= 4 ? "close" : "close-key");
+				}}
 			</col>
 		</col>
 	);
 }
+
+/** Footer candidates, largest first; the painter picks the group by focus, then the first that fits. */
+type SidebarFooter = "full" | "compact" | "close" | "close-key" | "toggle" | "toggle-key";
+const FOCUSED_FOOTERS: readonly SidebarFooter[] = ["full", "compact", "close", "close-key"];
+const UNFOCUSED_FOOTERS: readonly SidebarFooter[] = ["toggle", "toggle-key"];
+
+/** A job's state as a status glyph in its tone, the symbols and tones session and agent lists use. */
+const JOB_STATUS: Readonly<Record<"running" | "completed" | "failed" | "cancelled", readonly [string, string]>> = {
+	running: ["status.running", "accent"],
+	completed: ["status.success", "success"],
+	failed: ["status.error", "error"],
+	cancelled: ["status.aborted", "muted"],
+};
 
 const NATIVE_SCROLL_KEYS: Readonly<Record<string, ScrollRequest["by"]>> = {
 	up: "line-up",
