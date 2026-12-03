@@ -14,6 +14,7 @@ import {
 	type SingleResult,
 	type SubmitReviewDetails,
 	type TaskParams,
+	withoutAssignmentPreamble,
 	type YieldItem,
 } from "../../../task/task-details";
 import { assembleYieldResult, type YieldSectionShapes } from "../../../task/yield-sections";
@@ -23,7 +24,6 @@ export const COLLAPSED_AGENT_LIMIT = 4;
 /** Nested task snapshots deeper than this are not drawn. */
 export const MAX_NESTED_DEPTH = 8;
 
-const ASSIGNMENT_PREFIX = /^\s*Complete assignment thoroughly:\s*/i;
 const MISSING_YIELD_PREFIX = "SYSTEM WARNING: Subagent exited without calling yield tool";
 
 /** Untrusted text made safe for a row: escapes and controls dropped, tabs expanded. */
@@ -33,7 +33,7 @@ export function displayText(text: string): string {
 
 /** One-line task summary without the subagent prompt's fixed preamble. */
 export function taskSummary(text: string): string {
-	return displayText(text.replace(ASSIGNMENT_PREFIX, "")).replace(/[\r\n]+/g, " ");
+	return displayText(withoutAssignmentPreamble(text)).replace(/[\r\n]+/g, " ");
 }
 
 /** A spawn's brief: its `task`, else its first step. */

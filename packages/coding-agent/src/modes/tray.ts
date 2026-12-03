@@ -343,19 +343,14 @@ const plainTexts = new HomeTextMemo(text => plainLine(text.split("\n")));
 
 /**
  * What a finished agent last said: its newest output line (the observer keeps
- * them newest first), else, for one restored from disk, its saved summary
- * (while an agent runs the registry's `activity` is its latest gist, not a
- * summary), else what it was asked to do.
+ * them newest first), else what it was asked to do: the observer's brief, or,
+ * for one restored from disk, the task its transcript recorded.
  */
 function outcomeLine(session: ObservableSession | undefined, ref: AgentRecordLike | undefined): string {
 	const progress = session?.progress;
-	const said = progress?.recentOutput.length
-		? plainLine(progress.recentOutput)
-		: session || !ref?.activity
-			? ""
-			: plainTexts.get(ref.activity);
+	const said = progress?.recentOutput.length ? plainLine(progress.recentOutput) : "";
 	if (said) return said;
-	const asked = session?.description ?? progress?.description ?? progress?.assignment;
+	const asked = session?.description ?? progress?.description ?? progress?.assignment ?? ref?.history?.task;
 	return asked ? plainTexts.get(asked) : "";
 }
 
@@ -368,7 +363,7 @@ function agentOutcome(
 ): string {
 	return memory.derive(
 		`outcome:${id}`,
-		[session !== undefined, session?.progress, session?.description, ref?.activity],
+		[session !== undefined, session?.progress, session?.description, ref?.history?.task],
 		() => outcomeLine(session, ref),
 	);
 }
@@ -967,7 +962,6 @@ function doneEntry(
 		progress,
 		session?.description,
 		ref.history,
-		ref.activity,
 		handle?.model,
 		handle?.thinkingLevel,
 		handle?.servingModel,

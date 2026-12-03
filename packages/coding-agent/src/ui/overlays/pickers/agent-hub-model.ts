@@ -13,6 +13,7 @@ import type { AgentMetrics } from "../../../modes/view-model/overlays/agent-hub-
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../registry/agent-hub-types";
 import type { ObservableSession } from "../../../task/session-observer-registry";
+import { withoutAssignmentPreamble } from "../../../task/task-details";
 import { parseThinkingLevel } from "../../../thinking/levels";
 
 /** The roster's lifecycle order: live first, killed last. */
@@ -42,19 +43,26 @@ export const STATUS_SYMBOL: Readonly<Record<AgentStatus, string>> = {
 	aborted: "status.aborted",
 };
 
-const ASSIGNMENT_PREFIX = /^\s*Complete assignment thoroughly:\s*/i;
-
 /** One-line task summary: the subagent prompt's fixed assignment preamble is not part of the task. */
 export function taskSummary(task: string): string {
-	return sanitizeDisplaySingleLine(task.replace(ASSIGNMENT_PREFIX, ""));
+	return sanitizeDisplaySingleLine(withoutAssignmentPreamble(task));
 }
 
-/** What a row's agent is working on: the observer's description, its assignment or task, else its own activity line. */
+/**
+ * What a row's agent is working on: the observer's description, its assignment or task, else the task its
+ * transcript recorded, else (running with no observer) its current work.
+ */
 export function agentTask(ref: AgentRecordLike, observed: ObservableSession | undefined): string | undefined {
-	return observed?.description ?? observed?.progress?.assignment ?? observed?.progress?.task ?? ref.activity;
+	return (
+		observed?.description ??
+		observed?.progress?.assignment ??
+		observed?.progress?.task ??
+		ref.history?.task ??
+		ref.activity
+	);
 }
 
-/** What the agent does right now: its current tool (and args), its last intent, else its activity line. */
+/** What the agent does right now: its current tool (and args), its last intent, else its running gist. */
 export function agentCurrent(
 	ref: AgentRecordLike,
 	observed: ObservableSession | undefined,

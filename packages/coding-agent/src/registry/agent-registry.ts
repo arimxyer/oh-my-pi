@@ -46,6 +46,11 @@ export interface AgentRunLifecycle {
 
 /** Historical identity and telemetry that remain available after the live session is disposed. */
 export interface AgentHistorySummary {
+	/**
+	 * What the agent was asked to do, as its transcript recorded it (the assignment's target, else its
+	 * text, without the prompt preamble). Restored from disk; never its current work, which is `activity`.
+	 */
+	task?: string;
 	agent?: string;
 	modelRole?: string;
 	resolvedModel?: string;
@@ -92,7 +97,11 @@ export interface AgentRef {
 	sessionFile: string | null;
 	createdAt: number;
 	lastActivity: number;
-	/** Short gist of what the agent is currently doing (latest intent or tool), for the work-aware roster. Display-only. */
+	/**
+	 * Short gist of what the agent is doing right now (latest intent or tool), for the work-aware roster.
+	 * Display-only, and only while `running`: {@link AgentRegistry.setStatus} drops it when the run ends
+	 * and {@link AgentRegistry.setActivity} ignores other statuses. A restored agent's task is `history.task`.
+	 */
 	activity?: string;
 	/** Persisted identity and telemetry restored after the live observer is gone. */
 	history?: AgentHistorySummary;
@@ -138,8 +147,6 @@ export interface RegisterInput {
 	session: AgentSessionHandle | null;
 	sessionFile?: string | null;
 	status?: AgentStatus;
-	/** Last persisted task summary, when restoring a historical agent. */
-	activity?: string;
 	/** Original registration timestamp, when known from persisted history. */
 	createdAt?: number;
 	/** Last transcript activity timestamp, when known from persisted history. */
@@ -260,7 +267,6 @@ export class AgentRegistry implements AgentRegistryApi {
 			sessionFile: input.sessionFile ?? null,
 			createdAt: input.createdAt ?? now,
 			lastActivity: input.lastActivity ?? now,
-			activity: input.activity,
 			history: input.history,
 			lifecycle: input.lifecycle,
 		};
