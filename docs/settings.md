@@ -1093,8 +1093,9 @@ The bottom row shows the configured focus and hide bindings while content scroll
 `/sidebar focus` always focuses it. While it has focus, navigation hints appear above the bottom row.
 Section headings collapse or expand their contents.
 Selecting an agent or job opens its existing detail view.
-Stash shows the saved-draft count and up to three newest masked previews. Select a preview to open Restore/Remove/Back, not send it.
-Select **View all** for the existing `/stash` picker. With Stash selected by Tab, press `v` to open it.
+Stash shows the saved-draft count and up to three newest masked previews. Select a preview for **Restore once**, **Restore and keep**, **Remove**, or **Back**.
+Select **View all** for the `/stash` picker. With Stash selected by Tab, press `v` to open it.
+Sidebar draft menus stay compact above the input, within the conversation lane. Closing them returns focus to the sidebar.
 The section updates after draft changes. While viewing a subagent or shared guest session, local main-session drafts are unavailable.
 On narrow or inline terminals, `/sidebar on` and `/sidebar focus` open a temporary panel instead.
 Tern keeps its existing native layout.
@@ -1127,6 +1128,7 @@ The `tree` segment (in no preset; add it yourself) shows where the session sits 
 
 | Key                            | Type    | Default         | Values                                                                                                                                                                                                                                                                                                                               |
 | ------------------------------ | ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `stash.defaultRestoreMode` | enum | `keep` | `keep`, `once`. Initially selected saved-draft restore action. Both choices remain available. **Restore once** removes the saved copy only after OMP accepts the restored message for sending, not when queued. |
 | `steeringMode`                 | enum    | `one-at-a-time` | `all`, `one-at-a-time`. How queued steering messages are delivered.                                                                                                                                                                                                                                                                  |
 | `followUpMode`                 | enum    | `one-at-a-time` | `all`, `one-at-a-time`.                                                                                                                                                                                                                                                                                                              |
 | `interruptMode`                | enum    | `immediate`     | `immediate`, `wait`.                                                                                                                                                                                                                                                                                                                 |

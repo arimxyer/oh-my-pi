@@ -59,6 +59,8 @@ export interface HookSelectorProps {
 	readonly outline?: boolean;
 	/** Visible option rows (at least 3; default 12). */
 	readonly maxVisible?: number;
+	/** Measured terminal lane height; ordinary editor-area and native selectors do not constrain it. */
+	readonly maxRows?: () => number;
 	onLeft?(): void;
 	onRight?(): void;
 	/** Ctrl+G: edit the answer in the external editor. */
@@ -260,6 +262,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 		if (act === "close" || act === "cancel") props.onCancel();
 		else if (act === "clear") clearSearch();
 		else if (act === "confirm") pick();
+		else if (act.startsWith("pick:")) focus(act.slice(5), true);
 	};
 
 	const term = (): HookLookTerm => {
@@ -269,7 +272,13 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 				props.selectionMarker && index < markable
 					? { kind: props.selectionMarker, checked: checked.has(index) }
 					: undefined;
-			return { label: option.label, description: option.description, disabled: disabled.has(index), marker };
+			return {
+				id: String(index),
+				label: option.label,
+				description: option.description,
+				disabled: disabled.has(index),
+				marker,
+			};
 		});
 		return {
 			look: "omp.hook",
@@ -281,6 +290,7 @@ export function HookSelector(props: HookSelectorProps): JSXNode {
 			cursor: cursor(),
 			total: options.length,
 			maxVisible,
+			maxRows: props.maxRows?.(),
 			searchable,
 			query: search(),
 			help: props.helpText,

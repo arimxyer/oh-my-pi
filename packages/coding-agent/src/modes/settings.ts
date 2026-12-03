@@ -1138,6 +1138,23 @@ export const cfgTuiImeSafeCursor = register({
 // ────────────────────────────────────────────────────────────────────────
 
 // Conversation flow
+export const cfgStashDefaultRestoreMode = register({
+	id: "stash.defaultRestoreMode",
+	type: "enum",
+	values: ["keep", "once"] as const,
+	default: "keep",
+	ui: {
+		tab: "interaction",
+		group: "Input",
+		label: "Stash Default Restore Mode",
+		description: "Initially selected action for saved drafts; both restore choices remain available",
+		options: [
+			{ value: "keep", label: "Restore and keep", description: "Keep the saved copy after sending" },
+			{ value: "once", label: "Restore once", description: "Remove the saved copy only after sending" },
+		],
+	},
+});
+
 export const cfgSteeringMode = register({
 	id: "steeringMode",
 	type: "enum",

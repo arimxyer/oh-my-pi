@@ -7,7 +7,7 @@
  * and for the card variant (role `omp.overlay.hook-select`).
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
-import { defineRolePainter, type Block, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
+import { defineRolePainter, type Block, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { boxBottom, boxRow, boxTop, definePickerLook, type PickerTerm } from "@oh-my-pi/pi-tui/term/painters/picker";
 import { padTo, replaceTabs, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
@@ -17,6 +17,7 @@ import { caretField, inlineMarkdown } from "./common";
 
 /** One visible option. */
 export interface HookLookOption {
+	readonly id?: string;
 	readonly label: string;
 	readonly description?: string;
 	readonly disabled: boolean;
@@ -43,6 +44,8 @@ export type HookLookTerm = PickerTerm & {
 	readonly total: number;
 	readonly maxVisible: number;
 	readonly searchable: boolean;
+	/** Actual available rows above the input, including panel chrome. */
+	readonly maxRows?: number;
 	readonly query: { readonly text: string; readonly cursor: number };
 	readonly help?: string;
 };
@@ -152,8 +155,12 @@ function menuWindow(counts: readonly number[], selected: number, budget: number)
 	return { start, end };
 }
 
-function listRows(theme: Theme, term: HookLookTerm, width: number): { text: string; highlight: boolean }[] {
-	const rows: { text: string; highlight: boolean }[] = [];
+function listRows(
+	theme: Theme,
+	term: HookLookTerm,
+	width: number,
+): { text: string; highlight: boolean; option?: string }[] {
+	const rows: { text: string; highlight: boolean; option?: string }[] = [];
 	const options = term.options;
 	const count = (option: HookLookOption, selected: boolean, mode: number | "full"): number =>
 		optionLines(theme, option, selected, mode, width).reduce(
@@ -176,7 +183,11 @@ function listRows(theme: Theme, term: HookLookTerm, width: number): { text: stri
 		const selected = i === term.cursor;
 		const mode = compact ? (selected ? descRows : 0) : "full";
 		for (const text of optionLines(theme, option, selected, mode, width))
-			rows.push({ text, highlight: selected && !option.disabled });
+			rows.push({
+				text,
+				highlight: selected && !option.disabled,
+				option: option.disabled ? undefined : (option.id ?? String(i)),
+			});
 	}
 	if (options.length === 0) rows.push({ text: theme.style("dim", "  No matching options"), highlight: false });
 	const searching = term.query.text.length > 0;
@@ -197,41 +208,72 @@ function listRows(theme: Theme, term: HookLookTerm, width: number): { text: stri
 }
 
 /** The panel at `width`. */
-export function paintHookPanel(theme: Theme, width: number, term: HookLookTerm): string[] {
+export function paintHookPanel(
+	theme: Theme,
+	width: number,
+	term: HookLookTerm,
+	onOption?: (row: number, id: string) => void,
+): string[] {
 	const inner = Math.max(1, width - 4);
 	const body: string[] = [""];
 	for (const line of term.details) body.push(...wrap(theme.style("accent", line), inner));
 	body.push("");
 	if (term.slider) body.push(...sliderRows(theme, term.slider, inner), "");
-	const rows = listRows(theme, term, inner);
+	const help =
+		term.help ??
+		`${selectNavGlyphs()} navigate  ${bindingGlyph("tui.select.confirm", "enter")} select  ${bindingGlyph("tui.select.cancel", "escape")} cancel`;
+	const footer = ["", ...wrap(theme.style("dim", help), inner), ""];
+	const listBudget =
+		term.maxRows === undefined
+			? undefined
+			: Math.max(0, term.maxRows - body.length - footer.length - 2 - (term.outline ? 2 : 0));
+	// Reserve the search/count row when constrained; all other chrome is measured above.
+	const bounded =
+		listBudget === undefined ? term : { ...term, maxVisible: Math.max(1, Math.min(term.maxVisible, listBudget - 1)) };
+	const rows = listRows(theme, bounded, inner);
+	let remaining = listBudget ?? Number.POSITIVE_INFINITY;
 	const band = (text: string, highlight: boolean): string => (highlight ? theme.style("selectedBg", text) : text);
 	if (term.outline) {
 		const rule = theme.style("border", theme.symbols.box.horizontal.repeat(inner));
 		const v = theme.style("border", theme.symbols.box.vertical);
 		body.push(rule);
 		for (const row of rows)
-			for (const line of lineRows(row.text, inner, true))
+			for (const line of lineRows(row.text, inner, true)) {
+				if (remaining-- <= 0) break;
+				if (row.option) onOption?.(body.length + 1, row.option);
 				body.push(`${v}${band(padTo(line, inner - 2), row.highlight)}${v}`);
+			}
 		body.push(rule);
 	} else {
 		for (const row of rows)
 			for (const line of lineRows(row.text, inner, false)) {
+				if (remaining-- <= 0) break;
+				if (row.option) onOption?.(body.length + 1, row.option);
 				const padded = ` ${padTo(line, inner - 2)} `;
 				body.push(row.highlight ? band(padded, true) : ` ${line}`);
 			}
 	}
-	body.push("");
-	const help =
-		term.help ??
-		`${selectNavGlyphs()} navigate  ${bindingGlyph("tui.select.confirm", "enter")} select  ${bindingGlyph("tui.select.cancel", "escape")} cancel`;
-	body.push(...wrap(theme.style("dim", help), inner), "");
+	body.push(...footer);
 	return [boxTop(theme, width, term.title), ...body.map(row => boxRow(theme, width, row)), boxBottom(theme, width)];
 }
 
 function paintHook(node: UiNode, cx: PaintContext): Block {
-	const term = (node.props() as { term?: HookLookTerm }).term;
+	// The HookSelector owns this term payload.
+	const props = node.props() as { term?: HookLookTerm };
+	const term = props.term;
 	if (!term || cx.width < 4) return { rows: [] };
-	return { rows: paintHookPanel(cx.theme, cx.width, term) };
+	const hits: Hit[] = [];
+	const rows = paintHookPanel(cx.theme, cx.width, term, (row, id) => {
+		hits.push({
+			row,
+			col: 1,
+			width: cx.width - 2,
+			height: 1,
+			node,
+			...(node.kind === "picker" ? { item: id } : { act: `pick:${id}` }),
+		});
+	});
+	return { rows, hits };
 }
 
 definePickerLook("omp.hook", paintHook);
