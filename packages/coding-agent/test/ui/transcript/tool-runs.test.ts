@@ -2,7 +2,7 @@
  * Collapsed activity (`display.toolActivity: grouped`): thinking and tool cards between visible
  * replies share one summary; clicking it shows their individual sections in order.
  */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -14,7 +14,7 @@ import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-c
 import type { TranscriptBlock } from "../../../src/ui/shell";
 import type { FigureCell } from "../../../src/ui/transcript/figures/svg";
 import type { ToolCall } from "../../../src/ui/transcript/tool-block";
-import { signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { read, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
@@ -29,6 +29,7 @@ import {
 	renderTranscript,
 } from "../../helpers/interactive-mode-context";
 import { AGENT_START, agentEnd, toolEnd, toolStart, useControllerEnv } from "../../helpers/ucodingagen14";
+import { assistant, emit } from "../../helpers/t-coding-agen-1";
 
 function bash(ctx: InteractiveModeContext, id: string, output: string, isError = false): void {
 	const pending = ctx.presentToolCall({
@@ -468,6 +469,125 @@ describe("following live grouped activity", () => {
 				.join("\n");
 		return { ctx, controller, start, finish, screen, children };
 	}
+
+	it.each(["folded", "open", "hidden", "child-open", "child-folded"] as const)(
+		"stops live thinking at thinking_end before the next content, preserving %s presentation",
+		async presentation => {
+			const { ctx, controller } = fixture(false);
+			ctx.hideThinkingBlock = presentation === "hidden";
+			ctx.expandThinkingBlocks = false;
+			if (presentation === "hidden") ctx.toolActivity = "detailed";
+			let now = 1000;
+			vi.spyOn(performance, "now").mockImplementation(() => now);
+			const term = attachTerminal(ctx, { columns: 120, rows: 40 });
+			const body = "Compare harmless colors.";
+			const live = { type: "thinking" as const, thinking: body, thinkingTiming: { startedAt: 0 } };
+			const screen = () => {
+				term.render();
+				return term.screen().join("\n");
+			};
+			try {
+				await emit(controller, "message_start", { message: assistant() });
+				for (const tokens of [10, 20]) {
+					const message = assistant([live]);
+					message.usage.output = tokens;
+					await emit(controller, "message_update", {
+						message,
+						assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: body, partial: message },
+					});
+					now += 1000;
+				}
+				const view = ctx.streaming!;
+				if (presentation !== "hidden") {
+					screen();
+					const toggle = () => {
+						const row = term.screen().findIndex(line => /[▸▾] 1 thinking block/.test(line));
+						expect(row).toBeGreaterThanOrEqual(0);
+						term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+					};
+					toggle();
+					if (presentation === "folded") toggle();
+				}
+				if (presentation.startsWith("child-")) {
+					const toggle = () => {
+						const row = term.screen().findIndex(line => /^[├└]─/.test(line) && line.includes("Thinking…"));
+						expect(row).toBeGreaterThanOrEqual(0);
+						term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+					};
+					toggle();
+					if (presentation === "child-open") toggle();
+				}
+				expect(screen()).toContain("Thinking");
+				expect(read(view.model.thinkingRate)).toBeGreaterThan(0);
+				expect(screen().includes(body)).toBe(presentation === "open" || presentation === "child-open");
+				if (presentation !== "hidden") {
+					expect(groupHeader(ctx).props()).toMatchObject({
+						status: "running",
+						collapsed: presentation === "folded",
+						term: { running: true },
+					});
+				}
+				const done = { type: "thinking" as const, thinking: body, duration: 0 };
+				const message = assistant([done]);
+				await emit(controller, "message_update", {
+					message,
+					assistantMessageEvent: { type: "thinking_end", contentIndex: 0, content: body, partial: message },
+				});
+				expect(view.transient()).toBe(true);
+				expect(view.finalized()).toBe(false);
+				expect(screen()).not.toContain("Thinking");
+				expect(read(view.model.thinkingRate)).toBe(0);
+				expect(screen().includes(body)).toBe(presentation === "child-open");
+				if (presentation !== "hidden") {
+					expect(groupHeader(ctx).props()).toMatchObject({
+						status: "done",
+						collapsed: presentation === "folded",
+						term: { running: false, spinning: false },
+					});
+				}
+				// A subsequent thinking block starts a new live interval, not the completed block.
+				const next = assistant([done, { ...live, thinking: "Choose blue." }]);
+				await emit(controller, "message_update", {
+					message: next,
+					assistantMessageEvent: {
+						type: "thinking_delta",
+						contentIndex: 1,
+						delta: "Choose blue.",
+						partial: next,
+					},
+				});
+				expect(screen()).toContain("Thinking");
+				if (presentation !== "hidden") {
+					expect(groupHeader(ctx).props()).toMatchObject({ collapsed: presentation === "folded" });
+				}
+				const completedNext = { type: "thinking" as const, thinking: "Choose blue.", duration: 2400 };
+				const ended = assistant([done, completedNext]);
+				await emit(controller, "message_update", {
+					message: ended,
+					assistantMessageEvent: {
+						type: "thinking_end",
+						contentIndex: 1,
+						content: completedNext.thinking,
+						partial: ended,
+					},
+				});
+				const answer = assistant([done, completedNext, { type: "text", text: "The answer stays visible." }]);
+				await emit(controller, "message_update", {
+					message: answer,
+					assistantMessageEvent: {
+						type: "text_delta",
+						contentIndex: 2,
+						delta: "The answer stays visible.",
+						partial: answer,
+					},
+				});
+				expect(screen()).toContain("The answer stays visible.");
+				expect(screen()).not.toContain("Thinking");
+			} finally {
+				term.dispose();
+			}
+		},
+	);
 
 	it.each([false, true])("follows call growth and quiet gaps only when enabled (%s)", async enabled => {
 		const { controller, start, finish, screen, children } = fixture(enabled);
