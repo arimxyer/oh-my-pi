@@ -1081,7 +1081,7 @@ Todos and subagents move out of the bottom dock while the side lane is visible.
 Use `/sidebar off` to restore the compact dock.
 Commands and the shortcut change the current session. Set `tui.sidebar: true` to enable it at startup.
 Sidebar text wraps to the available width.
-The session section shows only the preset; select it to open full details.
+The session section shows the conversation's title, once generated or set, above the preset; select either to open full details.
 The subagents section lists running agents, the agent being viewed, and the three most recently finished ones; the agent hub keeps the full history and the section counts the rest.
 It draws them as a tree under the main session, by which agent spawned which (a listed agent's ancestors stay listed).
 Each branch shows the agent's status mark and name, its state when it is not simply running, and a running agent's current intent as a child row.

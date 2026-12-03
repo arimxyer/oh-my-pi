@@ -15,8 +15,9 @@
  * `refresh` changes (the host ticks it while the sheet is open). A selected
  * job the session evicts stays listed until the selection moves.
  *
- * The terminal draws the list and the selected job's facts as plain rows
- * (look `omp.jobs.sheet`, `src/ui/styles/pickers/jobs.ts`).
+ * The terminal draws the list and the selected job's facts in a box on the
+ * top edge of the conversation lane, with its keys (look `omp.jobs.sheet`,
+ * `src/ui/styles/pickers/jobs.ts`); see {@link jobsRowsSheet}.
  */
 import { type Accessor, computed, type JSXNode, type KeyEvent, signal, untrack } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
@@ -115,6 +116,14 @@ export interface JobsPanelProps {
 	readonly refresh?: Accessor<unknown>;
 	/** Wall clock (ms); default `Date.now`. */
 	readonly now?: () => number;
+	/** Terminal rows only: the conversation lane the sheet sits in (its columns) and the screen's rows. */
+	readonly lane?: Accessor<JobsSheetLane>;
+}
+
+/** Where the terminal sheet may draw: the conversation lane's columns, the screen's rows. */
+export interface JobsSheetLane {
+	readonly columns: number;
+	readonly rows: number;
 }
 
 const STATUS_LABEL: Record<JobsPanelJob["status"], string> = {
@@ -147,8 +156,9 @@ const OWN_OUTPUT = "out";
 /** A source written within this window reads as flowing. */
 const FLOW_WINDOW_MS = 1_500;
 const SOURCE_ACT = "source:";
-/** Key of the job list; its events arrive at this keypath. */
 const LIST_KEY = "jobs";
+/** A terminal row's click: select the job it lists. */
+const JOB_ACT = "job:";
 const STEP_ACT = "select:";
 
 /** How long the job ran (running: so far). */
@@ -238,6 +248,19 @@ export const JOBS_SHEET: SheetAttributes = {
 	head: "Background jobs",
 };
 
+/**
+ * The terminal's jobs sheet: `panel` in a modal layer on the top edge. It takes the keyboard and the
+ * pointer while open. The newest conversation rows, which stream at the bottom, and the composer with
+ * its draft stay in view under it; its box spans only the conversation lane, so a sidebar stays drawn.
+ */
+export function jobsRowsSheet(panel: JSXNode): JSXNode {
+	return (
+		<overlay key="jobs" role="omp.jobs.lane" anchor="top" modal term={{ width: "full" }}>
+			{panel}
+		</overlay>
+	);
+}
+
 /** The jobs sheet. */
 export function JobsPanel(props: JobsPanelProps): JSXNode {
 	const { source } = props;
@@ -312,6 +335,9 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 		if (act === "shell-viz" && typeof event.value === "string") act = event.value;
 		if (act === "close") source.close();
 		else if (act === "cancel") cancel();
+		else if (act === "wheel-up") move(-1);
+		else if (act === "wheel-down") move(1);
+		else if (act.startsWith(JOB_ACT)) select(act.slice(JOB_ACT.length));
 		else if (act === "follow") pin.set(undefined);
 		else if (act.startsWith(SOURCE_ACT)) {
 			const id = act.slice(SOURCE_ACT.length);
@@ -341,7 +367,7 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 
 	const term = computed((): JobsSheetTerm => {
 		const { now: at } = snapshot();
-		const { rows, jobs, running } = view();
+		const { rows, jobs, running, recent } = view();
 		const selected = selectedJob();
 		const termRows = rows.map((entry): JobsTermRow => {
 			if (entry.kind === "agent")
@@ -350,6 +376,7 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 			return {
 				kind: "job",
 				place: entry,
+				id: job.id,
 				status: job.status,
 				type: job.type,
 				age: formatDuration(jobAge(job, at)),
@@ -359,8 +386,11 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 		return {
 			role: "omp.jobs.sheet",
 			running,
+			recent,
 			rows: termRows,
 			selected: selected ? jobs.indexOf(selected) : -1,
+			cancellable: selected?.status === "running" && source.cancel !== undefined,
+			...(props.lane ? { lane: props.lane() } : {}),
 			detail: selected ? termDetail(selected, detail(), shown()) : undefined,
 		};
 	});

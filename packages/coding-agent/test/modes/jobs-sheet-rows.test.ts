@@ -1,0 +1,151 @@
+import { afterEach, describe, expect, it, vi } from "bun:test";
+import type { AsyncJobSnapshotItem } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { jsx, signal } from "@oh-my-pi/pi-tui";
+import { cfgTuiScreen } from "../../src/modes/settings";
+import { useModeHarness } from "../helpers/ucodingagen28";
+
+const ROWS = 32;
+const shows = (screen: string[], text: string) => screen.some(row => row.includes(text));
+const rowOf = (screen: string[], text: string) => screen.findIndex(row => row.includes(text));
+
+describe("the jobs sheet over a live fullscreen session", () => {
+	const h = useModeHarness("@pi-jobs-sheet-", ROWS);
+	afterEach(() => vi.restoreAllMocks());
+
+	/** The viewed session's jobs, served from a list the test changes like the job manager would. */
+	function serveJobs(): { running: AsyncJobSnapshotItem[]; cancelled: string[] } {
+		const running: AsyncJobSnapshotItem[] = [
+			{ id: "bash-1", type: "bash", status: "running", label: "FIRST JOB", startTime: Date.now() },
+		];
+		const cancelled: string[] = [];
+		vi.spyOn(h.session, "getAsyncJobTree").mockImplementation(() => ({
+			running: [...running],
+			recent: [],
+			agents: [],
+		}));
+		vi.spyOn(h.session, "inspectAsyncJob").mockImplementation(id => ({ command: `run ${id}`, pids: [], output: "" }));
+		vi.spyOn(h.session, "cancelAsyncJob").mockImplementation(id => {
+			cancelled.push(id);
+			return true;
+		});
+		return { running, cancelled };
+	}
+
+	/** Fullscreen with the sidebar lane, a long transcript, a block that keeps streaming, and a draft. */
+	async function mountSession(): Promise<(text: string) => void> {
+		cfgTuiScreen.set(h.mode.settings, "fullscreen");
+		await h.mode.init({ suppressWelcomeIntro: true });
+		void h.mode.getUserInput();
+		for (let i = 0; i < 40; i++) h.mode.present(() => jsx("text", { text: `TRANSCRIPT ${i}` }));
+		const stream = signal("STREAM 0");
+		h.mode.present(() => jsx("text", { text: stream }));
+		await h.term.waitFor(screen => shows(screen, "STREAM 0"));
+		h.term.type("keep draft");
+		await h.term.waitFor(() => h.mode.composer.text() === "keep draft");
+		return text => stream.set(text);
+	}
+
+	it("opens from a sidebar job as a bounded modal box in the conversation lane while the stream stays live", async () => {
+		const jobs = serveJobs();
+		const streamTo = await mountSession();
+		h.mode.toggleSidebar(true);
+		await h.term.waitFor(screen => h.mode.shell.contentSize().columns === 84 && shows(screen, "FIRST JOB"));
+		const lane = h.mode.shell.contentSize().columns;
+
+		// The sidebar's job row opens the sheet on that job.
+		h.term.mouse({ x: lane + 4, y: rowOf(h.term.screen(), "FIRST JOB") });
+		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
+
+		// A box on the top of the lane, at most half the screen, with its keys; the sidebar stays drawn beside
+		// it, and the newest conversation rows and the draft stay in view below it.
+		const sheet = () => {
+			const screen = h.term.screen();
+			const top = rowOf(screen, "Background jobs");
+			const bottom = screen.findIndex((row, i) => i > top && row.startsWith("╰"));
+			return { screen, top, rows: screen.slice(top, bottom + 1) };
+		};
+		let { screen, top, rows } = sheet();
+		expect(top).toBe(0);
+		expect(rows.length).toBeLessThanOrEqual(ROWS / 2);
+		for (const row of rows) {
+			expect("╭│├╰").toContain(row[0]!);
+			expect("╮│┤╯").toContain(row[lane - 1]!);
+		}
+		expect(rows.some(row => row.includes("> running  bash") && row.includes("FIRST JOB"))).toBe(true);
+		expect(rows.some(row => row.includes("x cancel") && row.includes("close"))).toBe(true);
+		expect(screen.some(row => row.slice(lane).includes("FIRST JOB"))).toBe(true);
+		expect(shows(screen, "STREAM 0")).toBe(true);
+		expect(shows(screen, "keep draft")).toBe(true);
+
+		// The conversation keeps streaming under the open sheet.
+		streamTo("STREAM 1");
+		await h.term.waitFor(next => shows(next, "STREAM 1"));
+
+		// The sheet owns the keys: typed text never reaches the composer.
+		h.term.type("q");
+		await h.term.settle();
+		expect(h.mode.composer.text()).toBe("keep draft");
+
+		// Its poll lists a new job; a click on its row selects it, the wheel moves back.
+		jobs.running.push({ id: "bash-2", type: "bash", status: "running", label: "SECOND JOB", startTime: Date.now() });
+		await h.term.waitFor(next => shows(next, "Background jobs · 2 running"));
+		({ rows, top } = sheet());
+		h.term.mouse({ x: 6, y: top + rows.findIndex(row => row.slice(0, lane).includes("SECOND JOB")) });
+		await h.term.waitFor(next => shows(next, "> running  bash") && shows(next, "run bash-2"));
+		h.term.mouse({ x: 6, y: top + 1, button: "wheel-up" });
+		await h.term.waitFor(next => shows(next, "run bash-1"));
+
+		// The modal layer holds the pointer: the sidebar's focus hint below the box cannot take the keys.
+		({ screen } = sheet());
+		const focused = h.mode.shell.focused();
+		const hint = screen.findIndex(row => row.slice(lane).includes("Alt+S focus"));
+		h.term.mouse({ x: lane + screen[hint]!.slice(lane).indexOf("Alt+S") + 1, y: hint });
+		await h.term.settle();
+		expect(h.mode.shell.focused()).toBe(focused);
+		expect(h.mode.shell.overlays.nodes()).toHaveLength(1);
+
+		// Its Cancel key part cancels the selected job.
+		({ rows, top } = sheet());
+		const keys = rows.findIndex(row => row.includes("x cancel"));
+		h.term.mouse({ x: rows[keys]!.indexOf("x cancel") + 1, y: top + keys });
+		await h.term.waitFor(() => jobs.cancelled.length === 1);
+		expect(jobs.cancelled).toEqual(["bash-1"]);
+
+		// Escape closes it: the composer has the keys and the draft back.
+		h.term.press("escape");
+		await h.term.waitFor(next => !shows(next, "Background jobs"));
+		expect(h.mode.shell.overlays.open()).toBe(false);
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+		h.term.type(" more");
+		await h.term.waitFor(() => h.mode.composer.text() === "keep draft more");
+	});
+
+	it("returns the keys to the narrow sidebar sheet it opened from, then to the draft", async () => {
+		serveJobs();
+		h.term.resize(90, 26);
+		await mountSession();
+		h.mode.toggleSidebar(true);
+		await h.term.waitFor(() => h.mode.shell.overlays.open());
+		const sidebar = h.mode.shell.overlays.top()!;
+		expect(h.mode.shell.focused()).toBe(sidebar.node);
+
+		h.mode.showJobsSheet("bash-1");
+		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+		const screen = h.term.screen();
+		const bottom = screen.findIndex(row => row.startsWith("╰"));
+		expect(rowOf(screen, "Background jobs")).toBe(0);
+		for (const row of screen.slice(0, bottom + 1)) expect("╮│┤╯").toContain(row[89]!);
+
+		h.term.press("escape");
+		await h.term.waitFor(next => !shows(next, "Background jobs"));
+		expect(h.mode.shell.overlays.top()).toBe(sidebar);
+		expect(h.mode.shell.focused()).toBe(sidebar.node);
+
+		h.term.press("escape");
+		await h.term.waitFor(() => !h.mode.shell.overlays.open());
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+		h.term.type(" kept");
+		await h.term.waitFor(() => h.mode.composer.text() === "keep draft kept");
+	});
+});

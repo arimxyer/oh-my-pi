@@ -2,7 +2,7 @@ import { type Accessor, computed, signal } from "@oh-my-pi/pi-tui";
 import type { ProjectPortsResult } from "../../exec/project-ports";
 import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
-import type { StatusFacts } from "../status/facts";
+import type { SessionIdentity } from "../status/facts";
 
 export type SidebarSection = "todo" | "agents" | "jobs" | "ports" | "session";
 /** Display and Tab order: live work first, the static session preset last. */
@@ -11,7 +11,8 @@ export const SIDEBAR_WIDTH = 36;
 
 /** Read-only projections of existing session models, shared by the lane and its sheet. */
 export interface SidebarSource {
-	readonly session: Accessor<Pick<StatusFacts, "cwd" | "sessionId">>;
+	/** The viewed session's identity; its title updates on rename and session switch. */
+	readonly session: Accessor<SessionIdentity>;
 	readonly preset: Accessor<string>;
 	/** Every agent of the viewed session's tree, the viewed subagent included, in registry order. */
 	readonly agents: Accessor<readonly AgentRecordLike[]>;
