@@ -46,7 +46,7 @@ describe("/sidebar", () => {
 
 describe("/ports", () => {
 	it("formats a project listener with its IPv6 bind, PID, and scan limitations", async () => {
-		vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue({
+		const result: projectPorts.ProjectPortsResult = {
 			status: "partial",
 			observedAt: 1,
 			limitations: ["A process did not permit inspection."],
@@ -62,7 +62,8 @@ describe("/ports", () => {
 					attribution: "cwd",
 				},
 			],
-		});
+		};
+		vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue(result);
 		const h = acpSlash({}, { cwd: "/tmp/project" });
 		expect(await h.run("/ports")).toEqual({ consumed: true });
 		expect(h.printed()).toContain("[::1]:3000");
@@ -71,6 +72,12 @@ describe("/ports", () => {
 		expect(h.printed()).toContain("bun run dev");
 		expect(h.printed()).toContain("Partial scan");
 		expect(h.printed()).toContain("did not permit inspection");
+		const popup = formatProjectPortsReport("/tmp/project", result, { compact: true, relativeTo: 1 });
+		expect(popup).toContain("[::1]:3000");
+		expect(popup).toContain("PID 123");
+		expect(popup).toContain("Partial scan");
+		expect(popup).toContain("/ports for scan details");
+		expect(popup).not.toContain(result.limitations[0]!);
 	});
 
 	it("does not describe an unavailable scan as an empty project", async () => {
@@ -107,7 +114,7 @@ describe("/ports", () => {
 			[3_600_000, "1h ago"],
 			[86_400_000, "1d ago"],
 		] as const) {
-			expect(formatProjectPortsReport("/project", noPorts, noPorts.observedAt + elapsed)).toContain(
+			expect(formatProjectPortsReport("/project", noPorts, { relativeTo: noPorts.observedAt + elapsed })).toContain(
 				`Snapshot: ${label}`,
 			);
 		}
