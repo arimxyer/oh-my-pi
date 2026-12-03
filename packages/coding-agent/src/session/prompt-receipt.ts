@@ -1,7 +1,15 @@
+import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import type { AgentSession } from "./agent-session";
 
 /** Process-local provenance: never serialized with drafts, history, queues or messages. */
 export interface PromptReceipt {
+	/** Bind provenance to this detached draft snapshot, before the composer resets or changes. */
+	matchesDraft?(
+		richText: readonly RichTextPart[],
+		images: readonly ImageContent[],
+		imageLinks: readonly (string | undefined)[],
+	): boolean;
 	accept(session: AgentSession): void | Promise<void>;
 }
 

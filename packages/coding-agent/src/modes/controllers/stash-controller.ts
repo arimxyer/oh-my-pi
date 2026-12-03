@@ -158,10 +158,10 @@ export class StashController {
 		const revision = composer.draftRevision();
 		const current = this.#capture();
 		if (sameSavedDraft(current, selected)) {
-			this.#setRestoreReceipt(stash, id, mode);
+			this.#setRestoreReceipt(stash, selected, mode);
 			this.ctx.showStatus(
 				mode === "once"
-					? "Draft ready. Its saved copy will be removed after sending."
+					? "Draft ready. Its saved copy will be removed after sending it unchanged."
 					: "This draft is already in the input. Its saved copy will be kept.",
 			);
 			return;
@@ -174,15 +174,17 @@ export class StashController {
 		}
 		assertDraftSecretsAvailable(selected, this.ctx.session.obfuscator);
 		composer.setRichText(selected.richText, selected.images, selected.imageLinks);
-		this.#setRestoreReceipt(stash, id, mode);
+		this.#setRestoreReceipt(stash, selected, mode);
 		this.ctx.showStatus(
 			`Draft restored${occupied ? "; previous input saved" : ""}. ${
-				mode === "once" ? "Its saved copy will be removed after sending." : "Its saved copy will be kept."
+				mode === "once"
+					? "Its saved copy will be removed after sending it unchanged."
+					: "Its saved copy will be kept."
 			}`,
 		);
 	}
 
-	#setRestoreReceipt(stash: DraftStash, id: string, mode: "keep" | "once"): void {
+	#setRestoreReceipt(stash: DraftStash, selected: SavedDraft, mode: "keep" | "once"): void {
 		const generation = this.#restoreGeneration;
 		const session = this.ctx.session;
 		const manager = this.ctx.sessionManager;
@@ -191,6 +193,8 @@ export class StashController {
 			mode === "keep"
 				? undefined
 				: {
+						matchesDraft: (richText, images, imageLinks) =>
+							sameSavedDraft(selected, savedDraftContent(richText, images, imageLinks, session.obfuscator)),
 						accept: async owner => {
 							if (
 								accepted ||
@@ -204,7 +208,7 @@ export class StashController {
 								return;
 							accepted = true;
 							try {
-								await stash.remove(id);
+								await stash.remove(selected.id);
 								this.#revision.update(value => value + 1);
 							} catch (error) {
 								this.ctx.showWarning(
@@ -247,7 +251,7 @@ export class StashController {
 			[
 				{
 					label: "1. Restore once",
-					description: "Remove saved copy only after sending; save occupied input first.",
+					description: "Remove saved copy only after sending unchanged; save occupied input first.",
 				},
 				{ label: "2. Restore and keep", description: "Keep saved copy after sending; save occupied input first." },
 				{ label: "3. Remove", description: "Remove from the saved list; session history is not erased." },
