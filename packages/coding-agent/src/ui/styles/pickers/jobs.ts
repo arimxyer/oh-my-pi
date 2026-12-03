@@ -5,9 +5,9 @@
  * line, its widget and the tail of the output it shows; its keys close the box.
  *
  * The box spans the conversation lane (`term.lane.columns`) and at most half
- * the screen, so the newest conversation rows stay in view below it and a
- * sidebar beside it. A short box keeps the selected job in its list window and
- * drops detail by priority: facts, the output tail, the command, then the widget.
+ * the rows above the lower dock, so the conversation stays visible above it,
+ * the draft below it, and a sidebar beside it. A short box keeps the selected
+ * job in its list window and drops detail by priority: facts, output, command, widget.
  */
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit } from "@oh-my-pi/pi-tui/term/paint";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
@@ -55,8 +55,8 @@ export type JobsSheetTerm = {
 	readonly selected: number;
 	/** The selected job runs and the sheet may cancel it (`x`). */
 	readonly cancellable: boolean;
-	/** The conversation lane's columns and the screen's rows; unbounded without. */
-	readonly lane?: { readonly columns: number; readonly rows: number };
+	/** The conversation lane above the lower dock, and the dock rows to leave visible below. */
+	readonly lane?: { readonly columns: number; readonly rows: number; readonly below: number };
 	readonly detail?: JobsTermDetail;
 };
 
@@ -70,7 +70,7 @@ const DETAIL_INDENT = "   ";
 const WIDGET_MAX_WIDTH = 80;
 /** Box rows around the body: the top border, the rule over the keys, the keys, the bottom border. */
 const CHROME_ROWS = 4;
-/** The box takes up to half the screen, never fewer rows than this (the screen permitting). */
+/** The box takes up to half the available rows, never fewer than this (space permitting). */
 const MIN_SHEET_ROWS = 10;
 /** Marks the rule row until the box is drawn. */
 const RULE = "\u0000";
@@ -126,10 +126,11 @@ defineRolePainter("col", "omp.jobs.sheet", (node, cx): Block => {
 	const width = Math.min(cx.width, term.lane?.columns ?? cx.width);
 	if (width < 8) return EMPTY_BLOCK;
 	const inner = width - 4;
-	const screenRows = term.lane?.rows;
+	const available = term.lane?.rows;
+	if (available !== undefined && available < CHROME_ROWS + 1) return EMPTY_BLOCK;
 	const height =
-		screenRows === undefined ? undefined : Math.min(screenRows, Math.max(MIN_SHEET_ROWS, Math.floor(screenRows / 2)));
-	const body = height === undefined ? Number.POSITIVE_INFINITY : Math.max(1, height - CHROME_ROWS);
+		available === undefined ? undefined : Math.min(available, Math.max(MIN_SHEET_ROWS, Math.floor(available / 2)));
+	const body = height === undefined ? Number.POSITIVE_INFINITY : height - CHROME_ROWS;
 
 	const content: string[] = [];
 	/** Clickable body rows (index into `content`) and the job each selects. */
@@ -202,5 +203,11 @@ defineRoleWidget("col", "omp.jobs.sheet", {
 
 defineRolePainter("overlay", "omp.jobs.lane", (node, cx): Block => {
 	const panel = node.children()[0];
-	return panel ? cx.paint(panel, cx.width) : EMPTY_BLOCK;
+	if (!panel) return EMPTY_BLOCK;
+	const block = cx.paint(panel, cx.width);
+	const below = termOf<JobsSheetTerm>(panel).lane?.below ?? 0;
+	// Empty cells preserve the dock underneath while the bottom anchor places the box above it.
+	return below === 0 || block.rows.length === 0
+		? block
+		: { ...block, rows: [...block.rows, ...Array<string>(below).fill("")] };
 });
