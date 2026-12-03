@@ -245,19 +245,22 @@ export class StashController {
 		const action = await this.#select(
 			savedDraftPreview(selected),
 			[
-				{ label: "Restore once", description: "Remove saved copy only after sending; save occupied input first." },
-				{ label: "Restore and keep", description: "Keep saved copy after sending; save occupied input first." },
-				{ label: "Remove", description: "Remove from the saved list; session history is not erased." },
-				"Back",
+				{
+					label: "1. Restore once",
+					description: "Remove saved copy only after sending; save occupied input first.",
+				},
+				{ label: "2. Restore and keep", description: "Keep saved copy after sending; save occupied input first." },
+				{ label: "3. Remove", description: "Remove from the saved list; session history is not erased." },
+				"4. Back",
 			],
 			cfgStashDefaultRestoreMode.get(this.ctx.settings) === "once" ? 0 : 1,
 		);
 		if (action === undefined || !this.#current(stash)) return "done";
-		if (action === "Restore once" || action === "Restore and keep") {
-			await this.#restore(stash, selected.id, action === "Restore once" ? "once" : "keep");
+		if (action === "1. Restore once" || action === "2. Restore and keep") {
+			await this.#restore(stash, selected.id, action === "1. Restore once" ? "once" : "keep");
 			return "done";
 		}
-		if (action === "Remove") {
+		if (action === "3. Remove") {
 			await stash.remove(selected.id);
 			this.#revision.update(value => value + 1);
 			this.ctx.showStatus("Draft removed from the saved list.");
