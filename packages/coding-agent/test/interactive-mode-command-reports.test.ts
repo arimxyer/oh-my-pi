@@ -8,6 +8,8 @@ import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { withTimeout } from "@oh-my-pi/pi-utils";
 import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as projectPorts from "../src/exec/project-ports";
+import { executeBuiltinSlashCommand } from "../src/slash-commands/builtin-registry";
 import { useModeHarness } from "./helpers/tcodingagen19";
 
 /** Whether `node` is `root` or inside it. */
@@ -98,6 +100,57 @@ describe("InteractiveMode command reports", () => {
 		term.press("escape");
 		await term.waitFor(() => !mode.shell.overlays.open());
 		expect(mode.shell.focused()).toBe(mode.composer.field);
+	});
+
+	it("routes /ports into a concise popup and reveals full notes only with /ports details", async () => {
+		goNative();
+		const result: projectPorts.ProjectPortsResult = {
+			status: "partial",
+			observedAt: 1,
+			listeners: [
+				{
+					address: "127.0.0.1",
+					port: 3000,
+					pid: 42,
+					startedAt: 1,
+					family: "ipv4",
+					exposure: "loopback",
+					attribution: "cwd",
+					command: "bun run dev",
+				},
+			],
+			limitations: ["Restricted inspection of another process."],
+		};
+		const scan = vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue(result);
+		const exactTime = "Snapshot: 1970-01-01T00:00:00.001Z";
+		try {
+			for (const details of [false, true]) {
+				expect(await executeBuiltinSlashCommand(`/ports${details ? " details" : ""}`, { ctx: h.mode })).toBe(true);
+				await h.term.waitFor(screen =>
+					screen.some(row => row.includes(details ? "Note: Restricted inspection" : "/ports details")),
+				);
+				expect(h.mode.shell.overlays.open()).toBe(true);
+				const screen = h.term.screen().join("\n");
+				expect(screen).toContain("127.0.0.1:3000");
+				expect(screen).toContain("PID 42");
+				expect(screen).toContain("bun run dev");
+				expect(screen).toContain(exactTime);
+				expect(screen).toContain("Partial scan");
+				if (details) expect(screen).toContain("Note: Restricted inspection of another process.");
+				else {
+					expect(screen).toContain("/ports details");
+					expect(screen).not.toContain("Restricted inspection");
+					expect(screen).not.toContain("Note:");
+				}
+				h.term.press("escape");
+				await h.term.waitFor(() => !h.mode.shell.overlays.open());
+			}
+			expect(scan).toHaveBeenCalledTimes(2);
+			expect(scan).toHaveBeenNthCalledWith(1, h.session.sessionManager.getCwd());
+			expect(scan).toHaveBeenNthCalledWith(2, h.session.sessionManager.getCwd());
+		} finally {
+			scan.mockRestore();
+		}
 	});
 
 	it("closes an open native report sheet when the transcript is reset for another session", async () => {

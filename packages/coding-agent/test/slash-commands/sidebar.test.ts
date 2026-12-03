@@ -45,11 +45,11 @@ describe("/sidebar", () => {
 });
 
 describe("/ports", () => {
-	it("formats a project listener with its IPv6 bind, PID, and scan limitations", async () => {
+	it("keeps text reports concise and includes full sanitized scan notes only on request", async () => {
 		const result: projectPorts.ProjectPortsResult = {
 			status: "partial",
 			observedAt: 1,
-			limitations: ["A process did not permit inspection."],
+			limitations: ["A process did not permit inspection.\x1b[31m"],
 			listeners: [
 				{
 					pid: 123,
@@ -71,13 +71,23 @@ describe("/ports", () => {
 		expect(h.printed()).toContain("PID 123");
 		expect(h.printed()).toContain("bun run dev");
 		expect(h.printed()).toContain("Partial scan");
-		expect(h.printed()).toContain("did not permit inspection");
-		const popup = formatProjectPortsReport("/tmp/project", result, { compact: true, relativeTo: 1 });
+		expect(h.printed()).toContain("/ports details");
+		expect(h.printed()).not.toContain("did not permit inspection");
+		const popup = formatProjectPortsReport("/tmp/project", result, { relativeTo: 1 });
 		expect(popup).toContain("[::1]:3000");
 		expect(popup).toContain("PID 123");
 		expect(popup).toContain("Partial scan");
-		expect(popup).toContain("/ports for scan details");
+		expect(popup).toContain("/ports details");
 		expect(popup).not.toContain(result.limitations[0]!);
+		h.output.mockClear();
+		await h.run("/ports details");
+		expect(h.printed()).toContain("Note: A process did not permit inspection.");
+		expect(h.printed()).not.toContain("\x1b");
+		expect(h.printed()).toContain("Snapshot: 1970-01-01T00:00:00.001Z");
+		expect(h.printed()).toContain("[::1]:3000");
+		expect(h.printed()).toContain("PID 123");
+		expect(h.printed()).toContain("bun run dev");
+		expect(h.printed()).toContain("Partial scan");
 	});
 
 	it("does not describe an unavailable scan as an empty project", async () => {
@@ -104,6 +114,23 @@ describe("/ports", () => {
 		expect(scan).toHaveBeenCalledTimes(2);
 		expect(scan).toHaveBeenNthCalledWith(1, "/tmp/project");
 		expect(scan).toHaveBeenNthCalledWith(2, "/tmp/project");
+	});
+
+	it.each(["unknown", "details extra"])("rejects %s before scanning in text and popup runtimes", async args => {
+		const scan = vi.spyOn(projectPorts, "scanProjectPorts");
+		const report = vi.fn();
+		const text = acpSlash({}, { cwd: "/tmp/project", report });
+		expect(await text.run(`/ports ${args}`)).toEqual({ consumed: true });
+		expect(text.printed()).toBe("Usage: /ports [details]");
+		const popup = tuiSlash({
+			session: {},
+			sessionManager: { getCwd: () => "/tmp/project" },
+			showCommandReport: report,
+		});
+		expect(await popup.run(`/ports ${args}`)).toBe(true);
+		expect(popup.showStatus).toHaveBeenCalledWith("Usage: /ports [details]");
+		expect(report).not.toHaveBeenCalled();
+		expect(scan).not.toHaveBeenCalled();
 	});
 
 	it("groups snapshot age without losing the exact report timestamp", () => {
