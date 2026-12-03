@@ -1024,6 +1024,28 @@ class DaemonConnection implements DaemonClient {
 let shared: Promise<DaemonConnection> | undefined;
 let cancelExitCleanup: (() => void) | undefined;
 
+const unitObservers = new Set<(client: DaemonClient) => void>();
+
+/** Observe the shared client's unit events, now or when it connects; never start the daemon for a watcher. */
+export function onDaemonUnit(sink: (event: DaemonUnitEvent) => void): () => void {
+	let bound: DaemonClient | undefined;
+	let unwatch: (() => void) | undefined;
+	let disposed = false;
+	const bind = (client: DaemonClient): void => {
+		if (disposed || bound === client) return;
+		unwatch?.();
+		bound = client;
+		unwatch = client.onUnit(sink);
+	};
+	unitObservers.add(bind);
+	shared?.then(bind, () => {});
+	return () => {
+		disposed = true;
+		unitObservers.delete(bind);
+		unwatch?.();
+	};
+}
+
 /**
  * Process-shared daemon client; spawns the daemon if absent and upgrades an older one.
  * `startup-only` returns a temporary connection that the caller must close.
@@ -1037,7 +1059,13 @@ export function daemonClient(mode?: "startup-only"): Promise<DaemonClient> {
 		pending.catch(() => client.close());
 	} else {
 		shared = pending;
-		pending.then(bindBoardEntries, () => {});
+		pending.then(
+			client => {
+				bindBoardEntries(client);
+				for (const bind of unitObservers) bind(client);
+			},
+			() => {},
+		);
 		pending.catch(() => {
 			client.close();
 			if (shared === pending) shared = undefined;

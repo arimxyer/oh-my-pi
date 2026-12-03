@@ -44,6 +44,12 @@ export interface SidebarProps {
 export function Sidebar(props: SidebarProps): JSXNode {
 	const model = props.model;
 	const scrollRequest = signal<ScrollRequest | undefined>(undefined);
+	const portsAge = computed(() => {
+		model.revision();
+		const ports = model.ports();
+		if (!ports || ports.status === "unsupported" || ports.status === "unavailable") return "";
+		return `Snapshot · ${formatDuration(Math.max(0, Date.now() - ports.observedAt))} ago`;
+	});
 	const agents = computed(() => {
 		model.revision();
 		return model.source()?.agents() ?? [];
@@ -544,6 +550,8 @@ export function Sidebar(props: SidebarProps): JSXNode {
 								);
 							return (
 								<col>
+									{line([{ t: portsAge(), s: "muted" }])}
+									{model.portsPending() ? line([{ t: "Refreshing snapshot…", s: "muted" }]) : undefined}
 									{ports.listeners.map(port => (
 										<col>
 											{line([
