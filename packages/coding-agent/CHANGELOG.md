@@ -707,11 +707,12 @@
 - `/sidebar` shows todos, agents, jobs, ports, and session status in a compact panel with wrapped text and persistent shortcut hints. `Alt+S` focuses it and returns to the input; its agent list keeps running, viewed and the three latest finished agents, with the rest in the agent hub.
 - The sidebar's session section shows the full conversation title, generated or renamed, above the preset.
 - `display.followActiveActivity` opens the current grouped activity list while the agent works and folds it at the next assistant reply. It defaults off and respects manual expansion choices.
+- `/stash` browses saved unsent drafts for the current session. `Alt+Shift+S` saves and clears the input, or opens the list when empty. Restore saves occupied input first and keeps the selected copy; chips and attachments survive restart.
 - `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
 
 ### Fixed
 
-- The terminal jobs sheet, opened from the sidebar or the jobs pill, is a framed box at the top of the conversation with its keys, so the newest output, the input draft and the sidebar stay in view; clicks select jobs, cancel or close it, and closing returns the keys to the sidebar sheet it was opened from.
+- Place terminal Jobs above the composer, keeping drafts and the sidebar visible. The bounded modal keeps live output visible and restores nested sidebar focus when closed.
 - Preserved grouped thinking times, interrupted thoughts and recorded fork-session durations when updating to 19.4.1.
 - Expanded tool arguments wrap to the terminal width instead of cutting off long values.
 - Open activity groups connect thoughts, tool calls and completion notices with tree branches and tighter spacing.

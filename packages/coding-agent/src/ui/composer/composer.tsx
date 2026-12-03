@@ -674,6 +674,11 @@ export class Composer {
 		return this.#document().toRichText();
 	}
 
+	/** Changes whenever the draft changes, including resets and attachment completion. */
+	draftRevision(): number {
+		return this.#revision;
+	}
+
 	sliceRichText(from = 0, to = this.#text().length): readonly RichTextPart[] {
 		return this.#document().sliceRichText(from, to);
 	}

@@ -37,12 +37,14 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		await h.mode.init({ suppressWelcomeIntro: true });
 		void h.mode.getUserInput();
 		for (let i = 0; i < 40; i++) h.mode.present(() => jsx("text", { text: `TRANSCRIPT ${i}` }));
-		const stream = signal("STREAM 0");
+		const streamText = (text: string) =>
+			[text, ...Array.from({ length: 12 }, (_, i) => `STREAM TAIL ${i}`)].join("\n");
+		const stream = signal(streamText("STREAM 0"));
 		h.mode.present(() => jsx("text", { text: stream }));
 		await h.term.waitFor(screen => shows(screen, "STREAM 0"));
 		h.term.type("keep draft");
 		await h.term.waitFor(() => h.mode.composer.text() === "keep draft");
-		return text => stream.set(text);
+		return text => stream.set(streamText(text));
 	}
 
 	it("opens from a sidebar job as a bounded modal box in the conversation lane while the stream stays live", async () => {
@@ -57,17 +59,20 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
 		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
 
-		// A box on the top of the lane, at most half the screen, with its keys; the sidebar stays drawn beside
-		// it, and the newest conversation rows and the draft stay in view below it.
+		// The box ends immediately above the lower dock; the live conversation stays above it,
+		// the draft below it, and the sidebar beside it.
 		const sheet = () => {
 			const screen = h.term.screen();
 			const top = rowOf(screen, "Background jobs");
 			const bottom = screen.findIndex((row, i) => i > top && row.startsWith("╰"));
-			return { screen, top, rows: screen.slice(top, bottom + 1) };
+			return { screen, top, bottom, rows: screen.slice(top, bottom + 1) };
 		};
 		let { screen, top, rows } = sheet();
-		expect(top).toBe(0);
-		expect(rows.length).toBeLessThanOrEqual(ROWS / 2);
+		const { bottom } = sheet();
+		const below = h.mode.shell.rowsBelow("report")!;
+		expect(top).toBeGreaterThan(0);
+		expect(bottom).toBe(ROWS - below - 1);
+		expect(rows.length).toBeLessThanOrEqual(Math.max(10, Math.floor((ROWS - below) / 2)));
 		for (const row of rows) {
 			expect("╭│├╰").toContain(row[0]!);
 			expect("╮│┤╯").toContain(row[lane - 1]!);
@@ -76,9 +81,10 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		expect(rows.some(row => row.includes("x cancel") && row.includes("close"))).toBe(true);
 		expect(screen.some(row => row.slice(lane).includes("FIRST JOB"))).toBe(true);
 		expect(shows(screen, "STREAM 0")).toBe(true);
-		expect(shows(screen, "keep draft")).toBe(true);
+		expect(rowOf(screen, "STREAM 0")).toBeLessThan(top);
+		expect(rowOf(screen, "keep draft")).toBeGreaterThan(bottom);
 
-		// The conversation keeps streaming under the open sheet.
+		// The conversation keeps streaming above the open sheet.
 		streamTo("STREAM 1");
 		await h.term.waitFor(next => shows(next, "STREAM 1"));
 
@@ -134,8 +140,10 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
 		const screen = h.term.screen();
 		const bottom = screen.findIndex(row => row.startsWith("╰"));
-		expect(rowOf(screen, "Background jobs")).toBe(0);
-		for (const row of screen.slice(0, bottom + 1)) expect("╮│┤╯").toContain(row[89]!);
+		const top = rowOf(screen, "Background jobs");
+		expect(top).toBeGreaterThan(0);
+		expect(bottom).toBe(26 - h.mode.shell.rowsBelow("report")! - 1);
+		for (const row of screen.slice(top, bottom + 1)) expect("╮│┤╯").toContain(row[89]!);
 
 		h.term.press("escape");
 		await h.term.waitFor(next => !shows(next, "Background jobs"));
@@ -147,5 +155,43 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 		h.term.type(" kept");
 		await h.term.waitFor(() => h.mode.composer.text() === "keep draft kept");
+	});
+
+	it.each([
+		{ columns: 120, rows: ROWS },
+		{ columns: 80, rows: 26 },
+	])("keeps a tall draft visible below Jobs at $columns columns", async ({ columns, rows }) => {
+		serveJobs();
+		h.term.resize(columns, rows);
+		await mountSession();
+		const draftLines = Array.from({ length: 8 }, (_, i) => `DRAFT LINE ${i + 1}`);
+		const draft = draftLines.join("\n");
+		h.mode.composer.setText(draft);
+		await h.term.waitFor(screen => draftLines.every(line => shows(screen, line)));
+		const tallDockRows = h.mode.shell.rowsBelow("report")!;
+
+		h.mode.showJobsSheet("bash-1");
+		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+		const screen = h.term.screen();
+		const top = rowOf(screen, "Background jobs");
+		const bottom = screen.findIndex((row, i) => i > top && row.startsWith("╰"));
+		expect(top).toBeGreaterThanOrEqual(0);
+		expect(bottom).toBe(rows - tallDockRows - 1);
+		expect(bottom - top + 1).toBeLessThanOrEqual(Math.max(10, Math.floor((rows - tallDockRows) / 2)));
+		for (const line of draftLines) expect(rowOf(screen, line)).toBeGreaterThan(bottom);
+		expect(h.mode.composer.text()).toBe(draft);
+
+		// A restored shorter draft changes the measured dock, not a guessed editor-row offset.
+		h.mode.composer.setText("SHORT DRAFT");
+		await h.term.waitFor(next => {
+			const at = rowOf(next, "Background jobs");
+			const end = next.findIndex((row, i) => i > at && row.startsWith("╰"));
+			return at >= 0 && end === rows - h.mode.shell.rowsBelow("report")! - 1 && shows(next, "SHORT DRAFT");
+		});
+		expect(h.mode.shell.rowsBelow("report")!).toBeLessThan(tallDockRows);
+		h.term.press("escape");
+		await h.term.waitFor(() => !h.mode.shell.overlays.open());
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+		expect(h.mode.composer.text()).toBe("SHORT DRAFT");
 	});
 });
