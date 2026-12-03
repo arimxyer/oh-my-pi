@@ -245,6 +245,7 @@ import { CommandController } from "./controllers/command-controller";
 import { EventController } from "./controllers/event-controller";
 import { ExtensionUiController } from "./controllers/extension-ui-controller";
 import { InputController } from "./controllers/input-controller";
+import { StashController } from "./controllers/stash-controller";
 import { LiveCommandController } from "./controllers/live-command-controller";
 import { MCPCommandController } from "./controllers/mcp-command-controller";
 import { OmfgController } from "./controllers/omfg-controller";
@@ -1434,6 +1435,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	#dialogLifetime = new AbortController();
 	#cancelStartupBackground: (() => void) | undefined;
 	readonly #inputController: InputController;
+	readonly #stashController: StashController;
 	readonly #selectorController: SelectorController;
 	readonly #focusController: SessionFocusController;
 	/** Sessions retain this small activity record, not the terminal and its transcript, after the view leaves. */
@@ -1880,6 +1882,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		// Through the setter: the blocks read the synced signal, and its effective value needs the view session.
 		this.hideThinkingBlock = cfgHideThinkingBlock.get(settings);
 		this.#inputController = new InputController(this);
+		this.#stashController = new StashController(this);
 		this.collabController = new CollabController(this);
 		this.session.setPromptDropped?.(prompt => this.restoreDroppedPrompt(prompt));
 		this.#observerRegistry = new SessionObserverRegistry();
@@ -6855,9 +6858,20 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 	}
 
+	stashDraft(): Promise<void> {
+		return this.#stashController.shortcut();
+	}
+
+	handleStashCommand(
+		args: string,
+		input?: Pick<SubmittedUserInput, "richText" | "images" | "imageLinks">,
+	): Promise<void> {
+		return this.#stashController.command(args, input);
+	}
+
 	/**
 	 * The jobs pill's sheet: the viewed session's job tree (no Cancel from a subagent view), opened on `selected`.
-	 * Terminal rows draw it as a modal box on the top of the conversation lane ({@link jobsRowsSheet}).
+	 * Terminal rows draw it as a modal box above the composer and dock ({@link jobsRowsSheet}).
 	 */
 	showJobsSheet(selected?: string): void {
 		if (this.#jobsSheetHandle) return;
@@ -6889,7 +6903,16 @@ export class InteractiveMode implements InteractiveModeContext {
 				refresh: tick,
 				...(native
 					? {}
-					: { lane: () => ({ columns: this.shell.contentSize().columns, rows: this.shell.size().rows }) }),
+					: {
+							lane: () => {
+								const below = this.shell.rowsBelow("report") ?? 0;
+								return {
+									columns: this.shell.contentSize().columns,
+									rows: Math.max(0, this.shell.size().rows - below),
+									below,
+								};
+							},
+						}),
 			});
 		const onClose = () => this.#onSheetClosed("jobs");
 		this.#jobsSheetHandle = native

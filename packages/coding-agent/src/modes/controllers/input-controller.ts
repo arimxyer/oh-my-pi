@@ -145,6 +145,7 @@ export function shouldSkipHistory(slashText: string): boolean {
 	// /join <link> — the link carries the 32-byte room key and write token.
 	if (name === "join" && hasArgs) return true;
 	if (name === "secrets" && hasArgs) return true;
+	if (name === "stash") return true;
 	if (name === "mcp") {
 		const args = body.slice(sep + 1).trim();
 		return args.startsWith("add") && /--token\s/.test(args);
@@ -211,6 +212,7 @@ const DETACHED_DRAFT_COMMANDS = new Set([
 	"omfg",
 	"handoff",
 	"cleanse",
+	"stash",
 ]);
 
 function looksLikePastedShellPrompt(code: string): boolean {
@@ -811,6 +813,7 @@ export class InputController {
 			["app.session.fork", () => void this.ctx.showUserMessageSelector()],
 			["app.session.resume", () => this.ctx.showSessionSelector()],
 			["app.message.followUp", () => void this.handleFollowUp()],
+			["app.message.stash", () => void this.ctx.stashDraft()],
 			["app.stt.toggle", () => void this.ctx.handleSTTToggle()],
 			["app.live.toggle", () => void this.ctx.handleLiveCommand()],
 			["app.clipboard.copyLine", () => this.handleCopyCurrentLine()],
@@ -1467,6 +1470,16 @@ export class InputController {
 				imageLinks: inputImageLinks,
 			} = this.#captureDraft(raw.trim(), document);
 			this.#dropSubmittedPending(submittedImages);
+			// Stash is strictly local: input hooks, agent routing, and history never see saved drafts.
+			const stashCommand = parseSlashCommand(text);
+			if (stashCommand?.name === "stash") {
+				await this.ctx.handleStashCommand(stashCommand.args, {
+					richText,
+					images: inputImages,
+					imageLinks: inputImageLinks,
+				});
+				return;
+			}
 			// The composer resets its text before calling onSubmit, so this is normally empty;
 			// different editor text after an await below is a newer draft.
 			const draftText = this.ctx.composer.text();
@@ -2600,6 +2613,12 @@ export class InputController {
 			composer.richText(),
 		);
 		if (!text && !images && !richText?.length) return;
+		const stashCommand = parseSlashCommand(text);
+		if (stashCommand?.name === "stash") {
+			composer.clearDraft({ recall: false });
+			await this.ctx.handleStashCommand(stashCommand.args, { richText, images, imageLinks });
+			return;
+		}
 
 		// Focused subagent session: follow-ups go to it; non-chat input is gated.
 		if (this.ctx.focusedAgentId && !this.ctx.approvalOwnsComposer) {
