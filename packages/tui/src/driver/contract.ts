@@ -92,6 +92,8 @@ export interface FramePlan {
 	readonly cursor: { readonly row: number; readonly col: number } | null;
 	/** A fullscreen layer drawn on the alternate screen instead of the inline viewport. */
 	readonly fullscreen?: readonly string[];
+	/** Fullscreen rows join independent columns; move whole rows only with synchronized output. */
+	readonly fullscreenSplit?: boolean;
 }
 
 /** The inline-image side of a driver, as the frame loop needs it. */

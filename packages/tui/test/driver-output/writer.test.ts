@@ -233,6 +233,25 @@ describe("fullscreen", () => {
 		expect(vt.present({ history: { id: 2, rows: ["b"] }, viewport: ["status"], cursor: null })).toBe(2);
 		expect(vt.transcript()).toEqual(["a", "b", "status"]);
 	});
+
+	it.each([
+		{ sync: true, split: true },
+		{ sync: true, split: false },
+		{ sync: false, split: false },
+	])("retains safe fullscreen region scrolling (%j)", ({ sync, split }) => {
+		const vt = new Vt({ columns: 16, rows: 10, sync });
+		const frame = (offset: number) => ({
+			viewport: [],
+			fullscreen: lines("L", offset, offset + 9),
+			fullscreenSplit: split,
+			cursor: null,
+		});
+		vt.present(frame(0));
+		const mark = vt.writes.length;
+		vt.present(frame(1));
+		expect(vt.since(mark)).toMatch(/\x1b\[\d+;\d+r/);
+		expect(vt.screen()).toEqual(frame(1).fullscreen);
+	});
 });
 
 describe("display reset", () => {

@@ -2,12 +2,21 @@
  * Collapsed activity (`display.toolActivity: grouped`): thinking and tool cards between visible
  * replies share one summary; clicking it shows their individual sections in order.
  */
-import { describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { TranscriptReplica } from "../../../src/modes/interactive/transcript-replica";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { UiNode } from "@oh-my-pi/pi-tui";
+import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
+import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
+import type { TranscriptBlock } from "../../../src/ui/shell";
+import type { FigureCell } from "../../../src/ui/transcript/figures/svg";
+import type { ToolCall } from "../../../src/ui/transcript/tool-block";
+import { signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
+import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { stripEscapes } from "@oh-my-pi/pi-tui/text/ansi";
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
@@ -860,5 +869,185 @@ describe("grouped background completions", () => {
 		expect(renderTranscript(ctx).join("\n")).not.toContain("CUSTOM_COMPLETION_BODY");
 		expect(ctx.toggleNewestToolCard()).toBe(true);
 		expect(renderTranscript(ctx).join("\n")).toContain("CUSTOM_COMPLETION_BODY");
+	});
+});
+
+describe("synthetic file-change cards in groups", () => {
+	const CHANGED_AT = 1_700_000_000_000;
+	const details = {
+		changes: [
+			{ tool: "write", args: { path: "/tmp/made.ts", content: "x" }, inner: { resolvedPath: "/tmp/made.ts" } },
+			{
+				tool: "edit",
+				args: { path: "/tmp/kept.ts" },
+				inner: { diff: "+1|y", firstChangedLine: 1, path: "/tmp/kept.ts" },
+			},
+		],
+	};
+	const history: AgentMessage[] = [
+		{
+			...reply(""),
+			content: [{ type: "toolCall", id: "changer", name: "bash", arguments: { command: "echo changer" } }],
+			stopReason: "toolUse",
+		} as AssistantMessage,
+		{
+			role: "toolResult",
+			toolCallId: "changer",
+			toolName: "bash",
+			content: [{ type: "text", text: "ok" }],
+			isError: false,
+			details,
+			timestamp: CHANGED_AT,
+		} as AgentMessage,
+		reply("Changed two files."),
+	];
+	const sessionContext: SessionContext = {
+		messages: history,
+		thinkingLevel: "off",
+		serviceTier: undefined,
+		models: {},
+		injectedTtsrRules: [],
+		mode: "none",
+	};
+
+	interface View {
+		readonly ctx: InteractiveModeContext;
+		readonly blocks: () => readonly TranscriptBlock[];
+		readonly rows: () => readonly string[];
+		readonly replayed: boolean;
+	}
+
+	function groupedContext(): InteractiveModeContext {
+		const ctx = createInteractiveModeContext({
+			session: {
+				buildTranscriptSessionContext: () => sessionContext,
+				getQueuedMessages: () => ({ steering: [], followUp: [], liveSteered: 0 }),
+			},
+		});
+		ctx.toolActivity = "grouped";
+		return ctx;
+	}
+
+	const transcriptView = (ctx: InteractiveModeContext, replayed: boolean): View => ({
+		ctx,
+		blocks: () => ctx.shell.transcript.blocks(),
+		rows: () => renderTranscript(ctx, 180),
+		replayed,
+	});
+
+	const paths: [string, () => View | Promise<View>][] = [
+		[
+			// What the event controller does at `tool_execution_end`: the live completion carries no timestamp.
+			"live",
+			() => {
+				const ctx = groupedContext();
+				bash(ctx, "changer", "ok");
+				ctx.presentFileChanges("changer", "bash", details);
+				ctx.presentAssistant(reply("Changed two files."));
+				return transcriptView(ctx, false);
+			},
+		],
+		[
+			// The session replay, rebuilt once more as a branch or focus switch rebuilds it.
+			"replay",
+			async () => {
+				const ctx = groupedContext();
+				const helpers = new UiHelpers(ctx);
+				Object.assign(ctx, {
+					addMessageToChat: helpers.addMessageToChat.bind(helpers),
+					renderSessionContext: helpers.renderSessionContext.bind(helpers),
+					renderSessionContextIncrementally: helpers.renderSessionContextIncrementally.bind(helpers),
+					renderInitialMessages: helpers.renderInitialMessages.bind(helpers),
+					updatePendingMessagesDisplay: helpers.updatePendingMessagesDisplay.bind(helpers),
+				});
+				await helpers.renderInitialMessages();
+				await helpers.renderInitialMessages();
+				return transcriptView(ctx, true);
+			},
+		],
+		[
+			// The turn picker's and transcript viewer's own copy of the history.
+			"replica",
+			() => {
+				const ctx = groupedContext();
+				const display = contextDisplay(ctx);
+				const helpers = new UiHelpers(ctx);
+				const replica = new TranscriptReplica(
+					{
+						mode: ctx,
+						shell: ctx.shell,
+						display: {
+							toolOutputExpanded: display.toolOutputExpanded,
+							toolActivity: display.toolActivity,
+							hideThinking: display.hideThinkingBlock,
+							proseOnlyThinking: display.proseOnlyThinking,
+							expandThinkingBlocks: display.expandThinkingBlocks,
+							showImages: signal(false),
+							renderSvg: signal(false),
+							renderEmbeds: signal(false),
+							figureCell: signal<FigureCell | undefined>(undefined),
+							figureRows: signal<number | undefined>(undefined),
+							tableCharts: () => false,
+							shellVisualization: signal(true),
+							mcpMarkdown: signal(false),
+							readPreview: signal(false),
+						},
+						messages: {
+							expanded: () => false,
+							activityVisible: () => true,
+							advisorCollapsedLines: () => 0,
+							renderer: () => undefined,
+							onRenderError: () => {},
+							imageLinks: () => undefined,
+							skillPath: () => undefined,
+							actions: () => false,
+							hour12: () => undefined,
+							promptZones: () => false,
+							magicKeywords: () => [],
+							onUserAction: () => {},
+						},
+						replaySteps: (target, context) => helpers.replaySteps(target, context),
+					},
+					history.map((message, index) => ({
+						type: "message",
+						id: `entry-${index}`,
+						parentId: index === 0 ? null : `entry-${index - 1}`,
+						timestamp: new Date(CHANGED_AT).toISOString(),
+						message,
+					})),
+					false,
+				);
+				const term = createTestTerminal(() => ({ main: () => replica.blocks().map(block => block.node) }), {
+					columns: 180,
+					rows: 200,
+				});
+				return { ctx, blocks: () => replica.blocks(), rows: () => term.screen(), replayed: true };
+			},
+		],
+	];
+
+	beforeEach(async () => {
+		resetSettingsForTest();
+		await Settings.init({ inMemory: true });
+	});
+	afterEach(() => resetSettingsForTest());
+
+	it.each(paths)("%s: draws each change once inside the run that made it", async (_path, build) => {
+		const view = await build();
+		const synthetic = view.blocks().flatMap((block): ToolCall[] => {
+			const entry = view.ctx.transcriptEntry(block);
+			const call = entry?.kind === "tool" ? entry.tool.call : undefined;
+			return call?.id.includes(":change:") ? [call] : [];
+		});
+		expect(synthetic.map(call => [call.id, call.name])).toEqual([
+			["changer:change:0", "write"],
+			["changer:change:1", "edit"],
+		]);
+		if (view.replayed) for (const call of synthetic) expect(call.calledAt).toBe(CHANGED_AT);
+		const rows = view.rows();
+		// One folded run holds the call and its changes: no second group and no duplicate card.
+		expect(rows.filter(line => line.includes("tool call"))).toEqual([expect.stringContaining("▸ 3 tool calls")]);
+		expect(rows.join("\n")).toContain("Changed two files.");
+		expect(rows.join("\n")).not.toContain("echo changer");
 	});
 });
