@@ -12,6 +12,7 @@ import {
 	savedDraftPreview,
 	type SavedDraft,
 } from "../../session/draft-stash";
+import { cfgStashDefaultRestoreMode } from "../settings";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
 import type { SidebarStash } from "../../ui/sidebar/model";
 import type { InteractiveModeContext } from "../types";
@@ -26,6 +27,7 @@ type StashInput = {
 type StashContext = Pick<
 	InteractiveModeContext,
 	| "composer"
+	| "settings"
 	| "sessionManager"
 	| "session"
 	| "viewSession"
@@ -45,12 +47,15 @@ export class StashController {
 	#sidebarManager?: StashContext["sessionManager"];
 	#sidebarAction = false;
 	#actionAbort?: AbortController;
+	#restoreGeneration = 0;
 
 	constructor(private readonly ctx: StashContext) {}
 
 	/** Stop open or queued menus before another view or session takes the input. */
 	cancel(): void {
 		this.#actionAbort?.abort();
+		this.#restoreGeneration++;
+		this.ctx.composer.setPromptReceipt(undefined);
 	}
 
 	/** Reuse previews across token, animation, and sidebar clock updates. */
@@ -140,11 +145,11 @@ export class StashController {
 		);
 	}
 
-	async restore(id: string): Promise<void> {
-		await this.#run(stash => this.#restore(stash, id));
+	async restore(id: string, mode = cfgStashDefaultRestoreMode.get(this.ctx.settings)): Promise<void> {
+		await this.#run(stash => this.#restore(stash, id, mode));
 	}
 
-	async #restore(stash: DraftStash, id: string): Promise<void> {
+	async #restore(stash: DraftStash, id: string, mode: "keep" | "once"): Promise<void> {
 		if (!(await this.#settleAttachments(stash))) return;
 		const selected = stash.list().find(draft => draft.id === id);
 		if (!selected) throw new Error("This saved draft is no longer available. Open /stash again.");
@@ -153,7 +158,12 @@ export class StashController {
 		const revision = composer.draftRevision();
 		const current = this.#capture();
 		if (sameSavedDraft(current, selected)) {
-			this.ctx.showStatus("This draft is already in the input. Its saved copy is unchanged.");
+			this.#setRestoreReceipt(stash, id, mode);
+			this.ctx.showStatus(
+				mode === "once"
+					? "Draft ready. Its saved copy will be removed after sending."
+					: "This draft is already in the input. Its saved copy will be kept.",
+			);
 			return;
 		}
 		const occupied = draftHasContent(current);
@@ -164,10 +174,45 @@ export class StashController {
 		}
 		assertDraftSecretsAvailable(selected, this.ctx.session.obfuscator);
 		composer.setRichText(selected.richText, selected.images, selected.imageLinks);
+		this.#setRestoreReceipt(stash, id, mode);
 		this.ctx.showStatus(
-			occupied
-				? "Draft restored; previous input saved. The selected saved copy was kept."
-				: "Draft restored. Its saved copy was kept.",
+			`Draft restored${occupied ? "; previous input saved" : ""}. ${
+				mode === "once" ? "Its saved copy will be removed after sending." : "Its saved copy will be kept."
+			}`,
+		);
+	}
+
+	#setRestoreReceipt(stash: DraftStash, id: string, mode: "keep" | "once"): void {
+		const generation = this.#restoreGeneration;
+		const session = this.ctx.session;
+		const manager = this.ctx.sessionManager;
+		let accepted = false;
+		this.ctx.composer.setPromptReceipt(
+			mode === "keep"
+				? undefined
+				: {
+						accept: async owner => {
+							if (
+								accepted ||
+								owner !== session ||
+								generation !== this.#restoreGeneration ||
+								this.ctx.sessionManager !== manager ||
+								this.ctx.viewSession !== session ||
+								this.ctx.collabGuest ||
+								!stash.isCurrent()
+							)
+								return;
+							accepted = true;
+							try {
+								await stash.remove(id);
+								this.#revision.update(value => value + 1);
+							} catch (error) {
+								this.ctx.showWarning(
+									`Message accepted, but its saved draft could not be removed. The saved copy was kept: ${errorMessage(error)}`,
+								);
+							}
+						},
+					},
 		);
 	}
 
@@ -197,14 +242,19 @@ export class StashController {
 	async #choose(stash: DraftStash, id: string): Promise<"back" | "done"> {
 		const selected = stash.list().find(draft => draft.id === id);
 		if (!selected) throw new Error("This saved draft is no longer available. Open /stash again.");
-		const action = await this.#select(savedDraftPreview(selected), [
-			{ label: "Restore", description: "Keep saved copy; save occupied input first. Never sends." },
-			{ label: "Remove", description: "Remove from the saved list; session history is not erased." },
-			"Back",
-		]);
+		const action = await this.#select(
+			savedDraftPreview(selected),
+			[
+				{ label: "Restore once", description: "Remove saved copy only after sending; save occupied input first." },
+				{ label: "Restore and keep", description: "Keep saved copy after sending; save occupied input first." },
+				{ label: "Remove", description: "Remove from the saved list; session history is not erased." },
+				"Back",
+			],
+			cfgStashDefaultRestoreMode.get(this.ctx.settings) === "once" ? 0 : 1,
+		);
 		if (action === undefined || !this.#current(stash)) return "done";
-		if (action === "Restore") {
-			await this.#restore(stash, selected.id);
+		if (action === "Restore once" || action === "Restore and keep") {
+			await this.#restore(stash, selected.id, action === "Restore once" ? "once" : "keep");
 			return "done";
 		}
 		if (action === "Remove") {
@@ -215,11 +265,11 @@ export class StashController {
 		return "back";
 	}
 
-	#select(title: string, options: ExtensionUISelectItem[]): Promise<string | undefined> {
+	#select(title: string, options: ExtensionUISelectItem[], initialIndex?: number): Promise<string | undefined> {
 		return this.ctx.showHookSelector(
 			title,
 			options,
-			{ signal: this.#actionAbort?.signal },
+			{ signal: this.#actionAbort?.signal, initialIndex },
 			this.#sidebarAction ? { overlay: true } : undefined,
 		);
 	}

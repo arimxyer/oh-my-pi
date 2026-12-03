@@ -1318,6 +1318,13 @@ export class Agent {
 		this.#asideMessageProvider = fn;
 	}
 
+	#externalEventDepth = 0;
+
+	/** During synchronous subscriber fan-out, distinguish transcript-only/external events from live loop delivery. */
+	get isEmittingExternalEvent(): boolean {
+		return this.#externalEventDepth > 0;
+	}
+
 	emitExternalEvent(event: AgentEvent) {
 		switch (event.type) {
 			case "message_start":
@@ -1336,7 +1343,12 @@ export class Agent {
 				break;
 		}
 
-		this.#emit(event);
+		this.#externalEventDepth++;
+		try {
+			this.#emit(event);
+		} finally {
+			this.#externalEventDepth--;
+		}
 	}
 
 	// State mutators
