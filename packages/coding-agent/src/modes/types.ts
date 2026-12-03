@@ -1317,7 +1317,7 @@ export interface InteractiveModeContext {
 		title: string,
 		options: ExtensionUISelectItem[],
 		dialogOptions?: InteractiveSelectorDialogOptions,
-		extra?: { kind?: DialogKind },
+		extra?: { kind?: DialogKind; overlay?: boolean },
 	): Promise<string | undefined>;
 	hideHookSelector(): void;
 	showHookInput(
