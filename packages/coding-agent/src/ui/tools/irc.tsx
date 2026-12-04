@@ -53,6 +53,8 @@ export function IrcMessageCard(props: {
 	readonly expanded?: () => boolean;
 	readonly onToggle?: (expanded: boolean) => void;
 	readonly obfuscator?: () => SecretObfuscator | undefined;
+	/** Automatic body visibility, independent of the user's card fold. */
+	readonly preview?: () => boolean;
 }): JSXNode {
 	const card = props.message;
 	const body = card.body ?? "";
@@ -80,7 +82,11 @@ export function IrcMessageCard(props: {
 					<text spans={[{ s: "dim", t: "ago" }]} />
 				</row>
 			) : undefined}
-			{body.trim() ? <md {...providerMarkdown(body, props.obfuscator?.())} /> : undefined}
+			{() =>
+				body.trim() && (expanded() || props.preview?.() !== false) ? (
+					<md {...providerMarkdown(body, props.obfuscator?.())} />
+				) : undefined
+			}
 		</card>
 	);
 }
