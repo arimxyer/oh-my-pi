@@ -32,7 +32,7 @@ export interface ToolRunMember {
 	readonly thinking?: Accessor<number>;
 	readonly completions?: number;
 	readonly messages?: number;
-	/** Automatic following shows only current previews; explicit expansion shows all records. */
+	/** A bounded automatic body preview; membership and manual card expansion are independent. */
 	readonly preview?: Accessor<boolean>;
 	readonly endsRun?: Accessor<boolean>;
 	/** Request statistics join existing work without starting a group of their own. */
@@ -223,9 +223,17 @@ export class ToolRuns {
 		if (!this.#host.grouped()) return preview?.() === false && !this.#host.expandAll();
 		const run = this.#runs().get(block)?.blocks;
 		if (!run) return false;
-		const first = run[0]!;
-		if (!this.#open(first)) return true;
-		return preview?.() === false && !this.#open(first, false);
+		return !this.#open(run[0]!);
+	}
+
+	/** Explicit group expansion restores previews; automatic following keeps them bounded. */
+	bodyPreview(block: TranscriptBlock | undefined): boolean {
+		if (!block) return true;
+		const preview = this.#members().get(block)?.preview;
+		if (preview?.() !== false) return true;
+		if (!this.#host.grouped()) return false;
+		const first = this.#runs().get(block)?.blocks[0];
+		return first !== undefined && this.#open(first, false);
 	}
 
 	/** Sibling position within the activity run; layout never invents tool dependencies. */
