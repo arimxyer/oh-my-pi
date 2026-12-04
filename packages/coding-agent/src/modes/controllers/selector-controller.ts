@@ -1756,6 +1756,7 @@ export class SelectorController {
 							);
 			if (!entry) {
 				if (typeof target !== "string") {
+					await this.ctx.preserveDraft();
 					// Cancelled before dispatch: there is no persisted turn to rewind past.
 					await this.#rebuildEditedTranscript();
 					if (target.richText) composer.setRichText(target.richText, target.images ?? [], target.imageLinks);
@@ -1807,6 +1808,7 @@ export class SelectorController {
 			// A cut copy lands on a new entry: the transcript is drawn again, not truncated in place.
 			const treeRewind =
 				turn || options.part !== undefined ? undefined : this.#treeRewindBoundary(entryId, realLeafId);
+			if (isUserTarget) await this.ctx.preserveDraft();
 			if (summarize) {
 				// The summary runs under the composer, where the interrupt key aborts it.
 				done();
