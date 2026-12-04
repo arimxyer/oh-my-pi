@@ -598,8 +598,11 @@ export class ToolCall {
 			activityVisible: this.#activityVisible,
 			showImages: this.#showImages,
 			// A hand fold wins over Ctrl+O until that global state changes.
-			presentation: () =>
-				(this.#fold() === undefined ? this.#expanded() : !this.#fold()) ? "full" : this.#presentation(),
+			presentation: () => {
+				const presentation = this.#presentation();
+				if (this.#fold() === undefined ? this.#expanded() : !this.#fold()) return "full";
+				return presentation === "concise" && this.view()?.presentation === "message" ? "full" : presentation;
+			},
 			compactable: () => this.#presentation() !== "full" && this.#presentation() !== "hidden",
 			activity: () => this.activity(),
 			running: () => !this.#sealed() && (this.#result() === undefined || this.#partial()),
@@ -839,7 +842,12 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 		? view?.open === true && !compact
 			? false
 			: (input.fold ??
-				(view?.folded === true ? true : !(input.expanded || (live && input.streamsBody === true && !compact))))
+				(view?.folded === true
+					? true
+					: !(
+							input.expanded ||
+							(live && input.streamsBody === true && view?.presentation !== "message" && !compact)
+						)))
 		: undefined;
 	const settled = status !== "pending" && status !== "running";
 	const tone: TspTone | undefined = input.interruptSkip ? "info" : view?.tone;
@@ -850,9 +858,11 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 	return {
 		name: input.name,
 		title:
-			label && Array.isArray(view?.label) && !head?.title
-				? [{ ...view.label[0], t: label }, ...view.label.slice(1)]
-				: (label ?? head?.title ?? view?.label ?? input.label),
+			view?.presentation === "message"
+				? (view.label ?? head?.title ?? input.label)
+				: label && Array.isArray(view?.label) && !head?.title
+					? [{ ...view.label[0], t: label }, ...view.label.slice(1)]
+					: (label ?? head?.title ?? view?.label ?? input.label),
 		status,
 		frame: inline ? "inline" : "card",
 		collapsible,
@@ -893,6 +903,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 		term: {
 			args: input.args,
 			...view?.term,
+			...(view?.presentation === "message" ? { activityCategory: "message" as const } : {}),
 			label: label ?? input.label,
 			expanded: input.expanded,
 			...(input.startedAt !== undefined ? { startedAt: input.startedAt } : {}),
