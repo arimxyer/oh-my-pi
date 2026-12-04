@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "bun:test";
 import { jsx } from "@oh-my-pi/pi-tui";
-import { cfgTuiScreen, cfgTuiSidebar } from "../src/modes/settings";
+import { cfgComposerShape, cfgTuiScreen, cfgTuiSidebar } from "../src/modes/settings";
 import * as projectPorts from "../src/exec/project-ports";
 import { useModeHarness } from "./helpers/ucodingagen28";
 
@@ -91,6 +91,35 @@ describe("fullscreen sidebar integration", () => {
 		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
 		h.term.type(" again");
 		await h.term.waitFor(screen => shows(screen, "keep this draft intact again"));
+	});
+
+	it("keeps the band title in one place and restores it when Session is not visible", async () => {
+		cfgTuiScreen.set(h.mode.settings, "fullscreen");
+		cfgComposerShape.set(h.mode.settings, "band");
+		cfgTuiSidebar.override(h.mode.settings, false);
+		h.term.frame.sidebar.collapsed.set(new Set(["ports"]));
+		await h.mode.init({ suppressWelcomeIntro: true });
+		await h.mode.handleRenameCommand("SIDEBAR_TITLE");
+		void h.mode.getUserInput();
+		h.term.type("keep this title draft");
+		h.mode.toggleSidebar(true);
+		await h.term.waitFor(screen => shows(screen, "SIDEBAR_TITLE") && h.mode.shell.contentSize().columns === 84);
+		expect(shows(h.term.screen().slice(-4), "SIDEBAR_TITLE")).toBe(false);
+		h.term.frame.sidebar.toggle("session");
+		await h.term.waitFor(screen => shows(screen.slice(-4), "SIDEBAR_TITLE"));
+		h.term.frame.sidebar.toggle("session");
+		await h.term.waitFor(screen => !shows(screen.slice(-4), "SIDEBAR_TITLE"));
+		h.mode.toggleSidebar(false);
+		await h.term.waitFor(screen => shows(screen.slice(-4), "SIDEBAR_TITLE"));
+		h.term.resize(80, 28);
+		await h.term.waitFor(screen => shows(screen.slice(-4), "SIDEBAR_TITLE"));
+		h.mode.focusSidebar();
+		await h.term.waitFor(() => h.mode.shell.overlays.open());
+		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBeUndefined();
+		expect(shows(h.term.screen(), "SIDEBAR_TITLE")).toBe(true);
+		h.term.press("escape");
+		await h.term.waitFor(screen => shows(screen.slice(-4), "SIDEBAR_TITLE"));
+		expect(h.mode.composer.text()).toBe("keep this title draft");
 	});
 
 	it("opens the narrow fallback only on an explicit request and restores dock focus on close", async () => {
