@@ -35,6 +35,7 @@ import {
 	pendingLinkPath,
 } from "./file-common";
 import { registerToolPresenter } from "./registry";
+import { messageActivityStatus, toolActivityLabel } from "../transcript/activity-label";
 
 export interface WriteArgs {
 	readonly path?: unknown;
@@ -91,7 +92,7 @@ const FIGURE_FENCES: Readonly<Record<string, string>> = {
 	usd: "usd",
 };
 
-type CardKind = "message" | "proc" | "cfg";
+type CardKind = "message" | "proc" | "cfg" | "internal";
 const CARD_SCHEMES: Record<string, CardKind> = {
 	agent: "message",
 	proc: "proc",
@@ -118,13 +119,15 @@ function splitScheme(raw: string): { scheme: string; rest: string } | undefined 
 function urlCard(raw: string, details?: WriteDetails): { kind: CardKind; target: string } | undefined {
 	const url = splitScheme(raw);
 	const target = url?.rest ?? "";
+	if (url?.scheme === "agent" && toolActivityLabel("write", { path: raw }) !== "send")
+		return { kind: "internal", target };
 	if (details) {
 		if (details.message !== undefined) return { kind: "message", target };
 		if (details.proc !== undefined) return { kind: "proc", target };
 		if (details.cfg !== undefined) return { kind: "cfg", target };
 	}
-	if (!url || !Object.hasOwn(CARD_SCHEMES, url.scheme)) return undefined;
-	return { kind: CARD_SCHEMES[url.scheme]!, target };
+	if (!url || url.scheme === "file") return undefined;
+	return { kind: Object.hasOwn(CARD_SCHEMES, url.scheme) ? CARD_SCHEMES[url.scheme]! : "internal", target };
 }
 
 /** Whether a streaming path is, or could still become, a card URL. */
@@ -164,22 +167,25 @@ const RECEIPT_TONE: Record<string, TspTone> = {
 	revived: "warning",
 };
 
-function messageView(target: string, body: string, result: ToolResult<WriteDetails> | undefined): ToolView {
+function messageView(
+	target: string,
+	body: string,
+	result: ToolResult<WriteDetails> | undefined,
+	partial = false,
+): ToolView {
 	const details = result?.details?.message;
 	const recipient = cleanText(details?.toLabel || details?.to || target || "…");
 	const receipts = details?.receipts ?? [];
-	const delivered = receipts.filter(receipt => receipt.outcome !== "failed").length;
-	const failed = receipts.length - delivered;
+	const failed = receipts.filter(receipt => receipt.outcome === "failed").length;
 	const meta: TspSpan[] = [];
 	if (recipient === "all") meta.push({ s: "muted", t: "broadcast" });
-	const tone = (outcome: string): TspTone => RECEIPT_TONE[outcome] ?? "success";
-	if (receipts.length === 1) meta.push({ s: tone(receipts[0]!.outcome), t: receipts[0]!.outcome });
-	else if (receipts.length > 1) {
-		if (delivered) meta.push({ s: "success", t: `${delivered} delivered` });
-		if (failed) meta.push({ s: "error", t: `${failed} failed` });
-	}
-	const error = result?.isError === true || (failed > 0 && delivered === 0);
-	const icon = result === undefined ? "pending" : error ? "error" : "irc";
+	const tone = (outcome: string): TspTone =>
+		RECEIPT_TONE[outcome] ??
+		(outcome === "delivered" || outcome === "injected" || outcome === "woken" ? "success" : "muted");
+	for (const { status, count } of messageActivityStatus(result, partial))
+		meta.push({ s: tone(status), t: count === 1 ? status : `${count} ${status}` });
+	const error = result?.isError === true || (failed > 0 && failed === receipts.length);
+	const icon = result === undefined || partial ? "pending" : error ? "error" : "irc";
 	const term = {
 		look: "write-card",
 		message: true,
@@ -190,7 +196,11 @@ function messageView(target: string, body: string, result: ToolResult<WriteDetai
 			meta: meta.map(span => (span.t === "broadcast" ? { ...span, s: "dim" } : span)),
 		},
 	};
-	const label = toolHead("IRC", { s: "accent", t: recipient }, ...meta);
+	const label = toolHead(
+		toolActivityLabel("write", { path: `agent://${target}` }),
+		{ s: "accent", t: recipient },
+		...meta,
+	);
 	if (result?.isError && receipts.length === 0) {
 		return {
 			label,
@@ -300,13 +310,14 @@ function procView(target: string, content: string | undefined, result: ToolResul
 	const daemon = details?.daemon;
 	const mode = action === "mode" && content ? cleanText(content) : undefined;
 	const facts = daemon ? daemonFacts(daemon) : undefined;
-	const label = toolHead(`Proc ${action}`, { s: "accent", t: shown }, facts ? facts.map(f => f.t).join(" · ") : mode);
+	const activity = toolActivityLabel("write", { path: `proc://${target}` });
+	const label = toolHead(activity, action, { s: "accent", t: shown }, facts ? facts.map(f => f.t).join(" · ") : mode);
 	const icon = result === undefined ? "pending" : result.isError ? "error" : action === "kill" ? "aborted" : "success";
 	const term = {
 		look: "write-card",
 		card: {
 			icon,
-			title: `Proc ${action} ${shown}`,
+			title: `${activity} ${action} ${shown}`,
 			meta: facts ?? (mode ? [{ t: mode }] : []),
 		},
 	};
@@ -332,6 +343,7 @@ function cfgView(url: string, content: string | undefined, result: ToolResult<Wr
 	const details = result?.details?.cfg;
 	const target = splitScheme(url)?.rest ?? "";
 	const save = details?.save ?? target.endsWith("/save");
+	const activity = toolActivityLabel("write", { path: url });
 	const settingPath = details?.path ?? target.replace(/\/save$/, "").replaceAll("/", ".");
 	const badges: { label: string; color: string }[] = [
 		{ label: save ? "persist" : "session", color: save ? "accent" : "muted" },
@@ -348,17 +360,17 @@ function cfgView(url: string, content: string | undefined, result: ToolResult<Wr
 					: "success";
 	const term = {
 		look: "write-card",
-		card: { icon, title: "Config", description: settingPath, badges },
+		card: { icon, title: activity, description: settingPath, badges },
 	};
 	if (result?.isError) {
 		return {
-			label: toolHead("Config", settingPath),
+			label: toolHead(activity, settingPath),
 			tone: "error",
 			body: <ErrorText message={resultText(result) || "Settings write failed."} />,
 			term: { ...term, card: { ...term.card, badges: [] } },
 		};
 	}
-	const label = toolHead("Config", settingPath);
+	const label = toolHead(activity, settingPath);
 	label.push({ t: " " }, { s: save ? "accent strong" : "muted", t: save ? "persist" : "session" });
 	if (details?.outcome === "declined") label.push({ t: " " }, { s: "warning strong", t: "declined" });
 	if (details?.outcome === "unchanged") label.push({ t: " " }, { s: "muted", t: "unchanged" });
@@ -395,15 +407,34 @@ function cardView(
 	raw: string,
 	args: WriteArgs | undefined,
 	result: ToolResult<WriteDetails> | undefined,
+	partial = false,
 ): ToolView {
 	const content = typeof args?.content === "string" ? args.content : undefined;
 	switch (card.kind) {
 		case "message":
-			return messageView(card.target, content ?? "", result);
+			return messageView(card.target, content ?? "", result, partial);
 		case "proc":
 			return procView(card.target, content, result);
 		case "cfg":
 			return cfgView(raw, content, result);
+		case "internal": {
+			const label = toolActivityLabel("write", { path: raw });
+			return {
+				head: { title: label, target: raw, targetKind: "text" },
+				body: [
+					<QuotedPreview body={content ?? ""} />,
+					result ? (
+						result.isError ? (
+							<ErrorText message={resultText(result)} />
+						) : (
+							<NoteText message={resultText(result)} />
+						)
+					) : undefined,
+				],
+				tone: result?.isError ? "error" : undefined,
+				term: { look: "default" },
+			};
+		}
 	}
 }
 
@@ -442,7 +473,7 @@ function fileHead(raw: string, content: string, details?: WriteDetails): ToolHea
 	const diagnostics = diagnosticsBadge([details?.diagnostics]);
 	if (diagnostics) badges.push(diagnostics);
 	return {
-		title: "Write",
+		title: toolActivityLabel("write", { path: raw }),
 		target: raw ? cleanText(displayPath(raw)) : undefined,
 		targetKind: "path",
 		href: fileHref(details?.resolvedPath),
@@ -456,19 +487,15 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 	streamsBody: true,
 	activity(args): ToolActivity {
 		const raw = rawPathOf(args);
-		if (!raw) return { label: "Write" };
+		const label = toolActivityLabel("write", args);
+		if (!raw) return { label };
 		const card = urlCard(raw);
-		if (card?.kind === "message")
-			return {
-				label: "Message",
-				detail: card.target === "all" ? "broadcast" : card.target,
-			};
+		if (card?.kind === "message") return { label, detail: card.target === "all" ? "broadcast" : card.target };
 		if (card?.kind === "proc") {
 			const { id, action } = procTarget(card.target);
-			return { label: "Process", detail: `${action} ${shortenHome(id)}` };
+			return { label, detail: `${action} ${shortenHome(id)}` };
 		}
-		if (card?.kind === "cfg") return { label: "Config", detail: card.target };
-		return { label: "Write", detail: shortenHome(raw) };
+		return { label, detail: shortenHome(raw) };
 	},
 	figure: writeFigure,
 	call(args, state) {
@@ -478,8 +505,7 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 		const stringPath = typeof args.file_path === "string" || typeof args.path === "string";
 		// A card URL still streaming in: only the tool's label until the URL settles which card it is.
 		if (stringPath && !settled && couldBecomeCardUrl(raw.toLowerCase())) {
-			const label = state.renderContext?.label;
-			return { label: [{ s: "toolTitle", t: typeof label === "string" ? label : "Write" }] };
+			return { label: [{ s: "toolTitle", t: toolActivityLabel("write", args) }] };
 		}
 		const card = urlCard(raw);
 		if (card) return cardView(card, raw, args, undefined);
@@ -503,7 +529,7 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 	result(result, state, args) {
 		const raw = rawPathOf(args);
 		const card = urlCard(raw, result.details);
-		if (card) return cardView(card, raw, args, result);
+		if (card) return cardView(card, raw, args, result, state.isPartial);
 		const content = contentOf(args);
 		const partial = state.isPartial;
 		const diagnostics = partial ? undefined : result.details?.diagnostics;

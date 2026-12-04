@@ -65,6 +65,7 @@ import type { ToolCommandResolver } from "../tools/tool-command";
 import type { FileChangeCall } from "../../session/transcript/file-change-calls";
 import type { ShellRanIn } from "../tools/bash";
 import { type FleetButton, FleetButtons } from "../fleet/thread";
+import { messageActivityStatus, toolActivityLabel } from "./activity-label";
 
 /** A background job's card unfolded as its thread (`tray.thread`): its actions and reveal counter. */
 export interface ToolThread {
@@ -844,9 +845,14 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 	const tone: TspTone | undefined = input.interruptSkip ? "info" : view?.tone;
 	const inline = compact || view?.inline === true;
 	const concise = presentation === "concise" ? input.activityLine : undefined;
+	const semantic = input.name === "read" || input.name === "write" || input.name === "edit";
+	const label = semantic ? toolActivityLabel(input.name, input.args) : undefined;
 	return {
 		name: input.name,
-		title: head?.title ?? view?.label ?? input.label,
+		title:
+			label && Array.isArray(view?.label) && !head?.title
+				? [{ ...view.label[0], t: label }, ...view.label.slice(1)]
+				: (label ?? head?.title ?? view?.label ?? input.label),
 		status,
 		frame: inline ? "inline" : "card",
 		collapsible,
@@ -867,7 +873,10 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 					lang: head?.lang,
 					command: head?.command,
 					href: head?.href,
-					meta: head?.meta,
+					meta:
+						input.name === "edit" && typeof head?.title === "string" && head.title !== "Edit"
+							? [head.title.toLowerCase(), ...(head.meta ?? [])]
+							: head?.meta,
 					badges: head?.badges,
 				}),
 		age: status === "running" ? (input.elapsedMs ?? 0) : undefined,
@@ -884,11 +893,11 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 		term: {
 			args: input.args,
 			...view?.term,
-			label: input.label,
+			label: label ?? input.label,
 			expanded: input.expanded,
 			...(input.startedAt !== undefined ? { startedAt: input.startedAt } : {}),
 			...(compact ? { compact: compactSpec ? "label" : presentation === "concise" ? "concise" : "bare" } : {}),
-			...(input.activity ? { activity: input.activity } : {}),
+			...(input.activity ? { activity: label ? { ...input.activity, label } : input.activity } : {}),
 			...(input.activityLine ? { activityLine: input.activityLine } : {}),
 			...(input.running ? { running: true } : {}),
 			...(view?.inline ? { inline: true } : {}),
@@ -1079,6 +1088,8 @@ export interface ConciseCall {
 	readonly status: AgentActivityStatus;
 	/** What a failed call reported (its result's text). */
 	readonly error?: string;
+	readonly result?: ToolCallResult;
+	readonly partial?: boolean;
 }
 
 /**
@@ -1087,21 +1098,30 @@ export interface ConciseCall {
  * what it reported, so the error stays readable without opening the card.
  */
 export function conciseActivityLine(call: ConciseCall): HubRecentLine {
+	const label = toolActivityLabel(call.name, call.args);
 	const line = recentActivityLine({
 		timestamp: call.timestamp,
 		kind: "tool",
 		status: call.status,
 		title: call.name,
-		toolName: call.name,
+		toolName: label,
 		...toolCallSummary(call.name, providerDisplayData(call.args)),
 	});
+	const receipt =
+		label === "send"
+			? messageActivityStatus(call.result, call.partial)
+					.map(({ status, count }) => (count === 1 ? status : `${count} ${status}`))
+					.join(", ")
+			: "";
 	const text = call.status === "error" ? providerDisplayText(call.error?.trimEnd() ?? "") : "";
 	const gist = text.slice(text.lastIndexOf("\n") + 1).trim();
 	// Args and tool output reach Tern's head as they are: one plain line, no control sequences.
 	return {
 		...line,
 		summary: sanitizeDisplaySingleLine(
-			gist ? `${truncate(line.summary, CONCISE_ERROR_SUMMARY_WIDTH)} — ${gist}` : line.summary,
+			[gist ? `${truncate(line.summary, CONCISE_ERROR_SUMMARY_WIDTH)} — ${gist}` : line.summary, receipt]
+				.filter(Boolean)
+				.join(" · "),
 		),
 	};
 }
@@ -1115,6 +1135,8 @@ function conciseLine(call: ToolCall): HubRecentLine {
 		args: call.facts.args(),
 		timestamp: call.calledAt,
 		status,
+		result,
+		partial: call.facts.partial(),
 		...(status === "error" && result ? { error: resultTextOnly(result) } : {}),
 	});
 	const activity = call.view()?.activity;

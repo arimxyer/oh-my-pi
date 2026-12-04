@@ -16,6 +16,7 @@ import {
 } from "@oh-my-pi/pi-tui";
 import type { TranscriptBlock } from "../../ui/shell";
 import type { ActivityEdge } from "../../ui/transcript/activity-tree";
+import { activityLabelSummary, messageActivityLabel } from "../../ui/transcript/activity-label";
 import { UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import type { TranscriptEntry } from "../types";
 
@@ -374,15 +375,12 @@ export class ToolRuns {
 			thoughts > 0 ? `${thoughts} thinking block${thoughts === 1 ? "" : "s"}` : undefined,
 			calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : undefined,
 			completions > 0 ? `${completions} completion${completions === 1 ? "" : "s"}` : undefined,
-			messages > 0 ? `${messages} message${messages === 1 ? "" : "s"} received` : undefined,
+			messages > 0 ? `${messageActivityLabel("incoming")}${messages === 1 ? "" : ` ×${messages}`}` : undefined,
 		]
 			.filter(Boolean)
 			.join(" · ");
 		const label = `${shown ? "▾" : "▸"} ${countsLabel}`;
-		const names = [...counts]
-			.sort(([left], [right]) => left.localeCompare(right))
-			.map(([name, count]) => (count === 1 ? name : `${name} ×${count}`))
-			.join(", ");
+		const names = activityLabelSummary(counts);
 		const newest = latestRunning ?? latest;
 		const failure = [
 			failed > 0 ? `${failed} failed` : undefined,
