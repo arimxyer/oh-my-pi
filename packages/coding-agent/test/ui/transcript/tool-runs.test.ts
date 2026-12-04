@@ -421,7 +421,7 @@ describe("grouped display boundaries", () => {
 		reads.updateResult({ content: [{ type: "text", text: "one" }] }, false, "read-one");
 		const [row] = renderTranscript(ctx, 180).filter(line => line.includes("tool call"));
 		expect(row).toContain("3 tool calls");
-		expect(row).toContain("Files ×2");
+		expect(row).toContain("read ×2");
 		expect(row).toContain("two.ts");
 	});
 
@@ -436,13 +436,14 @@ describe("grouped display boundaries", () => {
 					: ctx.presentToolCall({ id: "read", name: "read", args: {}, tool: undefined, cwd: "/" });
 			pending.updateArgs({}, "read", 0);
 			for (const [target, label] of [
-				["/outside/project.ts:1-5,8-10", "Files"],
-				["C:\\outside\\project.ts:10", "Files"],
-				["skill://plugin:name/references/example.md:2-4", "Skills"],
-				["memory://root/MEMORY.md", "Memory"],
-				["agent://Worker/reports/0", "Agent reads"],
-				["history://Worker?turns=-1", "history reads"],
-				["https://example.com/source", "URL reads"],
+				["/outside/project.ts:1-5,8-10", "read"],
+				["C:\\outside\\project.ts:10", "read"],
+				["skill://plugin:name/references/example.md:2-4", "skill"],
+				["memory://root/MEMORY.md", "memory"],
+				["agent://Worker/reports/0", "agent"],
+				["stash://draft-id", "stash"],
+				["history://Worker?turns=-1", "history"],
+				["https://example.com/source", "url"],
 			]) {
 				// Both live reveals and replay use this decoder for an unfinished argument string.
 				pending.updateArgs(
@@ -458,19 +459,16 @@ describe("grouped display boundaries", () => {
 				expect(row).toContain(label!);
 				expect(row).not.toContain("workspace");
 				expect(row).not.toContain("×2");
+				ctx.toggleToolRuns();
+				expect(renderTranscript(ctx, 240).some(line => /^[├└]─/.test(line) && line.includes(label!))).toBe(true);
+				ctx.toggleToolRuns();
 			}
 			pending.seal();
 		},
 	);
 
-	it("counts sends once and reserves sent for proven final delivery, not controls or queue admission", () => {
-		for (const [outcome, label] of [
-			["queued", "Message sends"],
-			["revived", "Message sends"],
-			["failed", "Message sends"],
-			["injected", "Messages sent"],
-			["woken", "Messages sent"],
-		]) {
+	it("keeps sends stable across receipt states and distinguishes controls and internal updates", () => {
+		for (const outcome of ["queued", "revived", "failed", "injected", "woken", "delivered"]) {
 			const ctx = createInteractiveModeContext();
 			ctx.toolActivity = "grouped";
 			const pending = ctx.presentToolCall({
@@ -486,22 +484,46 @@ describe("grouped display boundaries", () => {
 				isError: outcome === "failed",
 			};
 			pending.updateResult(result, true, "send");
-			expect(renderTranscript(ctx, 240).join("\n")).not.toContain("Messages sent");
+			expect(renderTranscript(ctx, 240).join("\n")).toContain("send");
+			ctx.toggleToolRuns();
+			expect(renderTranscript(ctx, 240).join("\n")).toContain("pending");
+			ctx.toggleToolRuns();
 			pending.updateResult(result, false, "send");
 			pending.seal();
 			const [row] = renderTranscript(ctx, 240).filter(line => line.includes("tool call"));
 			expect(row).toContain("1 tool call");
-			expect(row).toContain(label!);
+			expect(row).toContain("send");
 			if (outcome === "failed") expect(row).toContain("1 failed");
-			if (label !== "Messages sent") expect(row).not.toContain("Messages sent");
+			ctx.toggleToolRuns();
+			let text = renderTranscript(ctx, 240).join("\n");
+			expect(text).toContain("send");
+			expect(text).toContain(outcome === "injected" || outcome === "woken" ? "delivered" : outcome);
+			ctx.toolOutputExpanded = true;
+			text = renderTranscript(ctx, 240).join("\n");
+			expect(text).toContain("send");
+			expect(text).toContain("Worker");
+			expect(text).toContain("Check this");
+			expect(text).not.toContain("IRC");
 		}
-		for (const path of ["agent://Worker/model", "agent://123/Worker/effort", "agent://Worker/%6dodel"]) {
+		for (const [path, label] of [
+			["agent://Worker/model", "agent control"],
+			["agent://123/Worker/effort", "agent control"],
+			["agent://Worker/%6dodel", "agent control"],
+			["stash://draft-id", "stash update"],
+			["proc://job/kill", "proc update"],
+			["cfg://display/toolActivity", "cfg update"],
+		]) {
 			const ctx = createInteractiveModeContext();
 			ctx.toolActivity = "grouped";
 			ctx.presentToolCall({ id: "control", name: "write", args: { path }, tool: undefined, cwd: "/" });
 			const text = renderTranscript(ctx, 240).join("\n");
-			expect(text).toContain("Agent controls");
-			expect(text).not.toContain("Message sends");
+			expect(text).toContain(label!);
+			expect(text).not.toContain("send");
+			ctx.toggleToolRuns();
+			ctx.toolOutputExpanded = true;
+			const opened = renderTranscript(ctx, 240).join("\n");
+			expect(opened).toContain(label!);
+			expect(opened).not.toContain("IRC");
 		}
 	});
 
@@ -513,6 +535,10 @@ describe("grouped display boundaries", () => {
 				{ id: "skill", name: "read", args: { path: "skill://plugin:name" } },
 				{ id: "memory", name: "read", args: { path: "memory://root" } },
 				{ id: "agent", name: "read", args: { path: "agent://Worker" } },
+				{ id: "stash", name: "read", args: { path: "stash://draft-id" } },
+				{ id: "update", name: "write", args: { path: "stash://draft-id", content: '{"action":"remove"}' } },
+				{ id: "patch", name: "edit", args: { path: "/outside/file.ts", edits: [] } },
+				{ id: "control", name: "write", args: { path: "agent://Worker/model", content: "task" } },
 				{ id: "edit", name: "write", args: { path: "/outside/new.ts", content: "x" } },
 				{ id: "send", name: "write", args: { path: "agent://Worker", content: "Check this" } },
 			];
@@ -549,10 +575,21 @@ describe("grouped display boundaries", () => {
 						: [{ ...calls[0]!, content: calls.flatMap(call => call.content) }, ...results],
 			} as SessionContext);
 			const header = (ctx: InteractiveModeContext) =>
-				renderTranscript(ctx, 320).find(line => line.includes("6 tool calls"));
+				renderTranscript(ctx, 320).find(line => line.includes("10 tool calls"));
 			// Latest activity follows the display chronology, not the category order.
 			expect(header(replay)?.split(" · ").slice(0, 2)).toEqual(header(live)?.split(" · ").slice(0, 2));
-			for (const label of ["Files", "Skills", "Memory", "Agent reads", "Edits/writes", "Messages sent"]) {
+			for (const label of [
+				"read",
+				"skill",
+				"memory",
+				"agent",
+				"stash",
+				"stash update",
+				"edit",
+				"agent control",
+				"write",
+				"send",
+			]) {
 				expect(header(replay)).toContain(label);
 			}
 		},
