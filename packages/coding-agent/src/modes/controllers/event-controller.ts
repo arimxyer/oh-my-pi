@@ -86,9 +86,15 @@ const IRC_MESSAGE_VISIBLE_TTL_MS = 10_000;
  * the live region and pushes the live block's uncommitted rows above the
  * window top, where they are neither on screen nor in history. A swarm burst
  * (several agents coordinating at once) must therefore stay bounded: the
- * oldest live-region card retires as soon as a new one would exceed the cap.
+ * oldest live preview retires as soon as a new one would exceed the cap.
  */
 const MAX_LIVE_IRC_CARDS = 4;
+
+/** IRC ids survive persistence even when an entry's timestamp is assigned later. */
+function customMessageSignature(message: Extract<AgentMessage, { role: "custom" | "hookMessage" }>): string {
+	const id = message.customType === "irc:incoming" && isRecord(message.details) ? message.details.id : undefined;
+	return `${message.role}:${message.customType}:${typeof id === "string" ? `id:${id}` : message.timestamp}`;
+}
 
 const RAW_PARTIAL_JSON_RENDERERS: Record<string, true> = {
 	bash: true,
@@ -363,9 +369,9 @@ export class EventController {
 	/** Next-message prediction offered as composer ghost text after a completed turn. */
 	readonly composerPrediction: ComposerPredictionController;
 	#ircExpiryTimers = new Map<string, NodeJS.Timeout>();
-	// Insertion-ordered IRC cards not yet retired; values are the transcript
-	// blocks each card contributed (see #retireIrcCard for the guard).
-	#liveIrcCards = new Map<string, TranscriptBlock[]>();
+	// Insertion-ordered preview retirements. Incoming records remain in activity;
+	// observation-only cards still leave the live transcript.
+	#liveIrcCards = new Map<string, () => void>();
 	// Most recent `wait` tool block whose result still had every watched job
 	// running. Kept un-finalized (live) so the next `wait` call displaces it —
 	// one persistent poll instead of a stack of "waiting on N jobs" frames —
@@ -1509,11 +1515,7 @@ export class EventController {
 				// Streaming is excluded so live-turn rendering is unchanged.
 				return;
 			}
-			const signature = `${event.message.role}:${event.message.customType}:${event.message.timestamp}`;
-			if (this.#renderedCustomMessages.has(signature)) {
-				return;
-			}
-			this.#renderedCustomMessages.add(signature);
+			if (this.#customMessageRendered(event.message)) return;
 			this.#resetReadGroup();
 			// A directly-invoked `/skill:` or writable-collab custom prompt is the
 			// run's initiating message (user attribution): seed the prompt→yield
@@ -1640,40 +1642,63 @@ export class EventController {
 		}
 	}
 
-	async #handleIrcMessage(event: Extract<AgentSessionEvent, { type: "irc_message" }>): Promise<void> {
-		if (!event.message.display) return;
-		const signature = `${event.message.role}:${event.message.customType}:${event.message.timestamp}`;
-		if (this.#renderedCustomMessages.has(signature)) {
-			return;
-		}
+	#customMessageRendered(message: Extract<AgentMessage, { role: "custom" | "hookMessage" }>): boolean {
+		const signature = customMessageSignature(message);
+		if (this.#renderedCustomMessages.has(signature)) return true;
 		this.#renderedCustomMessages.add(signature);
-		this.#resetReadGroup();
-		const blocks = this.ctx.addMessageToChat(event.message);
-		this.#scheduleIrcExpiry(signature, blocks);
-		this.#enforceIrcCardCap(signature);
+		// A replay can replace objects and clear the controller's anchors. Match the
+		// retained record too, so its later live notification never paints twice.
+		return (
+			message.customType === "irc:incoming" &&
+			this.ctx.shell.transcript.blocks().some(block => {
+				const entry = this.ctx.transcriptEntry(block);
+				return (
+					entry?.kind === "message" &&
+					(entry.message.role === "custom" || entry.message.role === "hookMessage") &&
+					customMessageSignature(entry.message) === signature
+				);
+			})
+		);
 	}
 
-	#scheduleIrcExpiry(signature: string, blocks: TranscriptBlock[]): void {
-		if (blocks.length === 0 || this.#ircExpiryTimers.has(signature)) return;
+	async #handleIrcMessage(event: Extract<AgentSessionEvent, { type: "irc_message" }>): Promise<void> {
+		if (!event.message.display) return;
+		// The later canonical message_start or the startup replay owns arrivals
+		// before initial rendering, rather than preserving a second live copy.
+		if (
+			event.message.customType === "irc:incoming" &&
+			!this.ctx.initialChatRendered &&
+			!this.ctx.viewSession.isStreaming
+		)
+			return;
+		if (this.#customMessageRendered(event.message)) return;
+		const signature = customMessageSignature(event.message);
+		this.#resetReadGroup();
+		const preview = event.message.customType === "irc:incoming" ? signal(true) : undefined;
+		const blocks = this.ctx.addMessageToChat(event.message, preview ? { activityPreview: preview } : undefined);
+		if (blocks.length === 0) return;
+		if (preview) for (const block of blocks) this.ctx.noteActivity(block);
+		this.#liveIrcCards.set(signature, () => {
+			if (preview) preview.set(false);
+			else {
+				const transcript = this.ctx.shell.transcript;
+				for (const block of blocks) if (!transcript.retired(block)) transcript.remove(block);
+			}
+		});
 		const timer = setTimeout(() => {
 			this.#ircExpiryTimers.delete(signature);
 			this.#retireIrcCard(signature);
 		}, IRC_MESSAGE_VISIBLE_TTL_MS);
 		timer.unref?.();
 		this.#ircExpiryTimers.set(signature, timer);
-		this.#liveIrcCards.set(signature, blocks);
+		this.#enforceIrcCardCap(signature);
 	}
 
-	/**
-	 * Remove an expired/evicted IRC card only while none of its rows reached
-	 * terminal scrollback; rows already there stay as final history.
-	 */
+	/** Expiry/eviction ends a preview, never the incoming record's activity membership. */
 	#retireIrcCard(signature: string): void {
-		const blocks = this.#liveIrcCards.get(signature);
+		const retire = this.#liveIrcCards.get(signature);
 		this.#liveIrcCards.delete(signature);
-		if (!blocks) return;
-		const transcript = this.ctx.shell.transcript;
-		for (const block of blocks) if (!transcript.retired(block)) transcript.remove(block);
+		retire?.();
 	}
 
 	/** Evict oldest live-region cards beyond {@link MAX_LIVE_IRC_CARDS}. */

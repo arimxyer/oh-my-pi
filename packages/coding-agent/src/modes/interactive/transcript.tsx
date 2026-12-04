@@ -532,7 +532,10 @@ export class TranscriptPresenter {
 		if (face.reaction) this.#reactionTarget = face.reaction;
 		const presented = face.presented;
 		const packed = signal(false);
-		const self = face.completions !== undefined ? signal<TranscriptBlock | undefined>(undefined) : undefined;
+		const self =
+			face.completions !== undefined || face.messages !== undefined
+				? signal<TranscriptBlock | undefined>(undefined)
+				: undefined;
 		const contentFactory = presented
 			? () => {
 					const fold = cardExpansion(display.toolOutputExpanded);
@@ -583,6 +586,8 @@ export class TranscriptPresenter {
 				failed: () => 0,
 				latest: () => undefined,
 				completions: face.completions,
+				messages: face.messages,
+				preview: face.preview,
 			});
 		}
 		this.register(block, { kind: "message", message });

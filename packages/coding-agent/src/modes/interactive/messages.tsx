@@ -107,6 +107,10 @@ export interface MessageFace {
 	readonly compact?: Accessor<boolean>;
 	/** Finished background jobs or services counted by the outer activity fold. */
 	readonly completions?: number;
+	/** Incoming coordination messages retained by the outer activity fold. */
+	readonly messages?: number;
+	/** A bounded live preview; explicit expansion still reveals the retained message. */
+	readonly preview?: Accessor<boolean>;
 	/** A prompt bubble's reaction: the next reply's opening emoji lands here. */
 	readonly reaction?: Signal<string | undefined>;
 }
@@ -114,6 +118,7 @@ export interface MessageFace {
 /** `explicit` options for a prompt (live submissions know the chip links already). */
 export interface MessageFaceOptions {
 	readonly imageLinks?: readonly (string | undefined)[];
+	readonly activityPreview?: Accessor<boolean>;
 }
 
 /** The face of `message`, or undefined when it draws nothing (tool results, hidden custom messages). */
@@ -215,7 +220,16 @@ function customFace(
 	}
 	if (isIrcMessageType(customType)) {
 		return {
-			face: () => <IrcMessageBlock message={message} expanded={env.expanded} visible={env.activityVisible} />,
+			face: fold => (
+				<IrcMessageBlock
+					message={message}
+					{...(fold ?? { expanded: env.expanded })}
+					visible={env.activityVisible}
+				/>
+			),
+			...(customType === "irc:incoming"
+				? { presented: message, messages: 1, preview: options?.activityPreview ?? (() => false) }
+				: {}),
 		};
 	}
 	if (customType === "advisor") {
