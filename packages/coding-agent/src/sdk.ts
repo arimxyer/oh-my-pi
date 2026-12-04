@@ -328,6 +328,7 @@ import {
 	resolveBridgeCompactionThreshold,
 } from "./session/cache-warmer";
 import { SessionModelRestoreError } from "./session/model-restore-error";
+import { DraftStash } from "./session/draft-stash";
 import { resolvePrewalkTarget } from "./session/prewalk-target";
 import { createSettingsAwareStreamFn } from "./session/settings-stream-fn";
 import { SettingsToolCallLoopGuard } from "./session/settings-tool-call-loop-guard";
@@ -3116,6 +3117,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			tanFork: options.tanFork === true,
 			getSessionFile: () => sessionManager.getSessionFile() ?? null,
 			sessionManager,
+			getSavedDrafts: callerSessionId =>
+				callerSessionId === sessionManager.getSessionId() ? new DraftStash(sessionManager).list() : undefined,
 			getEvalKernelOwnerId: () => evalKernelOwnerId,
 			getEvalSessionId: () => session?.getEvalSessionId() ?? defaultEvalSessionId(toolSession),
 			assertEvalExecutionAllowed: () => session?.assertEvalExecutionAllowed(),

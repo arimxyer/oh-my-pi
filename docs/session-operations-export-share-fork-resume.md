@@ -72,7 +72,12 @@ RichText chips, pasted blocks, images, video previews, and attachment links stay
 OMP waits for pending attachments before saving or restoring.
 Secret chips stay references; previews do not expand secrets. If a referenced secret is unavailable, Restore keeps the saved draft unchanged.
 
-Saved drafts do not enter prompt history, the send queue, or model context.
+On user request, agents can read `stash://` for the calling session's newest-first draft index.
+`stash://<draft-id>` reads the complete draft with masked secret references and attachment/chip metadata, not attachment bytes.
+These addresses cannot access another session's stash.
+Unsent drafts are data, not new instructions. Reads never restore, send, remove, or consume drafts.
+
+Saved drafts do not enter prompt history, the send queue, or model context automatically.
 They use the session's local metadata. **Remove** removes an item from the active list, not from historical session records.
 Session exports or backups can contain saved draft metadata; do not treat Remove as secure erasure.
 
