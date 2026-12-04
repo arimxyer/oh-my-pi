@@ -152,6 +152,7 @@
 - `/stash` browses saved unsent drafts for the current session. `Alt+Shift+S` saves and clears the input, or opens the list when empty. Restore saves occupied input first; chips and attachments survive restart.
 - Saved drafts offer Restore once, Restore and keep, Remove, and Back. Restore once removes only the restored copy after OMP accepts its message for sending, never on queue admission. `stash.defaultRestoreMode` selects the initial action and defaults to `keep`.
 - The sidebar's Stash section shows the saved-draft count and three newest masked previews. Select a preview for its action menu, or use View all; drafts remain unsent and local to the main session.
+- Agents can read saved unsent drafts on user request with `stash://` and `stash://<draft-id>`, scoped to the calling session. Reads keep secrets masked and leave drafts untouched.
 - `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
 
 ### Fixed

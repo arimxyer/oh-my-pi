@@ -360,6 +360,8 @@ export interface ResolveContext {
 	 * and throw when it is absent.
 	 */
 	session?: ToolSession;
+	/** Caller-bound saved drafts; completion hosts supply this without a full ToolSession. */
+	getSavedDrafts?: ToolSession["getSavedDrafts"];
 	/**
 	 * When set, handlers that would otherwise materialize an expensive directory
 	 * listing instead return the directory shape (`isDirectory: true`) with empty

@@ -6,6 +6,7 @@
 import { type AutocompleteItem, subsequenceMatch, subsequenceScore } from "../autocomplete/autocomplete";
 import { URL_TOKEN_RE } from "../autocomplete/tokens";
 import { InternalUrlRouter } from "./router";
+import type { ResolveContext } from "./types";
 
 /** Upper bound on candidates surfaced in the dropdown. */
 const MAX_URL_SUGGESTIONS = 25;
@@ -26,6 +27,7 @@ export interface InternalUrlCallerContext {
 	cwd?: string;
 	sessionFile?: string;
 	sessionId?: string;
+	getSavedDrafts?: ResolveContext["getSavedDrafts"];
 }
 
 /** Decode a completion `value` for fuzzy matching (the inserted value may be
