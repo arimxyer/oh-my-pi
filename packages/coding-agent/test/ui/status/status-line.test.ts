@@ -18,6 +18,26 @@ import { ensureTheme } from "../../../src/ui/theme/service";
 import type { StatusLineSettings } from "../../../src/modes/view-model/status-line/types";
 import { corpusStatusFacts } from "./fixture";
 
+test("moves only path and cost to the expanded persistent sidebar and restores their fallback", () => {
+	const facts = corpusStatusFacts();
+	const settings: StatusLineSettings = {
+		preset: "custom",
+		leftSegments: ["path", "model"],
+		rightSegments: ["cost", "session_name"],
+	};
+	expect(statusSegs(settings, facts).map(seg => seg.key)).toEqual(["path", "model", "cost", "session_name"]);
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
+		"model",
+		"session_name",
+	]);
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: false }).map(seg => seg.key)).toEqual([
+		"path",
+		"model",
+		"cost",
+		"session_name",
+	]);
+});
+
 describe("status segment gallery", () => {
 	let restoreTheme: () => void;
 	beforeEach(() => {

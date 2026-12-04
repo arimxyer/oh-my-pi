@@ -2,6 +2,8 @@ import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit } from "@oh-my-pi/
 import { offsetBlock, stack } from "@oh-my-pi/pi-tui/term/painters/layout";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
 import { truncate, visibleWidth, wrap, wrapBeside } from "@oh-my-pi/pi-tui/text/width";
+import { FG_DEFAULT, fgSgr } from "@oh-my-pi/pi-tui/theme/color";
+import { sessionAccentHex } from "../status/accent";
 import { termOf } from "../styles/messages/fill";
 import type { SidebarModel } from "./model";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
@@ -130,9 +132,18 @@ defineRolePainter("row", "omp.sidebar.controls", (node, cx): Block => {
 defineRolePainter("text", "omp.sidebar.line", (node, cx): Block => {
 	const props = node.props() as { spans?: readonly TspSpan[]; actions?: { click?: string } };
 	const spans = props.spans ?? [];
+	const term = termOf<{ lead?: number; hang?: readonly TspSpan[]; accent?: string }>(node);
+	const accent = sessionAccentHex(cx.theme, term.accent);
 	const styled = (part: readonly TspSpan[]): string =>
-		part.map(span => (span.s ? cx.theme.style(span.s, span.t) : span.t)).join("");
-	const term = termOf<{ lead?: number; hang?: readonly TspSpan[] }>(node);
+		part
+			.map(span =>
+				accent && span.s === "accent"
+					? `${fgSgr(accent, cx.theme.depth)}${span.t}${FG_DEFAULT}`
+					: span.s
+						? cx.theme.style(span.s, span.t)
+						: span.t,
+			)
+			.join("");
 	const leadSpans = term.lead ?? 0;
 	const lead = styled(spans.slice(0, leadSpans));
 	const hang = term.hang ? styled(term.hang) : undefined;

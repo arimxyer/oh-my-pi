@@ -830,8 +830,7 @@ describe("grouped thinking and tools", () => {
 			const rows = term.screen();
 			const thoughtRow = rows.find(line => line.includes("Thought for 6s"))!;
 			const toolRow = rows.find(line => /^[├└]─\s+▸/.test(line) && line.includes("echo one"))!;
-			expect(thoughtRow.indexOf("▸")).toBe(5);
-			expect(toolRow.indexOf("▸")).toBe(5);
+			expect(thoughtRow.indexOf("▸")).toBe(toolRow.indexOf("▸"));
 			expect(rows.filter(line => /▸.*Thought/.test(line))).toHaveLength(2);
 			const row = rows.findIndex(line => line.includes("Thought for 6s"));
 			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });

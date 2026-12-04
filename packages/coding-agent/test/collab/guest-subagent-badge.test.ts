@@ -37,6 +37,28 @@ const agents = (...ids: string[]): AgentSnapshot[] =>
 		lastActivity: 2000 + index,
 	}));
 
+it("mirrors host current-run timing without treating activity or guest registration as a start", async () => {
+	const room = await welcomingRoom("timing-room");
+	room.agents = agents("remote-one");
+	room.agents[0]!.runStartedAt = 1_500;
+	const guest = new CollabGuestLink(guestContext());
+	onCleanup(() => guest.leave("test cleanup").catch(() => {}));
+	await guest.join(room.link);
+	expect(guest.agentRegistry.get("remote-one")?.lifecycle?.startedAt).toBe(1_500);
+	const next = agents("remote-one");
+	next[0]!.lastActivity = 8_000;
+	next[0]!.runStartedAt = 1_500;
+	room.welcome(next);
+	await waitFor(() => guest.agentRegistry.get("remote-one")?.lastActivity === 8_000, "activity was not mirrored");
+	expect(guest.agentRegistry.get("remote-one")?.lifecycle?.startedAt).toBe(1_500);
+	// Older hosts omit timing: omit elapsed instead of using the mirror's local clock.
+	room.welcome(agents("remote-one"));
+	await waitFor(
+		() => guest.agentRegistry.get("remote-one")?.lifecycle === undefined,
+		"missing timing was not cleared",
+	);
+});
+
 it("uses the guest mirror registry and refreshes on join, resnapshot, and leave", async () => {
 	const room = await welcomingRoom("badge-room-1");
 	room.agents = agents("remote-one");

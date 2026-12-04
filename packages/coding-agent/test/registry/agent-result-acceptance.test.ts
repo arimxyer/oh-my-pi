@@ -3,7 +3,7 @@
  * terminal status and run-scoped lifecycle milestones are recorded, so a reused ref never reports a previous
  * run's acceptance.
  */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { AgentRegistry, type AgentRegistryApi } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 
@@ -24,6 +24,29 @@ describe("AgentRegistry final-result acceptance", () => {
 	const registerRunning = (session: AgentSession) =>
 		registry.register({ id: "PolicyCommand", displayName: "PolicyCommand", kind: "sub", session, status: "running" });
 
+	it("stamps the current run once and resets it only when a later run starts", () => {
+		const clock = spyOn(Date, "now").mockReturnValue(1_000);
+		try {
+			const ref = registerRunning(settledSession());
+			expect(ref.lifecycle?.startedAt).toBe(1_000);
+			clock.mockReturnValue(2_000);
+			registry.setActivity(ref.id, "Working");
+			registry.setStatus(ref.id, "running");
+			expect(ref.lifecycle?.startedAt).toBe(1_000);
+			expect(ref.lastActivity).toBe(2_000);
+			registry.setStatus(ref.id, "idle");
+			clock.mockReturnValue(9_000);
+			registry.setStatus(ref.id, "running");
+			expect(ref.createdAt).toBe(1_000);
+			expect(ref.lifecycle).toEqual({ startedAt: 9_000 });
+			clock.mockReturnValue(10_000);
+			registry.setActivity(ref.id, "Still working");
+			expect(ref.lifecycle?.startedAt).toBe(9_000);
+		} finally {
+			clock.mockRestore();
+		}
+	});
+
 	it("terminalizes each accepted run with its own milestones and rotates them away on the next turn", () => {
 		const ref = registerRunning(settledSession());
 		expect(registry.markResultAccepted("PolicyCommand", ref, ref.createdAt + 1)).toBe(true);
@@ -31,7 +54,7 @@ describe("AgentRegistry final-result acceptance", () => {
 
 		// The next turn starts: run-scoped milestones rotate away and nothing is reported stale.
 		registry.setStatus("PolicyCommand", "running", ref);
-		expect(registry.get("PolicyCommand")?.lifecycle).toBeUndefined();
+		expect(registry.get("PolicyCommand")?.lifecycle).toEqual({ startedAt: expect.any(Number) });
 		expect(registry.staleAcceptedRuns()).toEqual([]);
 
 		expect(registry.markResultAccepted("PolicyCommand", ref, ref.createdAt + 2)).toBe(true);

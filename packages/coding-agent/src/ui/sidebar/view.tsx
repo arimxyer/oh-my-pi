@@ -22,6 +22,7 @@ import type { SubagentHudModel } from "../dock/subagents";
 import { TodoHud, type TodoHudModel } from "../dock/todo";
 import { actionHintSpans, actionKey, keyHintSpans } from "../keys/hints";
 import { STATUS_COLOR, STATUS_SYMBOL } from "../overlays/pickers/agent-hub-model";
+import { effectiveStatusSettings, segmentView } from "../status/segments";
 import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection, sidebarAgents } from "./model";
 import "./painter";
 
@@ -92,7 +93,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 	const line = (
 		spans: readonly TspSpan[],
 		action?: string,
-		look?: { title?: string; lead?: number; hang?: readonly TspSpan[] },
+		look?: { title?: string; accent?: string; lead?: number; hang?: readonly TspSpan[] },
 	): JSXNode => (
 		<text
 			role="omp.sidebar.line"
@@ -100,7 +101,11 @@ export function Sidebar(props: SidebarProps): JSXNode {
 			wrap="word"
 			actions={action ? { click: action } : undefined}
 			title={look?.title}
-			term={look?.lead || look?.hang ? { lead: look.lead, hang: look.hang } : undefined}
+			term={
+				look?.lead || look?.hang || look?.accent
+					? { lead: look.lead, hang: look.hang, accent: look.accent }
+					: undefined
+			}
 		/>
 	);
 	/** A tree row's continuation prefix: its rails, then a rail into its children (if any) across `under`'s cells. */
@@ -130,7 +135,11 @@ export function Sidebar(props: SidebarProps): JSXNode {
 				: [STATUS_SYMBOL.running, STATUS_COLOR.running, undefined]
 			: facts.failed
 				? ["status.error", "error", "failed"]
-				: [STATUS_SYMBOL[agent.status], STATUS_COLOR[agent.status], agent.status];
+				: [
+						STATUS_SYMBOL[agent.status],
+						STATUS_COLOR[agent.status],
+						agent.status === "parked" ? undefined : agent.status,
+					];
 		const mark = `${symbols.symbol(glyph)} `;
 		// A task subagent's display name is its agent type; a restored one's is its id.
 		const type =
@@ -158,9 +167,21 @@ export function Sidebar(props: SidebarProps): JSXNode {
 						]
 					: []),
 				...(word ? [{ t: `${symbols.symbol("sep.dot")}${word}`, s: tone }] : []),
+				...(running && agent.lifecycle?.startedAt !== undefined
+					? [
+							{
+								t: `${symbols.symbol("sep.dot")}${formatDuration(Math.max(0, Date.now() - agent.lifecycle.startedAt))}`,
+								s: "dim",
+							},
+						]
+					: []),
 			],
 			action,
-			{ lead: 2, hang: [{ t: treeHang(activity ? { ...row, parent: true } : row, mark), s: "dim" }] },
+			{
+				lead: 2,
+				hang: [{ t: treeHang(activity ? { ...row, parent: true } : row, mark), s: "dim" }],
+				title: `Last activity: ${new Date(agent.lastActivity).toLocaleString()}`,
+			},
 		);
 		if (!activity) return [header];
 		// Current work is the agent's first child: its last one unless agents nest under it too.
@@ -453,15 +474,24 @@ export function Sidebar(props: SidebarProps): JSXNode {
 							if (!all.length) return undefined;
 							const symbols = currentTheme().symbols;
 							const sep = symbols.symbol("sep.dot");
+							let rootContinues = false;
 							return (
 								<col>
-									{buildJobTree(all, snapshot.agents ?? [], snapshot.rootId).map(row => {
+									{buildJobTree(all, snapshot.agents ?? [], snapshot.rootId).map(place => {
+										if (place.depth === 0) rootContinues = !place.last;
+										// The section is the root: lift every existing level without changing ownership.
+										const row: JobTreePlace = {
+											...place,
+											depth: place.depth + 1,
+											rails: place.depth === 0 ? [] : [rootContinues, ...place.rails],
+										};
 										const guide = { t: jobTreeGuide(row, symbols), s: "dim" };
-										if (row.kind === "agent")
-											return line([guide, { t: sidebarText(row.agent.id) }], `agent:${row.agent.id}`, {
+										if (place.kind === "agent")
+											return line([guide, { t: sidebarText(place.agent.id) }], `agent:${place.agent.id}`, {
 												lead: 1,
+												hang: [{ t: treeHang(row, ""), s: "dim" }],
 											});
-										const job = row.job;
+										const job = place.job;
 										const [glyph, tone] = JOB_STATUS[job.status];
 										const elapsed = formatDuration(Math.max(0, (job.endTime ?? Date.now()) - job.startTime));
 										return line(
@@ -475,7 +505,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 												{ t: `${sep}${elapsed}`, s: "dim" },
 											],
 											`job:${job.id}`,
-											{ lead: 2 },
+											{ lead: 2, hang: [{ t: treeHang(row, `${symbols.symbol(glyph)} `), s: "dim" }] },
 										);
 									})}
 								</col>
@@ -494,13 +524,27 @@ export function Sidebar(props: SidebarProps): JSXNode {
 							if (!current) return line([{ t: "Local main session only", s: "muted" }]);
 							return (
 								<col>
-									{current.previews.map(draft =>
-										line(
-											[{ t: truncateToWidth(sidebarText(draft.text), 64), s: "muted" }],
+									{current.previews.map((draft, index) => {
+										const symbols = currentTheme().symbols;
+										const row: JobTreePlace = {
+											depth: 1,
+											rails: [],
+											last: index === current.previews.length - 1,
+											parent: false,
+										};
+										return line(
+											[
+												{ t: jobTreeGuide(row, symbols), s: "dim" },
+												{ t: truncateToWidth(sidebarText(draft.text), 64), s: "muted" },
+											],
 											`stash:${current.sessionId}/${draft.id}`,
-											{ title: "Saved draft: Restore, Remove, or Back. Never sends." },
-										),
-									)}
+											{
+												title: "Saved draft: Restore, Remove, or Back. Never sends.",
+												lead: 1,
+												hang: [{ t: jobTreeRails(row, symbols), s: "dim" }],
+											},
+										);
+									})}
 									{!current.total &&
 										line([
 											{ t: "No saved drafts. ", s: "muted" },
@@ -556,12 +600,22 @@ export function Sidebar(props: SidebarProps): JSXNode {
 						() => {
 							const source = model.source();
 							if (!source) return line([{ t: "Session is starting", s: "muted" }]);
-							// The viewed session's title, generated or renamed; none yet leaves only the preset.
-							const title = source.session().sessionName;
+							const facts = source.facts();
+							const settings = effectiveStatusSettings(source.statusSettings());
+							const title = facts.sessionName;
+							const accent = settings.sessionAccent !== false ? title : undefined;
+							// Reuse status projections: path preferences and every billing rule stay in one place.
+							const path = segmentView("path", facts, settings);
+							const cost = segmentView("cost", facts, settings);
 							return (
 								<col>
-									{title && line([{ t: sidebarText(title) }], "session")}
+									{title &&
+										line([{ t: sidebarText(title), s: accent ? "accent" : undefined }], "session", {
+											accent,
+										})}
 									{line([{ t: "Preset: ", s: "muted" }, { t: sidebarText(source.preset()) }], "session")}
+									{path && line([{ t: "Cwd: ", s: "muted" }, ...path.spans], "session")}
+									{cost && line([{ t: "Cost: ", s: "muted" }, ...cost.spans], "session")}
 								</col>
 							);
 						},

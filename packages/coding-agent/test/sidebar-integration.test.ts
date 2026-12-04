@@ -21,6 +21,11 @@ describe("fullscreen sidebar integration", () => {
 		await h.term.waitFor(() => h.mode.shell.contentSize().columns === 84 && shows(h.term.screen(), "SIDEBAR TASK"));
 		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 		expect(h.mode.shell.contentSize().columns).toBe(84);
+		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBe(true);
+		h.term.frame.sidebar.toggle("session");
+		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBeUndefined();
+		h.term.frame.sidebar.toggle("session");
+		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBe(true);
 		expect(
 			h.term
 				.screen()
@@ -45,6 +50,7 @@ describe("fullscreen sidebar integration", () => {
 		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
 		expect(cfgTuiSidebar.get(h.mode.settings)).toBe(true);
 		expect(h.mode.hud.status.suppressTodo()).toBe(false);
+		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBeUndefined();
 		expect(h.mode.shell.overlays.open()).toBe(false);
 		expect(shows(h.term.screen(), "SIDEBAR TASK")).toBe(true);
 
@@ -99,6 +105,7 @@ describe("fullscreen sidebar integration", () => {
 		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
 		expect(h.mode.shell.contentSize().columns).toBe(90);
 		expect(h.mode.hud.status.suppressTodo()).toBe(false);
+		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBeUndefined();
 		h.mode.focusSidebar();
 		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
 		const sidebar = h.mode.shell.overlays.top()!;

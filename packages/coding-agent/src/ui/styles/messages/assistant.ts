@@ -173,7 +173,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 		// Dots not shown yet keep their cells, so the last word never wraps back and forth as they cycle.
 		source = `${prose}${".".repeat(dots)}**${"\u00a0".repeat(HEADLINE_DOTS - dots)}`;
 	}
-	const paddingX = thinking ? 4 : terminalPaddingX();
+	const paddingX = thinking ? 2 : terminalPaddingX();
 	const textStyle = thinking
 		? THINKING_TEXT_STYLE
 		: theme.has("assistantMessageText")
@@ -297,7 +297,7 @@ function paintThinking(node: UiNode, cx: PaintContext): Block {
 	);
 	const rows = [
 		truncate(
-			`  ${cx.theme.fg("muted", section.collapsed ? "▸" : "▾")} ${marker} ${cx.theme.fg("muted", header)}`,
+			`${cx.theme.fg("muted", section.collapsed ? "▸" : "▾")} ${marker} ${cx.theme.fg("muted", header)}`,
 			cx.width,
 		),
 	];

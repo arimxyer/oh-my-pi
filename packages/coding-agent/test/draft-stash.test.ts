@@ -288,7 +288,7 @@ describe("unsent session draft stash", () => {
 			await restore;
 			expect(t.editor.text()).toBe("typed during restore");
 			expect(t.saved().map(savedDraftPreview)).toEqual(["typed during save", "save me"]);
-			expect(t.fn.showStatus.mock.calls.at(-1)?.[0]).toContain("Restore cancelled");
+			expect(t.fn.showWarning.mock.calls.at(-1)?.[0]).toContain("Restore cancelled");
 		} finally {
 			await manager.close();
 		}
@@ -600,6 +600,137 @@ describe("unsent session draft stash", () => {
 			await acceptPromptReceipt(t.editor.richText(), t.ctx.session);
 			expect(t.saved()).toHaveLength(1);
 			expect(t.fn.showWarning).toHaveBeenCalledWith(expect.stringContaining("Message accepted"));
+		} finally {
+			await manager.close();
+		}
+	});
+	it("combines oldest first with isolated nested media, paste numbers, and masked secrets", async () => {
+		const t = harness();
+		const store = new DraftStash(t.manager);
+		const obfuscator = new SecretObfuscator([], "batch-stash");
+		obfuscator.registerNamedSecret("deploy", "private-batch-secret");
+		t.session.obfuscator = obfuscator;
+		const first = await store.save(
+			savedDraftContent(
+				[
+					"oldest ",
+					{
+						type: "paste",
+						n: 1,
+						wrapped: true,
+						content: [
+							{ type: "secret", id: "deploy" },
+							{ type: "image", n: 1 },
+						],
+					},
+				],
+				[pngImage("b2xk")],
+				["/synthetic/old.png"],
+				obfuscator,
+			),
+		);
+		const second = await store.save(
+			savedDraftContent(
+				[
+					"newest ",
+					{
+						type: "paste",
+						n: 1,
+						wrapped: true,
+						content: [{ type: "paste", n: 2, wrapped: true, content: [{ type: "video", n: 1 }] }],
+					},
+				],
+				[pngImage("bmV3")],
+				["/synthetic/new.mp4"],
+			),
+		);
+		t.editor.setText("occupied");
+		await t.stash.restore([second.id, first.id], "once");
+		expect(t.editor.richText()).toEqual([
+			"oldest ",
+			{
+				type: "paste",
+				n: 1,
+				wrapped: true,
+				content: [
+					{ type: "secret", id: "deploy" },
+					{ type: "image", n: 1, link: "/synthetic/old.png" },
+				],
+			},
+			"\n\nnewest ",
+			{
+				type: "paste",
+				n: 2,
+				wrapped: true,
+				content: [
+					{ type: "paste", n: 3, wrapped: true, content: [{ type: "video", n: 2, link: "/synthetic/new.mp4" }] },
+				],
+			},
+		]);
+		expect(t.editor.pendingImages.map(image => image.data)).toEqual(["b2xk", "bmV3"]);
+		expect(t.editor.pendingImageLinks).toEqual(["/synthetic/old.png", "/synthetic/new.mp4"]);
+		expect(JSON.stringify(t.editor.richText())).not.toContain("private-batch-secret");
+		const parts = [{}, {}];
+		splitPromptReceipt(t.editor.richText(), parts);
+		await acceptPromptReceipt(parts[0]!, t.ctx.session);
+		expect(t.saved().map(savedDraftPreview)).toContain("occupied");
+		expect(t.saved()).toHaveLength(3);
+		await acceptPromptReceipt(parts[1]!, t.ctx.session);
+		expect(t.saved().map(savedDraftPreview)).toEqual(["occupied"]);
+	});
+
+	it("uses the normal picker to toggle drafts and apply the default keep mode", async () => {
+		const t = harness();
+		await t.stash.command("save older");
+		await t.stash.command("save newer");
+		const pick = (index: number) => async (_title: string, items: ExtensionUISelectItem[]) => {
+			const item = items[index];
+			return typeof item === "string" ? item : item?.label;
+		};
+		t.picker
+			.mockResolvedValueOnce("Combine drafts…")
+			.mockImplementationOnce(pick(0))
+			.mockImplementationOnce(pick(1))
+			.mockResolvedValueOnce("Combine 2 drafts")
+			.mockResolvedValueOnce("2. Restore and keep");
+		await t.stash.command("");
+		expect(t.editor.text()).toBe("older\n\nnewer");
+		expect(t.picker.mock.calls.at(-1)?.[2]?.initialIndex).toBe(1);
+		await acceptPromptReceipt(t.editor.richText(), t.ctx.session);
+		expect(t.saved()).toHaveLength(2);
+	});
+
+	it("keeps whole batches after edits, changed ownership, missing copies, and persistence failure", async () => {
+		const storage = new HeldStorage();
+		const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "batch-failure"), storage);
+		await manager.ensureOnDisk();
+		const t = harness(manager);
+		const store = new DraftStash(manager);
+		try {
+			const first = await store.save(savedDraftContent(["first"]));
+			const second = await store.save(savedDraftContent(["second"]));
+			const ids = [first.id, second.id];
+			for (const action of ["edit", "cancel", "failure"] as const) {
+				await t.stash.restore(ids, "once");
+				if (action === "edit") t.editor.insertText(" changed");
+				const message = t.editor.richText();
+				if (action === "cancel") t.stash.cancel();
+				if (action === "failure") storage.failNext = true;
+				await acceptPromptReceipt(message, t.ctx.session);
+				expect(store.list().filter(draft => ids.includes(draft.id))).toHaveLength(2);
+			}
+			await store.remove(first.id);
+			await expect(store.removeMany(ids)).rejects.toThrow("No saved copies were removed");
+			expect(store.list().some(draft => draft.id === second.id)).toBe(true);
+			t.editor.setText("occupied input");
+			const before = [...store.list()];
+			await t.stash.restore(ids);
+			expect(t.editor.text()).toBe("occupied input");
+			expect(store.list()).toEqual(before);
+			storage.failNext = true;
+			await t.stash.restore([second.id]);
+			expect(t.editor.text()).toBe("occupied input");
+			expect(store.list()).toEqual(before);
 		} finally {
 			await manager.close();
 		}

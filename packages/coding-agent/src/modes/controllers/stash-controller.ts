@@ -5,12 +5,14 @@ import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type { ExtensionUISelectItem } from "../../extensibility/extensions/types";
 import {
 	assertDraftSecretsAvailable,
+	combineSavedDrafts,
 	DraftStash,
 	draftHasContent,
 	sameSavedDraft,
 	savedDraftContent,
 	savedDraftPreview,
 	type SavedDraft,
+	type SavedDraftContent,
 } from "../../session/draft-stash";
 import { cfgStashDefaultRestoreMode } from "../settings";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
@@ -145,46 +147,68 @@ export class StashController {
 		);
 	}
 
-	async restore(id: string, mode = cfgStashDefaultRestoreMode.get(this.ctx.settings)): Promise<void> {
-		await this.#run(stash => this.#restore(stash, id, mode));
+	async restore(
+		ids: string | readonly string[],
+		mode = cfgStashDefaultRestoreMode.get(this.ctx.settings),
+	): Promise<void> {
+		await this.#run(stash => this.#restore(stash, typeof ids === "string" ? [ids] : ids, mode));
 	}
 
-	async #restore(stash: DraftStash, id: string, mode: "keep" | "once"): Promise<void> {
+	async #restore(stash: DraftStash, ids: readonly string[], mode: "keep" | "once"): Promise<void> {
 		if (!(await this.#settleAttachments(stash))) return;
-		const selected = stash.list().find(draft => draft.id === id);
-		if (!selected) throw new Error("This saved draft is no longer available. Open /stash again.");
-		assertDraftSecretsAvailable(selected, this.ctx.session.obfuscator);
+		if (!ids.length || new Set(ids).size !== ids.length) throw new Error("Select distinct saved drafts.");
+		const selected = ids
+			.map(id => {
+				const draft = stash.list().find(draft => draft.id === id);
+				if (!draft) throw new Error("This saved draft is no longer available. Open /stash again.");
+				assertDraftSecretsAvailable(draft, this.ctx.session.obfuscator);
+				return draft;
+			})
+			.sort((a, b) => stash.list().indexOf(b) - stash.list().indexOf(a));
+		const combined = combineSavedDrafts(selected);
 		const composer = this.ctx.composer;
 		const revision = composer.draftRevision();
 		const current = this.#capture();
-		if (sameSavedDraft(current, selected)) {
-			this.#setRestoreReceipt(stash, selected, mode);
-			this.ctx.showStatus(
-				mode === "once"
-					? "Draft ready. Its saved copy will be removed after sending it unchanged."
-					: "This draft is already in the input. Its saved copy will be kept.",
-			);
-			return;
+		const already = sameSavedDraft(current, combined);
+		const occupied = !already && draftHasContent(current);
+		const validate = () => {
+			if (!this.#current(stash) || composer.draftRevision() !== revision) {
+				throw new Error("Restore cancelled because the input changed. All saved copies were kept.");
+			}
+			assertDraftSecretsAvailable(combined, this.ctx.session.obfuscator);
+		};
+		if (occupied) await stash.prepareRestore(selected, current, validate);
+		validate();
+		if (
+			selected.some(
+				draft =>
+					!stash
+						.list()
+						.some(
+							current =>
+								current.id === draft.id &&
+								current.createdAt === draft.createdAt &&
+								sameSavedDraft(current, draft),
+						),
+			)
+		) {
+			throw new Error("Selected drafts changed during restore. All remaining saved copies were kept.");
 		}
-		const occupied = draftHasContent(current);
-		if (occupied) await stash.save(current);
-		if (!this.#current(stash) || composer.draftRevision() !== revision) {
-			this.ctx.showStatus("Restore cancelled because the input changed. All saved copies were kept.");
-			return;
-		}
-		assertDraftSecretsAvailable(selected, this.ctx.session.obfuscator);
-		composer.setRichText(selected.richText, selected.images, selected.imageLinks);
-		this.#setRestoreReceipt(stash, selected, mode);
+		if (!already) composer.setRichText(combined.richText, combined.images, combined.imageLinks);
+		this.#setRestoreReceipt(stash, selected, this.#capture(), mode);
 		this.ctx.showStatus(
-			`Draft restored${occupied ? "; previous input saved" : ""}. ${
-				mode === "once"
-					? "Its saved copy will be removed after sending it unchanged."
-					: "Its saved copy will be kept."
+			`${selected.length > 1 ? `${selected.length} drafts combined` : "Draft restored"}${occupied ? "; previous input saved" : ""}. ${
+				mode === "once" ? "Saved copies will be removed after sending unchanged." : "Saved copies will be kept."
 			}`,
 		);
 	}
 
-	#setRestoreReceipt(stash: DraftStash, selected: SavedDraft, mode: "keep" | "once"): void {
+	#setRestoreReceipt(
+		stash: DraftStash,
+		selected: readonly SavedDraft[],
+		combined: SavedDraftContent,
+		mode: "keep" | "once",
+	): void {
 		const generation = this.#restoreGeneration;
 		const session = this.ctx.session;
 		const manager = this.ctx.sessionManager;
@@ -194,7 +218,7 @@ export class StashController {
 				? undefined
 				: {
 						matchesDraft: (richText, images, imageLinks) =>
-							sameSavedDraft(selected, savedDraftContent(richText, images, imageLinks, session.obfuscator)),
+							sameSavedDraft(combined, savedDraftContent(richText, images, imageLinks, session.obfuscator)),
 						accept: async owner => {
 							if (
 								accepted ||
@@ -208,11 +232,25 @@ export class StashController {
 								return;
 							accepted = true;
 							try {
-								await stash.remove(selected.id);
+								await stash.removeMany(
+									selected.map(draft => draft.id),
+									() => {
+										if (
+											owner !== session ||
+											generation !== this.#restoreGeneration ||
+											this.ctx.sessionManager !== manager ||
+											this.ctx.viewSession !== session ||
+											this.ctx.collabGuest
+										) {
+											throw new Error("The draft owner changed before removal.");
+										}
+									},
+									selected,
+								);
 								this.#revision.update(value => value + 1);
 							} catch (error) {
 								this.ctx.showWarning(
-									`Message accepted, but its saved draft could not be removed. The saved copy was kept: ${errorMessage(error)}`,
+									`Message accepted, but saved drafts could not be removed. All saved copies were kept: ${errorMessage(error)}`,
 								);
 							}
 						},
@@ -228,17 +266,67 @@ export class StashController {
 				return;
 			}
 			const labels = drafts.map((draft, index) => `${index + 1}. ${savedDraftPreview(draft)}`);
-			const choice = await this.#select(
-				"Saved drafts · this session",
-				drafts.map((draft, index) => ({
+			const choice = await this.#select("Saved drafts · this session", [
+				...drafts.map((draft, index) => ({
 					label: labels[index]!,
 					description: `${new Date(draft.createdAt).toLocaleString()}${draft.images.length ? ` · ${draft.images.length} attachment(s)` : ""}`,
 				})),
-			);
+				...(drafts.length > 1
+					? [
+							{
+								label: "Combine drafts…",
+								description: "Select several; replace input after saving occupied input.",
+							},
+						]
+					: []),
+			]);
 			if (choice === undefined || !this.#current(stash)) return;
+			if (choice === "Combine drafts…") {
+				await this.#combine(stash);
+				return;
+			}
 			const selected = drafts[labels.indexOf(choice)];
 			if (!selected) return;
 			if ((await this.#choose(stash, selected.id)) === "done") return;
+		}
+	}
+
+	async #combine(stash: DraftStash): Promise<void> {
+		const selected = new Set<string>();
+		while (this.#current(stash)) {
+			const drafts = stash.list();
+			const labels = drafts.map(
+				(draft, index) => `${selected.has(draft.id) ? "✓" : "○"} ${index + 1}. ${savedDraftPreview(draft)}`,
+			);
+			const finish = `Combine ${selected.size} drafts`;
+			const choice = await this.#select("Combine saved drafts · oldest first", [
+				...labels,
+				...(selected.size >= 2
+					? [{ label: finish, description: "Blank lines between drafts; save occupied input first." }]
+					: []),
+				"Cancel",
+			]);
+			if (!choice || choice === "Cancel" || !this.#current(stash)) return;
+			if (choice === finish && selected.size >= 2) {
+				const mode = await this.#select(
+					"Combined draft",
+					[
+						{ label: "1. Restore once", description: "Remove all selected copies only after sending unchanged." },
+						{ label: "2. Restore and keep", description: "Keep all selected saved copies." },
+						"Cancel",
+					],
+					cfgStashDefaultRestoreMode.get(this.ctx.settings) === "once" ? 0 : 1,
+				);
+				if (mode === "1. Restore once" || mode === "2. Restore and keep") {
+					await this.#restore(stash, [...selected], mode === "1. Restore once" ? "once" : "keep");
+				}
+				return;
+			}
+			const draft = drafts[labels.indexOf(choice)];
+			if (draft) {
+				if (selected.has(draft.id)) selected.delete(draft.id);
+				else selected.add(draft.id);
+			}
 		}
 	}
 
@@ -261,7 +349,7 @@ export class StashController {
 		);
 		if (action === undefined || !this.#current(stash)) return "done";
 		if (action === "1. Restore once" || action === "2. Restore and keep") {
-			await this.#restore(stash, selected.id, action === "1. Restore once" ? "once" : "keep");
+			await this.#restore(stash, [selected.id], action === "1. Restore once" ? "once" : "keep");
 			return "done";
 		}
 		if (action === "3. Remove") {
