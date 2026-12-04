@@ -4,7 +4,7 @@ import { type AgentMessage, isSyntheticToolResultMessage } from "@oh-my-pi/pi-ag
 import type { AssistantMessage, ImageContent, Usage } from "@oh-my-pi/pi-ai";
 import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { providerActiveNotice } from "@oh-my-pi/pi-catalog/compat/auth";
-import { jsx } from "@oh-my-pi/pi-tui";
+import { type Accessor, jsx } from "@oh-my-pi/pi-tui";
 import { logger } from "@oh-my-pi/pi-utils";
 import type { RichText, RichTextPart } from "@oh-my-pi/pi-wire";
 import { legacyTextToRichText, richTextToLlmText, richTextToPlainCopy } from "../../atoms";
@@ -144,6 +144,7 @@ function waitForImmediate(): Promise<void> {
 
 type AddMessageOptions = {
 	imageLinks?: readonly (string | undefined)[];
+	activityPreview?: Accessor<boolean>;
 	live?: boolean;
 };
 
