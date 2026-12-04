@@ -422,6 +422,7 @@ export function IrcMessageBlock(props: {
 	visible: Reactive<boolean>;
 	readonly obfuscator?: () => SecretObfuscator | undefined;
 	onToggle?: (expanded: boolean) => void;
+	preview?: () => boolean;
 }): JSXNode {
 	const { customType, details, timestamp } = props.message;
 	const card = ircMessage(customType, details as IrcMessageDetails | undefined, timestamp) ?? {
@@ -435,6 +436,7 @@ export function IrcMessageBlock(props: {
 				expanded={() => read(props.expanded)}
 				onToggle={props.onToggle}
 				obfuscator={props.obfuscator}
+				preview={props.preview}
 			/>
 		</ToolActivity>
 	);

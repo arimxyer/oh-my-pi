@@ -16,6 +16,7 @@ import {
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { type NativeNode, nativeShell } from "../../helpers/native-shell";
 import { assistantMessage } from "../../helpers/ucodingagen12";
+import { createAssistantMessage } from "../../helpers/agent-session-setup";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -217,7 +218,7 @@ describe("IRC tool activity visibility", () => {
 		}
 	});
 
-	it("keeps expired and burst-evicted messages readable without expanding the automatic live list", async () => {
+	it("expires only burst-bounded bodies while retaining every row in the auto-follow group", async () => {
 		vi.useFakeTimers();
 		const { ctx, toolActivity } = context();
 		toolActivity.set("grouped");
@@ -230,7 +231,7 @@ describe("IRC tool activity visibility", () => {
 			...messages[0]!,
 			timestamp: 100,
 			content: `RETAINED_BODY_${index}`,
-			details: { id: `message-${index}`, from: "Scout", message: `RETAINED_BODY_${index}` },
+			details: { id: `message-${index}`, from: `Scout${index}`, message: `RETAINED_BODY_${index}` },
 		}));
 		const render = () => renderTranscript(ctx).join("\n");
 		try {
@@ -239,12 +240,14 @@ describe("IRC tool activity visibility", () => {
 				await controller.handleEvent({ type: "message_start", message: { ...message, timestamp: 101 } });
 			}
 			expect(render()).toContain("receive ×6");
+			for (let index = 0; index < 6; index++) expect(render().split(`Scout${index}`).length - 1).toBe(1);
 			for (let index = 0; index < 6; index++) {
 				expect(render().split(`RETAINED_BODY_${index}`).length - 1).toBe(index < 2 ? 0 : 1);
 			}
 			vi.advanceTimersByTime(10_000);
 			expect(render()).not.toContain("RETAINED_BODY_");
 			expect(render()).toContain("receive ×6");
+			for (let index = 0; index < 6; index++) expect(render().split(`Scout${index}`).length - 1).toBe(1);
 
 			const term = attachTerminal(ctx, { columns: 120, rows: 60, fullscreen: true });
 			try {
@@ -343,6 +346,63 @@ describe("IRC tool activity visibility", () => {
 			}
 		});
 	}
+	it.each(["automatic", "card-open", "card-folded", "group-folded"] as const)(
+		"preserves the %s choice through preview expiry and the assistant reply",
+		async choice => {
+			vi.useFakeTimers();
+			const { ctx, toolActivity } = context();
+			toolActivity.set("grouped");
+			contextDisplay(ctx).followActiveActivity.set(true);
+			const controller = new EventController(ctx);
+			const running = ctx.presentToolCall({ id: "running", name: "bash", args: {}, tool: undefined, cwd: "/" });
+			ctx.noteActivity(running.block);
+			const message: CustomMessage = {
+				...messages[0]!,
+				details: { id: "manual-message", from: "ManualScout", message: "FIRST\nsecond\nthird\nLAST" },
+			};
+			const term = attachTerminal(ctx, { columns: 120, rows: 40, fullscreen: true });
+			const screen = () => {
+				term.render();
+				return term.screen().join("\n");
+			};
+			const click = (label: string) => {
+				screen();
+				const row = term.screen().findIndex(line => line.includes(label));
+				expect(row).toBeGreaterThanOrEqual(0);
+				term.mouse({ row, col: 5, button: "left", action: "press", mods: [] });
+			};
+			try {
+				await controller.handleEvent({ type: "irc_message", message });
+				expect(screen()).toContain("FIRST");
+				expect(screen()).not.toContain("LAST");
+				if (choice.startsWith("card-")) {
+					click("ManualScout");
+					expect(screen()).toContain("LAST");
+					if (choice === "card-folded") click("ManualScout");
+				}
+				if (choice === "group-folded") click("1 tool call");
+				vi.advanceTimersByTime(10_000);
+				expect(screen().includes("ManualScout")).toBe(choice !== "group-folded");
+				expect(screen().includes("FIRST")).toBe(choice === "card-open");
+				expect(screen().includes("LAST")).toBe(choice === "card-open");
+
+				const reply = createAssistantMessage("Work is complete.");
+				ctx.presentAssistant(reply);
+				expect(screen()).toContain("Work is complete.");
+				expect(screen()).not.toContain("ManualScout");
+				expect(ctx.toggleNewestToolCard()).toBe(true);
+				expect(screen()).toContain("FIRST");
+				expect(screen().includes("LAST")).toBe(choice === "card-open");
+				ctx.toolOutputExpanded = true;
+				expect(screen()).toContain("LAST");
+			} finally {
+				term.dispose();
+				running.seal();
+				controller.dispose();
+			}
+		},
+	);
+
 	it("rebuilds retained messages once and does not replay their previews into new live activity", async () => {
 		vi.useFakeTimers();
 		const { ctx, helpers, toolActivity } = context();
@@ -372,6 +432,8 @@ describe("IRC tool activity visibility", () => {
 			expect(text).toContain("receive ×2");
 			expect(text).toContain("NEW_LIVE_BODY");
 			expect(text).not.toContain("REBUILT_BODY");
+			expect(text.split("Scout").length - 1).toBe(1);
+			expect(text.split("Builder").length - 1).toBe(1);
 			ctx.noteActivity();
 			expect(ctx.toggleNewestToolCard()).toBe(true);
 			text = renderTranscript(ctx).join("\n");
