@@ -343,6 +343,12 @@ export interface ToolSession {
 	getSessionFile: () => string | null;
 	/** Read unsent drafts only when the calling tool-state id owns the live stash. */
 	getSavedDrafts?: (callerSessionId: string | null) => readonly SavedDraft[] | undefined;
+	/** Remove exact caller-owned copies atomically; recheck the live caller under the journal lock. */
+	mutateSavedDrafts?: (
+		callerSessionId: string,
+		ids: readonly string[],
+		validate: () => void,
+	) => Promise<readonly SavedDraft[]>;
 	/**
 	 * Owning journal; full SDK managers also supply registered identity, the
 	 * cost ledger (`appendModelUsage`) without changing advisor-local IDs, and

@@ -130,6 +130,8 @@ export interface StatusFacts {
 	readonly pinned?: boolean;
 	/** Subagent the view is proxied at, if any. */
 	readonly focusedAgentId?: string;
+	/** The persistent sidebar's expanded Session section shows path and cost instead of the status bar. */
+	readonly sessionDetailsInSidebar?: boolean;
 	/** Active named profile (`work` → `π-work`). */
 	readonly profile?: string;
 	readonly usage: StatusUsage;

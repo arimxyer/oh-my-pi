@@ -117,6 +117,8 @@ export interface StatusModes {
 	/** AI credits of the subagent tree, from the same roll-up as {@link subagentTreeCost}. */
 	subagentTreeAiu?: AiuTotals;
 	vibeWorkerTokenRate?: () => number | null;
+	/** Read the actual lane visibility and Session disclosure state, not the sidebar preference. */
+	sessionDetailsInSidebar?: () => boolean;
 }
 
 interface VcsSnapshot {
@@ -781,6 +783,7 @@ export class SessionStatusLine implements StatusLineModel {
 					}
 				: {}),
 			...this.identity(),
+			...(modes.sessionDetailsInSidebar?.() ? { sessionDetailsInSidebar: true } : {}),
 			...(modes.pinned ? { pinned: true } : {}),
 			...(this.#focusedAgentId ? { focusedAgentId: this.#focusedAgentId } : {}),
 			...(getActiveProfile() ? { profile: getActiveProfile() } : {}),

@@ -127,7 +127,7 @@ function markdownRows(child: MarkdownNode, cx: PaintContext, thinking: boolean):
 	const { width, theme, hyperlinks } = cx;
 	const text = term.source ?? props.text ?? "";
 	const source = term.chips?.length ? paintRichTextChips(theme, text, term.chips, hyperlinks) : text;
-	const paddingX = thinking ? 4 : terminalPaddingX();
+	const paddingX = thinking ? 2 : terminalPaddingX();
 	const textStyle = thinking
 		? "thinkingText em"
 		: (props.tone ?? (theme.has("assistantMessageText") ? "assistantMessageText" : undefined));
@@ -249,7 +249,7 @@ function paintThinking(node: UiNode, cx: PaintContext): Block {
 	);
 	const rows = [
 		truncate(
-			`  ${cx.theme.fg("muted", section.collapsed ? "▸" : "▾")} ${marker} ${cx.theme.fg("muted", header)}`,
+			`${cx.theme.fg("muted", section.collapsed ? "▸" : "▾")} ${marker} ${cx.theme.fg("muted", header)}`,
 			cx.width,
 		),
 	];

@@ -9,6 +9,7 @@ import { AgentRegistry } from "../../src/registry/agent-registry";
 import { SecretObfuscator } from "../../src/secrets/obfuscator";
 import { DraftStash, savedDraftContent } from "../../src/session/draft-stash";
 import { SessionManager } from "../../src/session/session-manager";
+import { MemorySessionStorage, type WriteTextAtomicOptions } from "../../src/session/session-storage";
 import type { ToolSession } from "../../src/tools";
 import { GrepTool } from "../../src/tools/grep";
 import { ReadTool } from "../../src/tools/read";
@@ -42,6 +43,11 @@ function caller(manager: SessionManager): ToolSession {
 		getSessionSpawns: () => "*",
 		sessionManager: manager,
 		getSavedDrafts: id => (id === manager.getSessionId() ? new DraftStash(manager).list() : undefined),
+		mutateSavedDrafts: (id, ids, validate) =>
+			new DraftStash(manager).removeMany(ids, () => {
+				validate();
+				if (id !== manager.getSessionId()) throw new Error("Stash unavailable");
+			}),
 	};
 }
 
@@ -226,17 +232,17 @@ describe("stash:// caller-bound unsent drafts", () => {
 		}
 	});
 
-	it("refuses write, edit, and binary filesystem mutation without changing saved drafts", async () => {
+	it("rejects invalid actions, edit, and binary filesystem mutation without changing saved drafts", async () => {
 		const manager = SessionManager.inMemory();
 		const store = new DraftStash(manager);
 		const saved = await store.save(savedDraftContent(["leave me untouched"]));
 		const session = caller(manager);
 		const target = `stash://${saved.id}`;
 		const count = manager.getEntries().length;
-		expect(new WriteTool(session).approval({ path: target, content: "changed" })).toMatchObject({ policy: "deny" });
-		await expect(new WriteTool(session).execute("write-stash", { path: target, content: "changed" })).rejects.toThrow(
-			"read-only",
-		);
+		expect(new WriteTool(session).approval({ path: target, content: '{"action":"take"}' })).toBe("exec");
+		await expect(
+			new WriteTool(session).execute("write-stash", { path: target, content: '{"action":"changed"}' }),
+		).rejects.toThrow("Use");
 		const edited = await new EditTool(session, "replace").execute("edit-stash", {
 			path: target,
 			old_string: "untouched",
@@ -254,5 +260,160 @@ describe("stash:// caller-bound unsent drafts", () => {
 		}
 		expect(manager.getEntries()).toHaveLength(count);
 		expect(store.list()).toEqual([saved]);
+	});
+	it("takes through real SDK WriteTool, keeps reads passive, and removes without returning contents", async () => {
+		kit = new LeanSessionKit("@stash-mutate-sdk-");
+		const manager = SessionManager.inMemory(kit.dir.path());
+		const store = new DraftStash(manager);
+		const saved = await store.save(
+			savedDraftContent(
+				[
+					"full synthetic draft\nsecond line ",
+					{ type: "secret", id: "", ref: "BATCH123", ephemeral: true },
+					{ type: "image", n: 1 },
+				],
+				[{ type: "image", mimeType: "image/png", data: "Tk8tQllURVM=" }],
+			),
+		);
+		const removed = await store.save(savedDraftContent(["do-not-return-remove-content"]));
+		const sdk = await kit.start({
+			sessionManager: manager,
+			toolNames: ["read", "write"],
+			agentRegistry: new AgentRegistry(),
+			bindProcessState: false,
+		});
+		const reader = sdk.getToolByName("read")!;
+		const writer = sdk.getToolByName("write")!;
+		const childManager = SessionManager.inMemory(kit.dir.path());
+		const child = await kit.start({
+			sessionManager: childManager,
+			toolNames: ["write"],
+			taskDepth: 1,
+			parentAgentId: "Main",
+			parentTaskPrefix: "Worker",
+			agentRegistry: new AgentRegistry(),
+			bindProcessState: false,
+		});
+		await expect(
+			child.getToolByName("write")!.execute("deny-parent", {
+				path: `stash://${saved.id}`,
+				content: '{"action":"take"}',
+			}),
+		).rejects.toThrow("not found");
+		expect(toolText(await reader.execute("passive-read", { path: `stash://${saved.id}:raw` }))).toContain(
+			"second line",
+		);
+		expect(store.list()).toHaveLength(2);
+		const taken = toolText(
+			await writer.execute("explicit-take", { path: `stash://${saved.id}`, content: '{"action":"take"}' }),
+		);
+		expect(taken).toContain("full synthetic draft\nsecond line");
+		expect(taken).toContain('"ref":"BATCH123"');
+		expect(taken).toContain('"mimeType":"image/png"');
+		expect(taken).not.toContain("Tk8tQllURVM=");
+		expect(store.list()).toEqual([removed]);
+		await expect(reader.execute("taken-read", { path: `stash://${saved.id}` })).rejects.toThrow("not found");
+		const result = toolText(
+			await writer.execute("explicit-remove", { path: `stash://${removed.id}`, content: '{"action":"remove"}' }),
+		);
+		expect(result).not.toContain("do-not-return-remove-content");
+		expect(store.list()).toEqual([]);
+	});
+
+	it("rejects whole missing or duplicate batches and serializes concurrent takes", async () => {
+		const manager = SessionManager.inMemory();
+		const store = new DraftStash(manager);
+		const a = await store.save(savedDraftContent(["A"]));
+		const b = await store.save(savedDraftContent(["B"]));
+		const session = caller(manager);
+		const writer = new WriteTool(session);
+		for (const ids of [
+			[a.id, "00000000-0000-0000-0000-000000000000"],
+			[a.id, a.id],
+		]) {
+			await expect(
+				writer.execute("invalid-batch", { path: "stash://", content: JSON.stringify({ action: "take", ids }) }),
+			).rejects.toThrow();
+			expect(store.list()).toEqual([b, a]);
+		}
+		const results = await Promise.allSettled(
+			[1, 2].map(n =>
+				writer.execute(`race-${n}`, {
+					path: "stash://",
+					content: JSON.stringify({ action: "take", ids: [a.id, b.id] }),
+				}),
+			),
+		);
+		expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+		expect(results.filter(result => result.status === "rejected")).toHaveLength(1);
+		expect(store.list()).toEqual([]);
+	});
+
+	it("rechecks caller identity inside the lock and denies advisor and missing mutation access", async () => {
+		const manager = SessionManager.inMemory();
+		const store = new DraftStash(manager);
+		const saved = await store.save(savedDraftContent(["keep private"]));
+		const session = caller(manager);
+		const target = `stash://${saved.id}`;
+		const action = '{"action":"take"}';
+		const advisor = { ...session, getSessionId: () => "advisor" };
+		await expect(new WriteTool(advisor).execute("advisor", { path: target, content: action })).rejects.toThrow(
+			"Stash unavailable",
+		);
+		const unavailable = { ...session, mutateSavedDrafts: undefined };
+		await expect(new WriteTool(unavailable).execute("missing", { path: target, content: action })).rejects.toThrow(
+			"Stash unavailable",
+		);
+		session.mutateSavedDrafts = (_id, ids, validate) => {
+			session.getSessionId = () => "changed";
+			return store.removeMany(ids, validate);
+		};
+		await expect(new WriteTool(session).execute("changed", { path: target, content: action })).rejects.toThrow(
+			"Stash unavailable",
+		);
+		expect(store.list()).toEqual([saved]);
+	});
+	it("rolls back every batch removal if publishing fails", async () => {
+		kit = new LeanSessionKit("@stash-mutate-failure-");
+		class FailingStorage extends MemorySessionStorage {
+			failNext = false;
+			override async writeTextAtomic(
+				file: string,
+				content: string,
+				options?: WriteTextAtomicOptions,
+			): Promise<void> {
+				if (this.failNext) {
+					this.failNext = false;
+					throw new Error("synthetic publication failure");
+				}
+				await super.writeTextAtomic(file, content, options);
+			}
+		}
+		const storage = new FailingStorage();
+		const manager = SessionManager.create(kit.dir.path(), kit.dir.join("sessions"), storage);
+		await manager.ensureOnDisk();
+		try {
+			const store = new DraftStash(manager);
+			const a = await store.save(savedDraftContent(["first durable"]));
+			const b = await store.save(savedDraftContent(["second durable"]));
+			storage.failNext = true;
+			await expect(
+				new WriteTool(caller(manager)).execute("failed-take", {
+					path: "stash://",
+					content: JSON.stringify({ action: "take", ids: [a.id, b.id] }),
+				}),
+			).rejects.toThrow("synthetic publication failure");
+			expect(store.list()).toEqual([b, a]);
+			const reopened = await SessionManager.open(manager.getSessionFile()!, undefined, storage, {
+				suppressBreadcrumb: true,
+			});
+			try {
+				expect(new DraftStash(reopened).list()).toEqual([b, a]);
+			} finally {
+				await reopened.close();
+			}
+		} finally {
+			await manager.close();
+		}
 	});
 });

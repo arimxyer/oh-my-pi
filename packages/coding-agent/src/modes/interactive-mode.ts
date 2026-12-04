@@ -2036,6 +2036,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#eventBusUnsubscribers.push(() => this.#tangents.dispose());
 		this.#frame.sidebar.source.set({
 			session: this.statusLine.identity,
+			facts: this.statusLine.facts,
+			statusSettings: this.statusLine.settings,
 			preset: () => findActiveModelPreset(this.settings) ?? "custom",
 			agents: () => {
 				const root = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionFile();
@@ -2067,6 +2069,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			toggleSidebar: () => this.toggleSidebar(),
 			focusSidebar: () => this.focusSidebar(),
 		});
+		this.statusLine.setModes({ sessionDetailsInSidebar: this.#frame.sidebar.sessionDetailsVisible });
 		this.#eventBusUnsubscribers.push(followSidebar(this.#frame.sidebar));
 		let portsOwner = this.statusLine.identity();
 		this.#effect(() => {
