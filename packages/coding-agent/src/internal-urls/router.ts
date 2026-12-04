@@ -36,6 +36,7 @@ import { SecurityProtocolHandler } from "./security-protocol";
 import { SessionProtocolHandler } from "./session-protocol";
 import { SkillProtocolHandler } from "./skill-protocol";
 import { SshProtocolHandler } from "./ssh-protocol";
+import { StashProtocolHandler } from "./stash-protocol";
 import type {
 	InternalResource,
 	InternalUrl,
@@ -113,6 +114,7 @@ export class InternalUrlRouter {
 		this.register(new AgentProtocolHandler());
 		this.register(new HistoryProtocolHandler());
 		this.register(new SessionProtocolHandler());
+		this.register(new StashProtocolHandler());
 		this.register(new LocalProtocolHandler());
 		this.register(new ProcProtocolHandler());
 		this.register(new CfgProtocolHandler());
