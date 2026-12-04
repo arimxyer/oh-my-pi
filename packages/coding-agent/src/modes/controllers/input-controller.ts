@@ -48,6 +48,7 @@ import {
 } from "../../session/agent-session-handle";
 import type { DequeuedMessage, PromptFollowUp, RestoredQueuedMessage } from "../../session/agent-session-types";
 import { USER_INTERRUPT_LABEL } from "../../session/messages";
+import { DraftStash } from "../../session/draft-stash";
 import { cfgHideThinkingBlock } from "../../session/settings";
 import {
 	executeBuiltinSlashCommand,
@@ -4352,6 +4353,16 @@ export class InputController {
 					sessionId: manager.getSessionId(),
 					sessionFile: manager.getSessionFile(),
 					activeRepoRoot,
+					getSavedDrafts: callerSessionId => {
+						const owner = this.ctx.sessionManager;
+						if (
+							this.ctx.collabGuest ||
+							this.ctx.viewSession !== this.ctx.session ||
+							callerSessionId !== owner.getSessionId()
+						)
+							return undefined;
+						return new DraftStash(owner).list();
+					},
 				};
 			},
 			keybindings: this.ctx.keybindings,
