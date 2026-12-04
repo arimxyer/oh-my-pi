@@ -146,9 +146,9 @@ it("does not record a late advisor turn into a /btw branch", async () => {
 	const { session } = await btwSession();
 	session.settings.setModelRole("advisor", "anthropic/claude-sonnet-4-5");
 	session.toggleAdvisorEnabled();
-	const createBranchedSession = session.sessionManager.createBranchedSession.bind(session.sessionManager);
-	vi.spyOn(session.sessionManager, "createBranchedSession").mockImplementation(parentId => {
-		const result = createBranchedSession(parentId);
+	const createUserBranchedSession = session.sessionManager.createUserBranchedSession.bind(session.sessionManager);
+	vi.spyOn(session.sessionManager, "createUserBranchedSession").mockImplementation(async (parentId, options) => {
+		const result = await createUserBranchedSession(parentId, options);
 		const lateMessage = btwAssistant();
 		lateMessage.usage.cost.total = 9;
 		session.getAdvisorAgent()!.emitExternalEvent({ type: "message_end", message: lateMessage });

@@ -1,5 +1,6 @@
 import { type Accessor, computed, signal } from "@oh-my-pi/pi-tui";
-import type { ProjectPortsResult } from "../../exec/project-ports";
+import type { ProjectListener, ProjectPortsResult } from "../../exec/project-ports";
+import type { UnitSnapshot } from "../../daemon/protocol";
 import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
 import type { SessionIdentity, StatusFacts, StatusLineSettings } from "../status/facts";
@@ -31,10 +32,13 @@ export interface SidebarSource {
 	agentFailed(id: string): boolean;
 	readonly jobs: Accessor<JobsPanelSnapshot | undefined>;
 	openJobs(id?: string): void;
+	openService(unit: UnitSnapshot): void;
 	/** Undefined outside the local main session; never project its drafts into another session's view. */
 	readonly stash: Accessor<SidebarStash | undefined>;
 	openStash(sessionId: string, id?: string): void;
 	openPorts(): void;
+	/** Choose an explicit action for one observed TCP endpoint; never assume its application protocol. */
+	openPort(listener: ProjectListener): void;
 	openAgents(): void;
 	focusAgent(id: string): void;
 	openSession(): void;
@@ -58,6 +62,8 @@ export class SidebarModel {
 	);
 	readonly ports = signal<ProjectPortsResult | undefined>(undefined);
 	readonly portsPending = signal(false);
+	readonly services = signal<readonly UnitSnapshot[]>([]);
+	readonly servicesError = signal<string | undefined>(undefined);
 	readonly offset = signal(0);
 	readonly selectedSection = signal<SidebarSection>("todo");
 	readonly geometry = { maxOffset: 0, rows: 1 };
@@ -73,6 +79,15 @@ export class SidebarModel {
 		const current = Math.min(this.geometry.maxOffset, this.offset.peek());
 		this.offset.set(Math.max(0, Math.min(this.geometry.maxOffset, current + amount)));
 	}
+}
+
+/** Process work belongs in Jobs; task-agent identity and lifecycle belong in Subagents. */
+export function sidebarJobs(snapshot: JobsPanelSnapshot): JobsPanelSnapshot {
+	return {
+		running: snapshot.running.filter(job => job.type !== "task"),
+		recent: snapshot.recent.filter(job => job.type !== "task").slice(0, 10),
+		rootId: snapshot.rootId,
+	};
 }
 
 /** Finished agents the sidebar lists beside the active and viewed ones; the hub keeps the full history. */

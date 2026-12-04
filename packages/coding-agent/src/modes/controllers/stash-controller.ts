@@ -113,6 +113,25 @@ export class StashController {
 		});
 	}
 
+	/** Preserve occupied input before a selected transcript prompt replaces it. */
+	async preserveInput(): Promise<void> {
+		if (this.#busy || this.ctx.collabGuest || this.ctx.viewSession !== this.ctx.session) {
+			throw new Error("Cannot replace input while its saved drafts are unavailable.");
+		}
+		const manager = this.ctx.sessionManager;
+		const stash = new DraftStash(manager);
+		await this.ctx.composer.whenAttached();
+		const composer = this.ctx.composer;
+		const revision = composer.draftRevision();
+		const content = this.#capture();
+		if (!draftHasContent(content)) return;
+		await stash.save(content);
+		this.#revision.update(value => value + 1);
+		if (!stash.isCurrent() || this.ctx.sessionManager !== manager || composer.draftRevision() !== revision) {
+			throw new Error("Input changed during rewind. Your input and saved copies were kept.");
+		}
+	}
+
 	/** The submitted command is detached; failed saves return it without overwriting later typing. */
 	async command(args: string, input: StashInput = {}): Promise<void> {
 		const source = input.richText ?? [`/stash${args ? ` ${args}` : ""}`];

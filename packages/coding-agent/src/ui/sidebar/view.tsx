@@ -6,10 +6,11 @@ import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { formatDuration } from "@oh-my-pi/pi-utils";
 import { matchesSelectCancel, selectKeyId } from "../../config/keybindings/matchers";
 import { getKeybindings } from "../../config/keybindings/keybindings";
+import { collapseCommand, TERMINAL_STATES } from "../../cli/ps-model";
+import { projectListenerAddress } from "../../exec/project-ports";
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
 import {
 	buildAgentTree,
-	buildJobTree,
 	jobTreeGuide,
 	jobTreeRails,
 	type JobTreePlace,
@@ -23,7 +24,7 @@ import { TodoHud, type TodoHudModel } from "../dock/todo";
 import { actionHintSpans, actionKey, keyHintSpans } from "../keys/hints";
 import { STATUS_COLOR, STATUS_SYMBOL } from "../overlays/pickers/agent-hub-model";
 import { effectiveStatusSettings, segmentView } from "../status/segments";
-import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection, sidebarAgents } from "./model";
+import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection, sidebarAgents, sidebarJobs } from "./model";
 import "./painter";
 
 export function sidebarText(text: string): string {
@@ -59,7 +60,8 @@ export function Sidebar(props: SidebarProps): JSXNode {
 	);
 	const jobs = computed(() => {
 		model.revision();
-		return model.source()?.jobs();
+		const snapshot = model.source()?.jobs();
+		return model.source() ? sidebarJobs(snapshot ?? { running: [], recent: [] }) : undefined;
 	});
 	const stash = computed(() => {
 		model.revision();
@@ -71,6 +73,15 @@ export function Sidebar(props: SidebarProps): JSXNode {
 	const openStash = (): void => {
 		const current = stash();
 		if (current) model.source.peek()?.openStash(current.sessionId);
+	};
+	const openJobs = (): void => {
+		model.source.peek()?.openJobs();
+	};
+	const openPort = (index: number): void => {
+		const ports = model.ports.peek();
+		if (ports?.status !== "ok" && ports?.status !== "partial") return;
+		const listener = ports.listeners[index];
+		if (listener) model.source.peek()?.openPort(listener);
 	};
 	const selectedSection = computed(() =>
 		model.selectedSection() === "todo" && !props.todo.window() ? "agents" : model.selectedSection(),
@@ -273,7 +284,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 			...bindings.keysFor("tui.select.pageUp").slice(0, 1),
 			...bindings.keysFor("tui.select.pageDown").slice(0, 1),
 		];
-		const spans = selectKeyId("tab", bindings) === "tab" ? keyHintSpans("tab", "section") : [];
+		const spans =
+			selectKeyId("tab", bindings) === "tab" && selectKeyId("shift+tab", bindings) === "shift+tab"
+				? keyHintSpans(["tab", "shift+tab"], "section")
+				: [];
 		if (actionKey("tui.select.confirm")) {
 			if (spans.length) spans.push({ t: " · ", s: "muted" });
 			spans.push(...actionHintSpans("tui.select.confirm", "fold"));
@@ -334,6 +348,14 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					openStash();
 					return true;
 				}
+				if (selectedSection() === "jobs" && id === "v") {
+					openJobs();
+					return true;
+				}
+				if (selectedSection() === "ports" && (id === "1" || id === "2" || id === "3")) {
+					openPort(Number(id) - 1);
+					return true;
+				}
 				if (selectedSection() === "ports" && id === "v") {
 					model.source.peek()?.openPorts();
 					return true;
@@ -345,12 +367,12 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					model.scroll((id === "pageUp" ? -1 : 1) * Math.max(1, model.geometry.rows - 1));
 				else if (id === "home") model.offset.set(0);
 				else if (id === "end") model.offset.set(model.geometry.maxOffset);
-				else if (id === "tab") {
+				else if (id === "tab" || id === "shift+tab") {
 					const sections = props.todo.window()
 						? SIDEBAR_SECTIONS
 						: SIDEBAR_SECTIONS.filter(section => section !== "todo");
 					const at = sections.indexOf(selectedSection());
-					model.selectedSection.set(sections[(at + 1) % sections.length]!);
+					model.selectedSection.set(sections[(at + (id === "tab" ? 1 : -1) + sections.length) % sections.length]!);
 				} else if (id === "enter" || id === "left" || id === "right") toggleSection(selectedSection());
 				else return false;
 				return true;
@@ -364,10 +386,15 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					model.selectedSection.set(section);
 					toggleSection(section);
 				} else if (act === "agents") source?.openAgents();
+				else if (act === "jobs") openJobs();
 				else if (act.startsWith("job:")) source?.openJobs(act.slice(4));
 				else if (act.startsWith("agent:")) source?.focusAgent(act.slice(6));
-				else if (act === "session") source?.openSession();
+				else if (act.startsWith("service:")) {
+					const unit = model.services.peek().find(service => service.id === act.slice(8));
+					if (unit) source?.openService(unit);
+				} else if (act === "session") source?.openSession();
 				else if (act === "ports") source?.openPorts();
+				else if (act.startsWith("port:")) openPort(Number(act.slice(5)));
 				else if (act.startsWith("stash:")) {
 					const [owner, id] = act.slice(6).split("/");
 					if (owner) source?.openStash(owner, id || undefined);
@@ -464,34 +491,28 @@ export function Sidebar(props: SidebarProps): JSXNode {
 						() => {
 							const snapshot = jobs();
 							if (!snapshot) return undefined;
-							if (snapshot.running.length) return `${snapshot.running.length} running`;
-							return snapshot.recent.length ? undefined : "none";
+							const running =
+								snapshot.running.length + model.services().filter(unit => !TERMINAL_STATES[unit.state]).length;
+							if (running) return `${running} running`;
+							return snapshot.recent.length || model.services().length ? undefined : "none";
 						},
 						() => {
 							const snapshot = jobs();
 							if (!snapshot) return line([{ t: "Jobs unavailable", s: "muted" }]);
 							const all = [...snapshot.running, ...snapshot.recent];
-							if (!all.length) return undefined;
+							const services = model.services();
 							const symbols = currentTheme().symbols;
 							const sep = symbols.symbol("sep.dot");
-							let rootContinues = false;
 							return (
 								<col>
-									{buildJobTree(all, snapshot.agents ?? [], snapshot.rootId).map(place => {
-										if (place.depth === 0) rootContinues = !place.last;
-										// The section is the root: lift every existing level without changing ownership.
+									{all.map((job, index) => {
 										const row: JobTreePlace = {
-											...place,
-											depth: place.depth + 1,
-											rails: place.depth === 0 ? [] : [rootContinues, ...place.rails],
+											depth: 1,
+											rails: [],
+											last: index === all.length - 1 && services.length === 0,
+											parent: false,
 										};
 										const guide = { t: jobTreeGuide(row, symbols), s: "dim" };
-										if (place.kind === "agent")
-											return line([guide, { t: sidebarText(place.agent.id) }], `agent:${place.agent.id}`, {
-												lead: 1,
-												hang: [{ t: treeHang(row, ""), s: "dim" }],
-											});
-										const job = place.job;
 										const [glyph, tone] = JOB_STATUS[job.status];
 										const elapsed = formatDuration(Math.max(0, (job.endTime ?? Date.now()) - job.startTime));
 										return line(
@@ -503,11 +524,40 @@ export function Sidebar(props: SidebarProps): JSXNode {
 													s: job.status === "running" ? undefined : "muted",
 												},
 												{ t: `${sep}${elapsed}`, s: "dim" },
+												...(job.ownerId && job.ownerId !== snapshot.rootId
+													? [{ t: `${sep}${sidebarText(formatTaskId(job.ownerId))}`, s: "dim" }]
+													: []),
 											],
 											`job:${job.id}`,
 											{ lead: 2, hang: [{ t: treeHang(row, `${symbols.symbol(glyph)} `), s: "dim" }] },
 										);
 									})}
+									{services.map((unit, index) => {
+										const row: JobTreePlace = {
+											depth: 1,
+											rails: [],
+											last: index === services.length - 1,
+											parent: false,
+										};
+										const [glyph, tone] = SERVICE_STATUS[unit.state];
+										return line(
+											[
+												{ t: jobTreeGuide(row, symbols), s: "dim" },
+												{ t: `${symbols.symbol(glyph)} `, s: tone },
+												{ t: sidebarText(unit.key) },
+												{ t: `${sep}${unit.state}`, s: tone },
+												{
+													t: `${sep}${formatDuration(Math.max(0, (unit.exitedAt ?? Date.now()) - unit.startedAt))}`,
+													s: "dim",
+												},
+											],
+											`service:${unit.id}`,
+											{ lead: 2, hang: [{ t: treeHang(row, `${symbols.symbol(glyph)} `), s: "dim" }] },
+										);
+									})}
+									{model.servicesError() &&
+										line([{ t: `Services unavailable: ${sidebarText(model.servicesError()!)}`, s: "muted" }])}
+									{line([{ t: "View details ", s: "muted" }, ...keyHintSpans("v", "open")], "jobs")}
 								</col>
 							);
 						},
@@ -575,15 +625,20 @@ export function Sidebar(props: SidebarProps): JSXNode {
 								<col>
 									{ports &&
 										(ports.status === "ok" || ports.status === "partial") &&
-										ports.listeners.slice(0, 3).map(port =>
+										ports.listeners.slice(0, 3).map((port, index) =>
 											line(
 												[
+													...keyHintSpans(String(index + 1), ""),
+													{ t: projectListenerAddress(port) },
 													{
-														t: `${port.family === "ipv6" ? `[${port.address}]` : port.address}:${port.port}`,
+														t: `${currentTheme().symbols.symbol("sep.dot")}${truncateToWidth(sidebarText(port.serviceName ?? collapseCommand(port.command)), 64)}`,
 														s: "muted",
 													},
 												],
-												"ports",
+												`port:${index}`,
+												{
+													title: "Copy address or choose HTTP/HTTPS. TCP discovery does not identify the protocol.",
+												},
 											),
 										)}
 									{line([{ t: "View details ", s: "muted" }, ...keyHintSpans("v", "open")], "ports", {
@@ -650,6 +705,18 @@ const JOB_STATUS: Readonly<Record<"running" | "completed" | "failed" | "cancelle
 	completed: ["status.success", "success"],
 	failed: ["status.error", "error"],
 	cancelled: ["status.aborted", "muted"],
+};
+
+const SERVICE_STATUS: Readonly<
+	Record<"starting" | "running" | "ready" | "restarting" | "stopping" | "exited" | "failed", readonly [string, string]>
+> = {
+	starting: ["status.running", "muted"],
+	running: ["status.running", "accent"],
+	ready: ["status.success", "success"],
+	restarting: ["status.running", "muted"],
+	stopping: ["status.running", "muted"],
+	exited: ["status.success", "dim"],
+	failed: ["status.error", "error"],
 };
 
 const NATIVE_SCROLL_KEYS: Readonly<Record<string, ScrollRequest["by"]>> = {

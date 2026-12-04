@@ -16,6 +16,7 @@ describe("the jobs sheet over a live fullscreen session", () => {
 	function serveJobs(): { running: AsyncJobSnapshotItem[]; cancelled: string[] } {
 		const running: AsyncJobSnapshotItem[] = [
 			{ id: "bash-1", type: "bash", status: "running", label: "FIRST JOB", startTime: Date.now() },
+			{ id: "task-1", type: "task", status: "running", label: "TASK AGENT", startTime: Date.now() },
 		];
 		const cancelled: string[] = [];
 		vi.spyOn(h.session, "getAsyncJobTree").mockImplementation(() => ({
@@ -57,6 +58,7 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		// The sidebar's job row opens the sheet on that job.
 		h.term.mouse({ x: lane + 4, y: rowOf(h.term.screen(), "FIRST JOB") });
 		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+		expect(h.term.screen().join("\n")).not.toContain("TASK AGENT");
 		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
 
 		// The box ends immediately above the lower dock; the live conversation stays above it,
@@ -105,7 +107,7 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		// The modal layer holds the pointer: the sidebar's focus hint below the box cannot take the keys.
 		({ screen } = sheet());
 		const focused = h.mode.shell.focused();
-		const hint = screen.findIndex(row => row.slice(lane).includes("Alt+S focus"));
+		const hint = screen.findIndex(row => row.slice(lane).includes("Alt+S"));
 		h.term.mouse({ x: lane + screen[hint]!.slice(lane).indexOf("Alt+S") + 1, y: hint });
 		await h.term.settle();
 		expect(h.mode.shell.focused()).toBe(focused);
@@ -118,11 +120,13 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		await h.term.waitFor(() => jobs.cancelled.length === 1);
 		expect(jobs.cancelled).toEqual(["bash-1"]);
 
-		// Escape closes it: the composer has the keys and the draft back.
+		// Closing a detail returns to the clicked sidebar; the conversation click returns input scope.
 		h.term.press("escape");
 		await h.term.waitFor(next => !shows(next, "Background jobs"));
 		expect(h.mode.shell.overlays.open()).toBe(false);
-		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+		expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
+		h.term.mouse({ x: 5, y: rowOf(h.term.screen(), "STREAM 1") });
+		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
 		h.term.type(" more");
 		await h.term.waitFor(() => h.mode.composer.text() === "keep draft more");
 	});
@@ -137,7 +141,7 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		expect(h.mode.shell.focused()).toBe(sidebar.node);
 
 		h.mode.showJobsSheet("bash-1");
-		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+		await h.term.waitFor(screen => shows(screen, "Background jobs · 2 running"));
 		const screen = h.term.screen();
 		const bottom = screen.findIndex(row => row.startsWith("╰"));
 		const top = rowOf(screen, "Background jobs");
@@ -171,7 +175,7 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		const tallDockRows = h.mode.shell.rowsBelow("report")!;
 
 		h.mode.showJobsSheet("bash-1");
-		await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+		await h.term.waitFor(screen => shows(screen, "Background jobs · 2 running"));
 		const screen = h.term.screen();
 		const top = rowOf(screen, "Background jobs");
 		const bottom = screen.findIndex((row, i) => i > top && row.startsWith("╰"));

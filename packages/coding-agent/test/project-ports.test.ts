@@ -3,14 +3,21 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as daemon from "../src/daemon/client";
-import type { DaemonUnitEvent, UnitSnapshot } from "../src/daemon/protocol";
-import { scanProjectPorts, watchProjectServices } from "@oh-my-pi/pi-coding-agent/exec/project-ports";
+import type { DaemonClient, DaemonUnitEvent, UnitSnapshot } from "../src/daemon/protocol";
+import {
+	projectListenerAddress,
+	projectListenerBrowserUrl,
+	scanProjectPorts,
+	watchProjectServices,
+	type ProjectListener,
+} from "@oh-my-pi/pi-coding-agent/exec/project-ports";
 
 afterEach(() => vi.restoreAllMocks());
 
 it("refreshes only for this project's managed service lifecycle, not output or lease changes", async () => {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-ports-watch-"));
 	let event: ((event: DaemonUnitEvent) => void) | undefined;
+	vi.spyOn(daemon, "probeDaemon").mockResolvedValue(undefined);
 	const unwatch = vi.fn();
 	vi.spyOn(daemon, "onDaemonUnit").mockImplementation(sink => {
 		event = sink;
@@ -66,6 +73,28 @@ it("reports an unavailable project instead of an empty successful scan", async (
 	}
 });
 
+it.each([
+	["127.0.0.1", "ipv4", "loopback", "127.0.0.1:5432"],
+	["0.0.0.0", "ipv4", "wildcard", "127.0.0.1:5432"],
+	["::", "ipv6", "wildcard", "[::1]:5432"],
+	["::1", "ipv6", "loopback", "[::1]:5432"],
+	["192.0.2.1", "ipv4", "interface", "192.0.2.1:5432"],
+] as const)("keeps bind %s distinct from the explicit browser protocol", (address, family, exposure, endpoint) => {
+	const listener: ProjectListener = {
+		address,
+		family,
+		exposure,
+		port: 5432,
+		pid: 1,
+		startedAt: 1,
+		command: "database-server",
+		attribution: "cwd",
+	};
+	expect(projectListenerAddress(listener)).toBe(`${family === "ipv6" ? `[${address}]` : address}:5432`);
+	expect(projectListenerBrowserUrl(listener, "http")).toBe(`http://${endpoint}`);
+	expect(projectListenerBrowserUrl(listener, "https")).toBe(`https://${endpoint}`);
+});
+
 it.skipIf(process.platform !== "linux")(
 	"finds untagged IPv4/IPv6 listeners with canonical scope and shared observations",
 	async () => {
@@ -115,6 +144,28 @@ it.skipIf(process.platform !== "linux")(
 					}
 				}),
 			);
+			const unit: UnitSnapshot = {
+				id: "service",
+				kind: "proc",
+				scope: { kind: "project", dir: project },
+				key: "preview-service",
+				label: "bun run dev",
+				generation: "one",
+				state: "ready",
+				pids: [children[0]!.pid],
+				createdAt: 1,
+				startedAt: 1,
+				restartCount: 0,
+				outputBytes: 0,
+				leases: 1,
+				policy: { hold: "leases", idleMs: 0, onIdle: "stop", restart: "no", survive: "exec" },
+				supervised: true,
+			};
+			const request = vi.fn().mockResolvedValue({
+				units: [unit, { ...unit, scope: { kind: "project", dir: sibling }, pids: [children[1]!.pid] }],
+			});
+			const close = vi.fn();
+			vi.spyOn(daemon, "probeDaemon").mockResolvedValue({ request, close } as unknown as DaemonClient);
 			const [result, concurrent] = await Promise.all([scanProjectPorts(project), scanProjectPorts(alias)]);
 			if (result.status === "unavailable" || result.status === "unsupported") throw new Error(result.reason);
 			expect(concurrent).toBe(result);
@@ -133,12 +184,19 @@ it.skipIf(process.platform !== "linux")(
 			}
 			expect(result.listeners.some(item => item.pid === children[4]!.pid || item.pid === process.pid)).toBe(false);
 			expect(result.limitations.some(item => item.includes("namespace"))).toBe(true);
+			expect(result.listeners.find(item => item.pid === children[0]!.pid)?.serviceName).toBe("preview-service");
+			expect(result.listeners.find(item => item.pid === children[1]!.pid)?.serviceName).toBeUndefined();
+			expect(close).toHaveBeenCalledTimes(1);
+			request.mockRejectedValueOnce(new Error("Board metadata unavailable"));
 			children[0]!.kill();
 			await children[0]!.exited;
 			const refreshed = await scanProjectPorts(project);
 			if (refreshed.status === "unavailable" || refreshed.status === "unsupported")
 				throw new Error(refreshed.reason);
 			expect(refreshed.listeners.some(item => item.pid === children[0]!.pid)).toBe(false);
+			expect(refreshed.listeners.some(item => item.pid === children[1]!.pid)).toBe(true);
+			expect(refreshed.listeners.every(item => item.serviceName === undefined)).toBe(true);
+			expect(close).toHaveBeenCalledTimes(2);
 		} finally {
 			for (const child of children) child.kill();
 			await Promise.all(children.map(child => child.exited));

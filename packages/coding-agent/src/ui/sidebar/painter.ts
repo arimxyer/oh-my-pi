@@ -83,8 +83,13 @@ defineRolePainter("col", "omp.sidebar", (node, cx): Block => {
 });
 
 defineRoleWidget("col", "omp.sidebar", {
-	mouse(_node, mouse, _at, cx) {
+	mouse(_node, mouse, _at, cx, hit) {
 		if (mouse.action !== "press") return false;
+		if (mouse.button === "left") {
+			if (hit.act !== "close" && hit.act !== "toggle-sidebar" && hit.act !== "focus-sidebar")
+				cx.emit({ type: "action", key: cx.keypath, act: "focus-sidebar", mods: mouse.mods });
+			return !hit.act;
+		}
 		const act = mouse.button === "wheel-up" ? "scroll-up" : mouse.button === "wheel-down" ? "scroll-down" : undefined;
 		if (!act) return false;
 		cx.emit({ type: "action", key: cx.keypath, act, mods: mouse.mods });
