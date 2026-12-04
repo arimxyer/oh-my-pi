@@ -939,6 +939,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Band composer hides `session_name` in the status band, so the title docks onto the working row. */
 	#workingTitleTrailer(): string | undefined {
 		if (cfgComposerShape.get(settings) !== "band") return undefined;
+		if (this.statusLine.facts().sessionDetailsInSidebar) return undefined;
 		const name = this.sessionManager.getSessionName();
 		if (!name) return undefined;
 		const theme = currentTheme();

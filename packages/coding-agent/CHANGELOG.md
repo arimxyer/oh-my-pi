@@ -213,6 +213,7 @@
 
 ### Fixed
 
+- Hide the duplicate status-line session title while it is shown in the expanded Session sidebar.
 - Finished thinking stops showing live group markers, hidden-thinking pulses and token rates as soon as its block ends.
 - Ports scans when opened or requested with `/ports`, and after project managed-service lifecycle changes while open, instead of polling. Its compact sidebar summary opens read-only details with `v` or a click; snapshot ages use grouped relative labels instead of a ticking timer.
 - Keep both Ports popup paths brief, including `/ports`, with a scope summary and partial-scan warning; `/ports details` includes full scan notes.
