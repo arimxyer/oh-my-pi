@@ -77,6 +77,7 @@
 - Sidebar Jobs lists command and service work separately from Subagents.
 - Sidebar ports show available service labels and open listener addresses.
 - Settings identify sidebar startup visibility separately from the Alt+S focus shortcut.
+- Sidebar Jobs groups finished commands and services into a compact count while keeping active work, failures, and full details accessible.
 
 ### Fixed
 
