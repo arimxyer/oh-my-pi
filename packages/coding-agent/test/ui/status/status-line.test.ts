@@ -22,7 +22,7 @@ import { corpusStatusFacts } from "./fixture";
 const HOOK_A = "hook \x1b[31mred\x1b[0m\twith tab and a long long long long long long text";
 const HOOK_B = "second 日本語";
 
-test("moves only path and cost to the expanded persistent sidebar and restores their fallback", () => {
+test("moves path, cost, and title to the expanded persistent sidebar and restores their fallback", () => {
 	const facts = corpusStatusFacts();
 	const settings: StatusLineSettings = {
 		preset: "custom",
@@ -30,10 +30,7 @@ test("moves only path and cost to the expanded persistent sidebar and restores t
 		rightSegments: ["cost", "session_name"],
 	};
 	expect(statusSegs(settings, facts).map(seg => seg.key)).toEqual(["path", "model", "cost", "session_name"]);
-	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
-		"model",
-		"session_name",
-	]);
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual(["model"]);
 	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: false }).map(seg => seg.key)).toEqual([
 		"path",
 		"model",
