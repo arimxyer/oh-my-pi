@@ -1354,6 +1354,7 @@ export async function createSessionManager(
 			return await SessionManager.forkFrom(match?.session.path ?? forkSource, cwd, sessionDir, undefined, {
 				trigger: "fork",
 				repairInterruptedTail: true,
+				inheritDrafts: true,
 				sessionId,
 			});
 		} catch (err) {

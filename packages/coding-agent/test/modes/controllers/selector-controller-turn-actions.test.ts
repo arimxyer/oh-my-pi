@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
 import type { InteractiveModeContext, ShowStatusOptions } from "@oh-my-pi/pi-coding-agent/modes/types";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
@@ -21,7 +23,7 @@ const answer = (timestamp: number) =>
 const REWIND = { summarize: false, customInstructions: undefined, allowAskReopen: true, requireIdle: true };
 
 /** u1 (t=10) → a1 (t=11) → u2 (t=20) → a2 (t=21), the leaf at a2. */
-function harness(draft = "") {
+function harness(draft = "", cursor = draft.length) {
 	const branch = [
 		entry("u1", null, prompt("first prompt", 10)),
 		entry("a1", "u1", answer(11)),
@@ -29,7 +31,14 @@ function harness(draft = "") {
 		entry("a2", "u2", answer(21)),
 	];
 	const prompts: Record<string, string> = { u1: "first prompt", u2: "second prompt" };
-	const editor = { text: draft, submitted: [] as string[] };
+	const editor = {
+		text: draft,
+		richText: [draft] as readonly RichTextPart[],
+		images: [] as ImageContent[],
+		links: [] as (string | undefined)[],
+		cursor,
+		submitted: [] as string[],
+	};
 	const statuses: [string, ShowStatusOptions | undefined][] = [];
 	const undone = Promise.withResolvers<void>();
 	let leaf = "a2";
@@ -39,6 +48,7 @@ function harness(draft = "") {
 		leaf = id in prompts ? (target.parentId ?? "") : id;
 		return { cancelled: false, editorText: prompts[id] };
 	});
+	const preserveDraft = vi.fn(async () => {});
 	const ctx = {
 		sessionManager: {
 			getBranch: () => branch,
@@ -48,23 +58,44 @@ function harness(draft = "") {
 		session: { navigateTree, isBusyForSnapshot: false, abortForRewind: async () => {} },
 		eventController: { resetTranscriptAnchors: () => {} },
 		statusLine: { refresh: () => {} },
+		preserveDraft,
 		cancelGoalContinuation: () => {},
 		cancelPendingSubmission: () => false,
 		updatePendingMessagesDisplay: () => {},
 		clearTransientSessionUi: () => {},
 		composer: {
 			text: () => editor.text,
-			richText: () => [editor.text],
-			pendingImages: [],
-			pendingImageLinks: [],
-			setRichText: (rich: unknown[]) => {
+			richText: () => editor.richText,
+			cursor: () => editor.cursor,
+			get pendingImages() {
+				return editor.images;
+			},
+			get pendingImageLinks() {
+				return editor.links;
+			},
+			setRichText: (
+				rich: readonly RichTextPart[],
+				images: ImageContent[] = [],
+				links: (string | undefined)[] = [],
+			) => {
+				editor.richText = rich;
+				editor.images = images;
+				editor.links = links;
 				editor.text = rich
 					.flat(Infinity)
 					.filter(part => typeof part === "string")
 					.join("");
+				editor.cursor = editor.text.length;
 			},
-			setDraft: (text: string) => {
+			setDraft: (text: string, images: ImageContent[] = []) => {
 				editor.text = text;
+				editor.richText = [text];
+				editor.images = images;
+				editor.links = [];
+				editor.cursor = text.length;
+			},
+			setCursor: (offset: number) => {
+				editor.cursor = offset;
 			},
 			submit: () => {
 				editor.submitted.push(editor.text);
@@ -80,7 +111,7 @@ function harness(draft = "") {
 		},
 		showError: vi.fn(),
 	} as unknown as InteractiveModeContext;
-	return { controller: new SelectorController(ctx), navigateTree, editor, statuses, undone: undone.promise };
+	return { controller: new SelectorController(ctx), navigateTree, preserveDraft, editor, statuses, undone: undone.promise };
 }
 
 describe("SelectorController turn actions", () => {
@@ -103,12 +134,19 @@ describe("SelectorController turn actions", () => {
 		expect(h.editor).toMatchObject({ text: "half-typed", submitted: [] });
 	});
 
-	it("edits a prompt into the editor in place, and the toast's Undo moves back to the old leaf with the draft", async () => {
-		const h = harness("half-typed");
+	it("edits a prompt in place, preserves the occupied input, and Undo restores its rich draft and caret", async () => {
+		const h = harness("half-typed", 4);
+		const richText = ["half-", "typed"];
+		const images: ImageContent[] = [{ type: "image", mimeType: "image/png", data: "draft-image" }];
+		const links = ["file:///draft.png"];
+		h.editor.richText = richText;
+		h.editor.images = images;
+		h.editor.links = links;
 
 		await h.controller.runTurnAction("edit", { role: "user", at: 10 });
 
 		expect(h.navigateTree).toHaveBeenCalledWith("u1", REWIND);
+		expect(h.preserveDraft).toHaveBeenCalledTimes(1);
 		expect(h.editor).toMatchObject({ text: "first prompt", submitted: [] });
 		const [message, options] = h.statuses.at(-1)!;
 		expect(message).toBe("Rewound 2 turns");
@@ -117,6 +155,6 @@ describe("SelectorController turn actions", () => {
 		options!.action!.run();
 		await h.undone;
 		expect(h.navigateTree).toHaveBeenLastCalledWith("a2", { requireIdle: true });
-		expect(h.editor.text).toBe("half-typed");
+		expect(h.editor).toMatchObject({ text: "half-typed", richText, images, links, cursor: 4 });
 	});
 });

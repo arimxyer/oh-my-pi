@@ -202,6 +202,11 @@ export class AppFrame {
 		return node !== undefined && this.shell.overlays.nodes().at(-1) === node;
 	};
 	#sidebarPreviousFocus: UiNode | null = null;
+	readonly sidebarFocused: Accessor<boolean> = () => {
+		const root = this.sidebarVisible() ? this.#sidebarView?.node : this.#sidebarSheetNode();
+		const focused = this.shell.focused();
+		return !!root && !!focused && (focused === root || within(focused, root));
+	};
 	readonly #shape: Signal<string>;
 	readonly #quiet: Signal<boolean>;
 	/** Tip rolls, latched when the frame is built so the tip stays put for the session. */
@@ -282,17 +287,28 @@ export class AppFrame {
 					todo={this.hud.todo}
 					subagents={this.hud.subagents}
 					rows={() => this.shell.size().rows}
-					focused={() => {
-						const root = this.#sidebarView?.node;
-						const focused = this.shell.focused();
-						return !!root && !!focused && (focused === root || within(focused, root));
-					}}
+					focused={this.sidebarFocused}
 					lane
 					onEscape={() => this.releaseSidebarFocus()}
 				/>
 			),
 			"sidebar",
 		);
+		// Transcript selection and blank rows have no focusable widget. Return the keys before routing
+		// a conversation click, but never dismiss a modal sheet or consume its pointer event.
+		this.shell.interceptInput(event => {
+			if (
+				event.type === "mouse" &&
+				event.mouse.action === "press" &&
+				event.mouse.button === "left" &&
+				this.sidebarVisible() &&
+				!this.shell.overlays.open() &&
+				event.mouse.col >= 0 &&
+				event.mouse.col < this.shell.contentSize().columns
+			)
+				this.releaseSidebarFocus();
+			return false;
+		});
 		this.#mountDock();
 		if (!options.quiet) this.showWelcome();
 	}
@@ -370,11 +386,7 @@ export class AppFrame {
 					todo={this.hud.todo}
 					subagents={this.hud.subagents}
 					rows={() => Math.max(1, this.shell.size().rows - 2)}
-					focused={() => {
-						const root = this.#sidebarSheetNode();
-						const focused = this.shell.focused();
-						return !!root && !!focused && (focused === root || within(focused, root));
-					}}
+					focused={this.sidebarFocused}
 					onEscape={() => this.closeSidebarSheet()}
 				/>
 			),

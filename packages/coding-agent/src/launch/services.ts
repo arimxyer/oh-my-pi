@@ -6,7 +6,7 @@ import { formatDuration } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../tools/tool-errors";
 import { logger, untilAborted } from "@oh-my-pi/pi-utils";
 import { compileNotifyPattern } from "../async/notify";
-import { canonicalProjectDir, DaemonTimeoutError, daemonClient } from "../daemon/client";
+import { canonicalProjectDir, DaemonTimeoutError, daemonClient, probeDaemon } from "../daemon/client";
 import { daemonDir, unitLogDir } from "../daemon/paths";
 import {
 	DAEMON_OUTPUT_PATTERN_FLAGS,
@@ -291,6 +291,38 @@ export async function listRegisteredServicePids(signal: AbortSignal): Promise<nu
 	const client = await untilAborted(signal, daemonClient);
 	const { units } = await client.request({ op: "list", kind: SERVICE_KIND }, signal);
 	return units.flatMap(unit => unit.pids);
+}
+
+/** Read project service snapshots without starting or upgrading the daemon or acquiring a lease. */
+export async function listProjectServices(projectDir: string): Promise<UnitSnapshot[]> {
+	const dir = await canonicalProjectDir(projectDir);
+	const client = await probeDaemon();
+	if (!client) return [];
+	try {
+		const { units } = await client.request(
+			{ op: "list", scope: projectScope(dir), kind: SERVICE_KIND },
+			AbortSignal.timeout(1000),
+		);
+		return units.filter(
+			unit => unit.kind === SERVICE_KIND && unit.scope.kind === "project" && unit.scope.dir === dir,
+		);
+	} finally {
+		client.close();
+	}
+}
+
+/** Bounded read-only output for an already observed service; never start the daemon or alter its leases. */
+export async function readProjectServiceLogs(unit: UnitSnapshot): Promise<DaemonLogs> {
+	const client = await probeDaemon();
+	if (!client) throw new Error("Managed service daemon is unavailable.");
+	try {
+		return await client.request(
+			{ op: "logs", unit: unit.id, lines: 1000, head: false, follow: false, timeoutMs: 1000 },
+			AbortSignal.timeout(1500),
+		);
+	} finally {
+		client.close();
+	}
 }
 
 export async function listServices(session: ToolSession, signal?: AbortSignal): Promise<UnitSnapshot[]> {

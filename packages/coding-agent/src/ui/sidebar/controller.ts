@@ -1,6 +1,8 @@
 import { computed, createRoot, effect, untrack } from "@oh-my-pi/pi-tui";
 import { errorMessage, logger } from "@oh-my-pi/pi-utils";
 import { type ProjectPortsResult, scanProjectPorts, watchProjectServices } from "../../exec/project-ports";
+import type { UnitSnapshot } from "../../daemon/protocol";
+import { listProjectServices } from "../../launch/services";
 import type { SidebarModel } from "./model";
 
 /** Owns only refresh lifetimes and a display snapshot; process discovery stays in the shared service. */
@@ -8,6 +10,7 @@ export function followSidebar(
 	model: SidebarModel,
 	scanPorts: (projectDir: string) => Promise<ProjectPortsResult> = scanProjectPorts,
 	watchServices: (projectDir: string, onChange: () => void) => Promise<() => void> = watchProjectServices,
+	loadServices: (projectDir: string) => Promise<readonly UnitSnapshot[]> = listProjectServices,
 ): () => void {
 	let generation = 0;
 	let unwatchServices: (() => void) | undefined;
@@ -26,7 +29,11 @@ export function followSidebar(
 		effect(() => {
 			projectDir();
 			sessionId();
-			untrack(() => model.ports.set(undefined));
+			untrack(() => {
+				model.ports.set(undefined);
+				model.services.set([]);
+				model.servicesError.set(undefined);
+			});
 		});
 		effect(() => {
 			const active = model.active();
@@ -40,11 +47,12 @@ export function followSidebar(
 				if (!active || !source) return;
 				tickTimer = setInterval(() => model.revision.set(model.revision.peek() + 1), 1000);
 				tickTimer.unref?.();
-				if (!expanded || !project) return;
+				if (!project) return;
 				const own = generation;
 				let scanning = false;
 				let refreshQueued = false;
 				const scan = async (): Promise<void> => {
+					if (!expanded) return;
 					if (own !== generation) return;
 					if (scanning) {
 						refreshQueued = true;
@@ -68,8 +76,37 @@ export function followSidebar(
 						}
 					}
 				};
+				let loadingServices = false;
+				let servicesQueued = false;
+				const refreshServices = async (): Promise<void> => {
+					if (own !== generation) return;
+					if (loadingServices) {
+						servicesQueued = true;
+						return;
+					}
+					loadingServices = true;
+					try {
+						const services = await loadServices(project);
+						if (own === generation) {
+							model.services.set(services);
+							model.servicesError.set(undefined);
+						}
+					} catch (error) {
+						if (own === generation) model.servicesError.set(errorMessage(error));
+					} finally {
+						loadingServices = false;
+						if (own === generation && servicesQueued) {
+							servicesQueued = false;
+							void refreshServices();
+						}
+					}
+				};
+				void refreshServices();
 				void scan();
-				void watchServices(project, () => void scan()).then(
+				void watchServices(project, () => {
+					void scan();
+					void refreshServices();
+				}).then(
 					unwatch => {
 						if (own === generation) unwatchServices = unwatch;
 						else unwatch();

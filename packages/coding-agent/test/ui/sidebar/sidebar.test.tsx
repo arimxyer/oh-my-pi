@@ -7,7 +7,13 @@ import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { getKeybindings, KeybindingsManager, setKeybindings } from "../../../src/config/keybindings/keybindings";
 import { actionKey } from "../../../src/ui/keys/hints";
 import { SubagentHudModel, TodoHudModel } from "../../../src/ui/dock";
-import { SidebarModel, type SidebarSource, type SidebarStash, sidebarAgents } from "../../../src/ui/sidebar/model";
+import {
+	SidebarModel,
+	type SidebarSource,
+	type SidebarStash,
+	sidebarAgents,
+	sidebarJobs,
+} from "../../../src/ui/sidebar/model";
 import { AgentRegistry } from "../../../src/registry/agent-registry";
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../src/registry/agent-hub-types";
 import { Sidebar } from "../../../src/ui/sidebar/view";
@@ -46,7 +52,9 @@ function source(value = signal(facts())): SidebarSource {
 		stash: () => ({ sessionId: value().sessionId ?? "one", total: 0, previews: [] }),
 		openStash() {},
 		openJobs() {},
+		openService() {},
 		openPorts() {},
+		openPort() {},
 		openAgents() {},
 		focusAgent() {},
 		openSession() {},
@@ -115,7 +123,7 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("keeps task-job and agent actions distinct and continues section-root rails across wrapping", () => {
+	test("keeps process jobs and their actions separate from agent identity and task jobs", () => {
 		const model = new SidebarModel();
 		const opened: string[] = [];
 		model.source.set({
@@ -144,7 +152,7 @@ describe("session sidebar", () => {
 				],
 				recent: [],
 			}),
-			openJobs: id => opened.push(`job:${id}`),
+			openJobs: id => opened.push(`job:${id ?? "all"}`),
 		});
 		model.collapsed.set(new Set(["agents", "stash", "ports", "session"]));
 		const subagents = new SubagentHudModel();
@@ -166,9 +174,9 @@ describe("session sidebar", () => {
 		);
 		try {
 			const text = term.screen().join("\n");
-			expect(text).toContain("├─ ⟳ Run Worker");
-			expect(text).not.toContain("├─ Worker");
-			expect(text).toContain("│  └─ ⟳ Build nested");
+			expect(text).toContain("Jobs · 2 running");
+			expect(text).not.toContain("Run Worker");
+			expect(text).toContain("├─ ⟳ Build nested");
 			expect(text).toContain("└─ ⟳ Root command");
 			const continuation = term.screen().findIndex(row => row.includes("continuation"));
 			expect(continuation).toBeGreaterThan(0);
@@ -176,9 +184,65 @@ describe("session sidebar", () => {
 			term.mouse({ row: continuation, col: 12, button: "left", action: "press", mods: [] });
 			term.mouse({ row: continuation, col: 12, button: "left", action: "release", mods: [] });
 			expect(opened).toEqual(["job:child"]);
+			model.selectedSection.set("jobs");
+			term.focus(term.surface.main()[0]!);
+			term.press("v");
+			expect(opened).toEqual(["job:child", "job:all"]);
 		} finally {
 			term.dispose();
 		}
+	});
+
+	test.each([36, 24])("cycles sections backwards through the same visible sections at %i columns", columns => {
+		const model = new SidebarModel();
+		const todo = new TodoHudModel();
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={todo}
+						subagents={new SubagentHudModel()}
+						rows={() => 24}
+						focused={() => true}
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns, rows: 24, theme: loadThemeSync("dark") },
+		);
+		try {
+			term.focus(term.surface.main()[0]!);
+			for (const hasTodo of [false, true]) {
+				todo.phases.set(hasTodo ? [{ name: "Plan", tasks: [{ content: "Work", status: "pending" }] }] : []);
+				const sections = hasTodo
+					? (["todo", "agents", "jobs", "stash", "ports", "session"] as const)
+					: (["agents", "jobs", "stash", "ports", "session"] as const);
+				model.selectedSection.set(sections[0]);
+				for (let index = 0; index < sections.length; index++) {
+					const selected = model.selectedSection();
+					term.press("shift+tab");
+					expect(model.selectedSection()).toBe(sections[(index + sections.length - 1) % sections.length]!);
+					term.press("tab");
+					expect(model.selectedSection()).toBe(selected);
+					term.press("tab");
+				}
+				expect(model.selectedSection()).toBe(sections[0]);
+			}
+		} finally {
+			term.dispose();
+		}
+	});
+
+	test("keeps process history available when recent task runs fill the general job history", () => {
+		const task = { id: "task", type: "task", status: "completed" as const, label: "Agent work", startTime: 1 };
+		const command = { id: "command", type: "bash", status: "completed" as const, label: "Command", startTime: 0 };
+		const snapshot = sidebarJobs({
+			running: [task, command],
+			recent: [...Array.from({ length: 12 }, () => task), command],
+		});
+		expect(snapshot.running).toEqual([command]);
+		expect(snapshot.recent).toEqual([command]);
 	});
 
 	test("bounds safe stash previews, opens menus rather than restoring, and keeps View all keyboard-accessible", () => {
@@ -305,10 +369,11 @@ describe("session sidebar", () => {
 		}
 	});
 
-	test("keeps Ports compact and opens read-only details by click or v even when folded", () => {
+	test("labels Ports from real metadata and opens endpoint actions by click or number, with details on v", () => {
 		const model = new SidebarModel();
 		const openPorts = vi.fn();
-		model.source.set({ ...source(), openPorts });
+		const openPort = vi.fn();
+		model.source.set({ ...source(), openPorts, openPort });
 		model.collapsed.set(new Set(["session", "jobs", "stash"]));
 		model.selectedSection.set("ports");
 		model.ports.set({
@@ -320,6 +385,7 @@ describe("session sidebar", () => {
 					pid: 42,
 					startedAt: 1,
 					command: "server",
+					serviceName: "preview-service",
 					address: "::1",
 					port: 3000,
 					family: "ipv6",
@@ -351,16 +417,21 @@ describe("session sidebar", () => {
 			expect(screen.join("\n")).toContain("[::1]:3000");
 			expect(screen.join("\n")).toContain("Ports · 1 listener");
 			expect(screen.join("\n")).not.toContain("Snapshot");
+			expect(screen.join("\n")).toContain("preview-service");
+			expect(screen.join("\n")).not.toContain("server");
 			expect(screen.join("\n")).not.toContain("PID 42");
 			const row = screen.findIndex(line => line.includes("[::1]:3000"));
 			term.mouse({ row, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
-			expect(openPorts).toHaveBeenCalledTimes(1);
+			expect(openPort).toHaveBeenCalledWith(expect.objectContaining({ port: 3000, address: "::1" }));
+			expect(openPorts).not.toHaveBeenCalled();
+			term.press("1");
+			expect(openPort).toHaveBeenCalledTimes(2);
 			term.press("v");
-			expect(openPorts).toHaveBeenCalledTimes(2);
+			expect(openPorts).toHaveBeenCalledTimes(1);
 			term.press("enter");
 			term.press("v");
-			expect(openPorts).toHaveBeenCalledTimes(3);
+			expect(openPorts).toHaveBeenCalledTimes(2);
 		} finally {
 			term.dispose();
 			expect(model.ports.peek()).toMatchObject({ observedAt: 935_000 });
@@ -793,6 +864,7 @@ describe("session sidebar", () => {
 		const value = signal(facts());
 		model.source.set(source(value));
 		const requests: { cwd: string; resolve: (result: ProjectPortsResult) => void }[] = [];
+		const loadServices = vi.fn(async () => []);
 		const stop = followSidebar(
 			model,
 			cwd => {
@@ -801,6 +873,7 @@ describe("session sidebar", () => {
 				return promise;
 			},
 			async () => () => {},
+			loadServices,
 		);
 		const result: ProjectPortsResult = {
 			status: "partial",
@@ -829,6 +902,7 @@ describe("session sidebar", () => {
 			expect(model.revision.peek()).toBeGreaterThan(before);
 			expect(requests).toHaveLength(2);
 			model.visible.set(false);
+			expect(loadServices).toHaveBeenCalledTimes(2);
 			expect(model.ports()).toBe(result);
 			expect(model.portsPending()).toBe(false);
 			model.visible.set(true);
@@ -880,6 +954,7 @@ describe("session sidebar", () => {
 					watcher.stopped = true;
 				};
 			},
+			async () => [],
 		);
 		const result: ProjectPortsResult = { status: "ok", listeners: [], observedAt: 1, limitations: [] };
 		try {

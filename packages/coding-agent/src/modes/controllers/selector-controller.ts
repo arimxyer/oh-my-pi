@@ -1674,6 +1674,7 @@ export class SelectorController {
 			richText: composer.richText(),
 			images: composer.pendingImages.slice(),
 			links: composer.pendingImageLinks.slice(),
+			cursor: composer.cursor(),
 		};
 		let summarizing = false;
 		let removeEscape: (() => void) | undefined;
@@ -1703,6 +1704,7 @@ export class SelectorController {
 							);
 			if (!entry) {
 				if (typeof target !== "string") {
+					await this.ctx.preserveDraft();
 					// Cancelled before dispatch: there is no persisted turn to rewind past.
 					await this.#rebuildEditedTranscript();
 					if (target.richText) composer.setRichText(target.richText, target.images ?? [], target.imageLinks);
@@ -1759,6 +1761,7 @@ export class SelectorController {
 			const at = branch.findIndex(e => e.id === entryId);
 			const dropped =
 				at < 0 ? 0 : branch.slice(isUserTarget ? at : at + 1).filter(e => isUserRequestEntry(e)).length;
+			if (isUserTarget) await this.ctx.preserveDraft();
 			if (summarize) {
 				// The summary runs under the composer, where the interrupt key aborts it.
 				done();
@@ -1896,7 +1899,9 @@ export class SelectorController {
 	 */
 	async #undoRewind(
 		leafId: string,
-		draft: { richText: readonly RichTextPart[]; images: ImageContent[]; links: (string | undefined)[] } | undefined,
+		draft:
+			| { richText: readonly RichTextPart[]; images: ImageContent[]; links: (string | undefined)[]; cursor: number }
+			| undefined,
 	): Promise<void> {
 		try {
 			const result = await this.ctx.session.navigateTree(leafId, { requireIdle: true });
@@ -1907,7 +1912,10 @@ export class SelectorController {
 			await this.ctx.renderInitialMessages({ clearTerminalHistory: true });
 			await this.ctx.reloadTodos();
 			this.ctx.statusLine.refresh();
-			if (draft) this.ctx.composer.setRichText(draft.richText, draft.images, draft.links);
+			if (draft) {
+				this.ctx.composer.setRichText(draft.richText, draft.images, draft.links);
+				this.ctx.composer.setCursor(draft.cursor);
+			}
 			this.ctx.showStatus("Rewind undone");
 		} catch (error) {
 			this.ctx.showError(error instanceof Error ? error.message : String(error));
