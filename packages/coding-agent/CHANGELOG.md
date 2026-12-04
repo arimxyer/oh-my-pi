@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Reduced view pauses when long, folded activity groups update.
+
 ## [19.4.4] - 2026-12-04
 
 ### Added
