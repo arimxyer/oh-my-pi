@@ -77,13 +77,14 @@
 - Sidebar Jobs lists command and service work separately from Subagents.
 - Sidebar ports show available service labels and open listener addresses.
 - Settings identify sidebar startup visibility separately from the Alt+S focus shortcut.
-- Sidebar Jobs groups finished commands and services into a compact count while keeping active work, failures, and full details accessible.
+- Sidebar Jobs shows active work individually and groups finished, stopped, and failed work into compact counts with full details available.
 
 ### Fixed
 
 - Incoming agent messages stay available in expandable tool activity after their live previews expire or a burst replaces them.
 - Clicking the conversation returns keyboard focus after Alt+S focuses the sidebar, and Shift+Tab moves backward through sidebar sections.
 - Saved drafts follow user-created forks and rewinds without sharing later removals; new sessions and background agents keep separate stashes.
+- Requested service shutdowns no longer appear as failures in Jobs because of their nonzero exit code.
 
 ## [19.4.3] - 2026-12-04
 

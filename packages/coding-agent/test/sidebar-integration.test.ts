@@ -522,7 +522,7 @@ describe("fullscreen sidebar integration", () => {
 		}
 	});
 
-	it.each([120, 80])("keeps service states and process-only Jobs details consistent at %i columns", async columns => {
+	it.each([140, 80])("compacts terminal Jobs without losing state or output at %i columns", async columns => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
 		cfgTuiSidebar.override(h.mode.settings, false);
 		h.term.frame.sidebar.collapsed.set(new Set(["agents", "stash", "ports", "session"]));
@@ -546,14 +546,34 @@ describe("fullscreen sidebar integration", () => {
 			cwd: h.dir.path(),
 			policy: { hold: "leases", idleMs: 0, onIdle: "stop", restart: "no", survive: "exec" },
 		};
+		const history: UnitSnapshot[] = [
+			...Array.from({ length: 40 }, (_, index) => ({
+				...unit,
+				id: `stopped-${index}`,
+				key: `stopped-${index}`,
+				state: "exited" as const,
+				exitReason: "stopped",
+				exitCode: 143,
+				exitedAt: Date.now(),
+			})),
+			...([143, 1] as const).map(exitCode => ({
+				...unit,
+				id: `unexpected-${exitCode}`,
+				key: `unexpected-${exitCode}`,
+				state: "failed" as const,
+				exitCode,
+				exitedAt: Date.now(),
+			})),
+			{ ...unit, id: "normal", key: "normal", state: "exited", exitCode: 0, exitedAt: Date.now() },
+		];
 		let changed: (() => void) | undefined;
 		const watch = vi.spyOn(projectPorts, "watchProjectServices").mockImplementation(async (_cwd, listener) => {
 			changed = listener;
 			return () => {};
 		});
-		const list = vi.spyOn(services, "listProjectServices").mockImplementation(async () => [unit]);
-		const logs = vi.spyOn(services, "readProjectServiceLogs").mockImplementation(async () => ({
-			unit,
+		const list = vi.spyOn(services, "listProjectServices").mockImplementation(async () => [unit, ...history]);
+		const logs = vi.spyOn(services, "readProjectServiceLogs").mockImplementation(async observed => ({
+			unit: observed,
 			text: "SERVICE FIXTURE OUTPUT",
 			terminalOutput: "",
 			cursor: 1,
@@ -563,7 +583,11 @@ describe("fullscreen sidebar integration", () => {
 				{ id: "command", type: "bash", status: "running", label: "COMMAND JOB", startTime: Date.now() },
 				{ id: "agent", type: "task", status: "running", label: "TASK AGENT DUPLICATE", startTime: Date.now() },
 			],
-			recent: [],
+			recent: [
+				{ id: "done", type: "eval", status: "completed", label: "FINISHED EVAL", startTime: Date.now() },
+				{ id: "cancelled", type: "bash", status: "cancelled", label: "CANCELLED JOB", startTime: Date.now() },
+				{ id: "failed", type: "eval", status: "failed", label: "FAILED EVAL", startTime: Date.now() },
+			],
 			agents: [],
 		});
 		try {
@@ -576,12 +600,26 @@ describe("fullscreen sidebar integration", () => {
 			);
 			expect(h.term.screen().join("\n")).toContain("ready");
 			expect(h.term.screen().join("\n")).not.toContain("TASK AGENT DUPLICATE");
+			expect(h.term.screen().join("\n")).toContain("43 finished");
+			expect(h.term.screen().join("\n")).toContain("3 failed");
+			for (const hidden of [
+				"stopped-0",
+				"unexpected-143",
+				"normal",
+				"FINISHED EVAL",
+				"CANCELLED JOB",
+				"FAILED EVAL",
+			])
+				expect(h.term.screen().join("\n")).not.toContain(hidden);
 			h.mode.focusSidebar();
 			h.term.frame.sidebar.selectedSection.set("jobs");
 			const sidebarFocus = h.mode.shell.focused();
 			h.term.press("v");
-			await h.term.waitFor(screen => shows(screen, "commands and services") && shows(screen, "service · ready"));
+			await h.term.waitFor(screen => shows(screen, "commands and services") && shows(screen, "fixture-service"));
 			expect(h.term.screen().join("\n")).not.toContain("TASK AGENT DUPLICATE");
+			h.term.press("down");
+			h.term.press("down");
+			h.term.press("down");
 			h.term.press("down");
 			h.term.press("enter");
 			await h.term.waitFor(screen => shows(screen, "SERVICE FIXTURE OUTPUT") && shows(screen, "fixture-command"));
@@ -597,18 +635,63 @@ describe("fullscreen sidebar integration", () => {
 			expect(h.term.screen().join("\n")).not.toContain("TASK AGENT DUPLICATE");
 			h.term.press("escape");
 			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
-			unit = { ...unit, state: "failed", exitedAt: Date.now(), exitCode: 1 };
+			unit = { ...unit, state: "stopping" };
 			changed!();
-			await h.term.waitFor(screen => shows(screen, "Jobs · 1 running") && shows(screen, "failed"));
+			await h.term.waitFor(screen => shows(screen, "Jobs · 2 running") && shows(screen, "stopping"));
+			unit = { ...unit, state: "exited", exitedAt: Date.now(), exitCode: 143, exitReason: "stopped" };
+			changed!();
+			await h.term.waitFor(screen => shows(screen, "Jobs · 1 running") && shows(screen, "44 finished"));
+			expect(h.term.screen().join("\n")).not.toContain("fixture-service");
+			expect(h.term.screen().join("\n")).toContain("3 failed");
+			const finished = h.term.screen();
+			const countRow = finished.findIndex(line => line.includes("44 finished"));
+			h.term.mouse({ x: finished[countRow]!.indexOf("44 finished") + 1, y: countRow });
+			await h.term.waitFor(screen => shows(screen, "commands and services"));
+			// The last service lies beyond the former recent-history cap and remains selectable.
+			h.term.type("normal");
+			await h.term.waitFor(screen => shows(screen, "normal") && !shows(screen, "stopped-0"));
+			h.term.press("enter");
+			await h.term.waitFor(screen => shows(screen, "normal [service]") && shows(screen, "Exit code: 0"));
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			h.term.press("v");
+			await h.term.waitFor(screen => shows(screen, "commands and services"));
+			for (let i = 0; i < 4; i++) h.term.press("down");
+			h.term.press("enter");
+			await h.term.waitFor(
+				screen =>
+					shows(screen, "Exit reason: stopped") &&
+					shows(screen, "Exit code: 143") &&
+					shows(screen, "SERVICE FIXTURE OUTPUT"),
+			);
+			expect(logs).toHaveBeenLastCalledWith(unit);
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			unit = { ...unit, state: "failed", exitCode: 1, exitReason: undefined };
+			changed!();
+			await h.term.waitFor(screen => shows(screen, "43 finished") && shows(screen, "4 failed"));
 			const failed = h.term.screen();
-			const serviceRow = failed.findIndex(line => line.includes("fixture-service"));
-			h.term.mouse({ x: failed[serviceRow]!.indexOf("fixture-service") + 1, y: serviceRow });
+			const failureRow = failed.findIndex(line => line.includes("4 failed"));
+			h.term.mouse({ x: failed[failureRow]!.indexOf("4 failed") + 1, y: failureRow });
+			await h.term.waitFor(screen => shows(screen, "commands and services"));
+			for (let i = 0; i < 4; i++) h.term.press("down");
+			h.term.press("enter");
 			await h.term.waitFor(screen => shows(screen, "SERVICE FIXTURE OUTPUT") && shows(screen, "Exit code: 1"));
 			h.term.press("escape");
 			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
 			expect(h.mode.composer.text()).toBe("protected input");
 			expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+			jobs.mockReturnValue({ running: [], recent: [], agents: [] });
+			history.length = 0;
+			unit = { ...unit, state: "exited", exitCode: 0 };
+			changed!();
+			await h.term.waitFor(screen => shows(screen, "1 finished") && !shows(screen, "failed"));
+			list.mockResolvedValue([]);
+			changed!();
+			await h.term.waitFor(screen => shows(screen, "Jobs · none") && !shows(screen, "finished"));
+			expect(h.term.screen().join("\n")).not.toContain("failed");
 		} finally {
+			h.mode.stop();
 			watch.mockRestore();
 			list.mockRestore();
 			logs.mockRestore();
