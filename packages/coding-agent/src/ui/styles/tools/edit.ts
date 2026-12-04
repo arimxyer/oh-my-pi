@@ -267,6 +267,7 @@ interface PaintState {
 	readonly cx: PaintContext;
 	readonly expanded: boolean;
 	readonly spinning: boolean;
+	readonly label: string;
 }
 
 function headGlyph(state: PaintState, icon: EditCard["icon"]): string {
@@ -302,7 +303,8 @@ function headRow(state: PaintState, card: EditCard, width: number): string {
 			paths += ` ${theme.fg("dim", "→")} ${fileLink(state.cx, theme.fg("accent", rename), card.link?.rename)}`;
 			pathWidth += visibleWidth(rename);
 		}
-		const title = `${theme.fg("accent", card.title)}: ${theme.fg("muted", `${icon} ${paths}`)}`;
+		const operation = card.title === "Edit" ? "" : ` ${card.title.toLowerCase()}`;
+		const title = `${theme.fg("accent", state.label + operation)}: ${theme.fg("muted", `${icon} ${paths}`)}`;
 		return { text: `${glyph ? `${glyph} ` : ""}${title}${suffix}`, pathWidth };
 	};
 	const head = build();
@@ -407,6 +409,7 @@ function paintEdit(node: UiNode, cx: PaintContext): Block {
 		cx,
 		expanded: term.expanded === true,
 		spinning: term.spinning === true && props.status !== "cancelled",
+		label: typeof props.title === "string" ? props.title : "edit",
 	};
 	const width = cx.width;
 	const rows: string[] = [];
@@ -421,7 +424,7 @@ function paintEdit(node: UiNode, cx: PaintContext): Block {
 		const glyph = state.spinning && cx.spinnerInterval > 0 ? `${spinnerGlyph(cx)} ` : "";
 		rows.push(
 			truncate(
-				`${glyph}${theme.fg("accent", "Edit")}: ${theme.fg("muted", theme.fg("dim", `${pending} more file${pending > 1 ? "s" : ""} pending…`))}`,
+				`${glyph}${theme.fg("accent", state.label)}: ${theme.fg("muted", theme.fg("dim", `${pending} more file${pending > 1 ? "s" : ""} pending…`))}`,
 				width,
 			),
 		);

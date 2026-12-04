@@ -631,7 +631,7 @@
 - In RPC mode, a client that stops reading stdout can no longer fill the disk or keep the process from exiting: the output spool holds at most 128 MiB of undelivered output, and shutdown gives up on pending output after 30 seconds without progress, exiting with code `1` ([#21437](https://github.com/can1357/oh-my-pi/pull/21437) by [@Xytronix](https://github.com/Xytronix))
 ### Changed
 
-- Grouped activity distinguishes file, skill, memory, and agent reads, file changes, and sent and received agent messages.
+- Grouped summaries and tool rows share compact lowercase activity labels, including special read targets, stash updates, and sent and received messages.
 - Sidebar Jobs lists command and service work separately from Subagents.
 - Sidebar ports show available service labels and open listener addresses.
 - Settings identify sidebar startup visibility separately from the Alt+S focus shortcut.

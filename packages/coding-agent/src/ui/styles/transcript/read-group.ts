@@ -33,6 +33,7 @@ import { frameInner, hangingWrap } from "../tools/frame";
 import { defineToolLook, toolProps } from "../tools/look";
 import { pathText } from "../tools/search";
 import { activityLead, activityState } from "../activity-marker";
+import { toolActivityLabel } from "../../transcript/activity-label";
 
 function bold(text: string): string {
 	return `\x1b[1m${text}\x1b[22m`;
@@ -67,13 +68,14 @@ function notes(cx: PaintContext, row: ReadTermRow): string {
 	return out;
 }
 
-function title(cx: PaintContext): string {
-	return cx.theme.fg("toolTitle", bold("Read"));
+function title(cx: PaintContext, label: string): string {
+	return cx.theme.fg("toolTitle", bold(label));
 }
 
 function previewRows(cx: PaintContext, preview: ReadTermPreview, width: number): string[] {
 	const theme = cx.theme;
-	const head = preview.head.path ? `Read ${readPath(cx, preview.head)}` : "Read";
+	const label = toolActivityLabel("read", { path: preview.path });
+	const head = preview.head.path ? `${label} ${readPath(cx, preview.head)}` : label;
 	const status = preview.status === "success" ? "complete" : preview.status;
 	const rows = preview.markdown
 		? markdownCellRows(
@@ -113,6 +115,8 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 	const term = toolProps(node).term as unknown as ReadGroupTerm;
 	const theme = cx.theme;
 	const width = cx.width;
+	const nodeTitle = toolProps(node).title;
+	const label = title(cx, typeof nodeTitle === "string" ? nodeTitle : "read");
 	if (term.presented) {
 		const compact = term.presented;
 		if (compact.activityLine)
@@ -125,11 +129,11 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 				],
 			};
 		const mark = glyph(cx, compact.status);
-		const label =
+		const text =
 			compact.label !== undefined
 				? styledText(theme, compact.label)
-				: `${title(cx)}${compact.path ? theme.fg("muted", ` ${compact.path}`) : ""}`;
-		return { rows: [truncate(`${mark} ${label}`, width), ...paintPresenterRows(compact.rows, cx)] };
+				: `${label}${compact.path ? theme.fg("muted", ` ${compact.path}`) : ""}`;
+		return { rows: [truncate(`${mark} ${text}`, width), ...paintPresenterRows(compact.rows, cx)] };
 	}
 	const bullet = glyph(cx, term.count ? "success" : "pending");
 	const pad = " ".repeat(terminalPaddingX());
@@ -137,20 +141,18 @@ function paintReadGroup(node: UiNode, cx: PaintContext): Block {
 	const previews = (term.previews ?? []).flatMap(preview => previewRows(cx, preview, width));
 	const bulletPrefix = `${pad}${bullet} `;
 	const bulletHang = " ".repeat(visibleWidth(bulletPrefix));
-	if (!term.count) return { rows: hangingWrap(bulletPrefix, bulletHang, title(cx), width) };
+	if (!term.count) return { rows: hangingWrap(bulletPrefix, bulletHang, label, width) };
 	if (term.count === 1) {
 		const rows: string[] = [];
 		const single = term.single;
 		if (single) {
 			const prefix = `${pad}${glyph(cx, single.status)} `;
-			rows.push(
-				...hangingWrap(prefix, " ".repeat(visibleWidth(prefix)), `${title(cx)} ${readPath(cx, single)}`, width),
-			);
+			rows.push(...hangingWrap(prefix, " ".repeat(visibleWidth(prefix)), `${label} ${readPath(cx, single)}`, width));
 			for (const usage of single.usage) rows.push(...hangingWrap(indent, indent, theme.fg("dim", usage), width));
 		}
 		return { rows: [...rows, ...previews] };
 	}
-	const rows = hangingWrap(bulletPrefix, bulletHang, `${title(cx)}${theme.fg("dim", ` (${term.count})`)}`, width);
+	const rows = hangingWrap(bulletPrefix, bulletHang, label, width);
 	const tree = term.tree ?? [];
 	const branch = theme.symbols.symbol("tree.branch");
 	const last = theme.symbols.symbol("tree.last");

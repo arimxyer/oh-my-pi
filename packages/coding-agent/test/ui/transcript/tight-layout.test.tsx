@@ -90,13 +90,13 @@ test("assistant prose, search and read share a left edge in both layouts, withou
 
 			expect(plainRows(off.assistant)).toEqual([" 1234", " 5678"]);
 			expect(markerInset(off.search, "Glob")).toBe(1);
-			expect(markerInset(off.read, "Read")).toBe(1);
+			expect(markerInset(off.read, "read")).toBe(1);
 			expect(plainRows(off.user)).toContain(" 1234");
 
 			cfgTuiTight.override(settings, true);
 			expect(plainRows(assistantRows())).toEqual([TEXT]);
 			expect(markerInset(searchRows(), "Glob")).toBe(0);
-			expect(markerInset(readRows(), "Read")).toBe(0);
+			expect(markerInset(readRows(), "read")).toBe(0);
 			expect(userRows()).toEqual(off.user);
 			expect(describeTree(assistant, env)).toEqual(native);
 
