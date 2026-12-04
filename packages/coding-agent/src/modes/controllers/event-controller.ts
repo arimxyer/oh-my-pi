@@ -129,7 +129,7 @@ type AgentSessionEventKind = AgentSessionEvent["type"];
 
 /** One authoritative pass; an aborted or retried pass never installs its timers. */
 export interface IrcExpiryReplay {
-	render(message: AgentMessage, draw: () => TranscriptBlock[]): void;
+	render(message: AgentMessage, draw: (options?: { activityPreview: Signal<boolean> }) => TranscriptBlock[]): void;
 	commit(): void;
 }
 
@@ -144,6 +144,8 @@ interface IrcCard {
 	readonly deadline: number;
 	readonly session: AgentViewSession;
 	readonly sessionId: string;
+	/** Incoming records remain mounted; expiry only retires this preview. Reused blocks keep this signal. */
+	readonly preview?: Signal<boolean>;
 }
 
 function customMessageSignature(message: CustomMessage | HookMessage): string {
@@ -168,7 +170,7 @@ const IRC_MESSAGE_VISIBLE_TTL_MS = 10_000;
  * the live region and pushes the live block's uncommitted rows above the
  * window top, where they are neither on screen nor in history. A swarm burst
  * (several agents coordinating at once) must therefore stay bounded: the
- * oldest live-region card retires as soon as a new one would exceed the cap.
+ * oldest live preview retires as soon as a new one would exceed the cap.
  */
 const MAX_LIVE_IRC_CARDS = 4;
 
@@ -1977,11 +1979,7 @@ export class EventController {
 				// Streaming is excluded so live-turn rendering is unchanged.
 				return;
 			}
-			const signature = customMessageSignature(event.message);
-			if (this.#renderedCustomMessages.has(signature)) {
-				return;
-			}
-			this.#renderedCustomMessages.add(signature);
+			if (this.#customMessageRendered(event.message)) return;
 			this.#resetReadGroup();
 			// A directly-invoked `/skill:` or writable-collab custom prompt is the
 			// run's initiating message (user attribution): seed the prompt→yield
@@ -2120,15 +2118,43 @@ export class EventController {
 		}
 	}
 
+	#customMessageRendered(message: Extract<AgentMessage, { role: "custom" | "hookMessage" }>): boolean {
+		const signature = customMessageSignature(message);
+		if (this.#renderedCustomMessages.has(signature)) return true;
+		this.#renderedCustomMessages.add(signature);
+		// A replay can replace objects and clear the controller's anchors. Match the
+		// retained record too, so its later live notification never paints twice.
+		return (
+			message.customType === "irc:incoming" &&
+			this.ctx.shell.transcript.blocks().some(block => {
+				const entry = this.ctx.transcriptEntry(block);
+				return (
+					entry?.kind === "message" &&
+					(entry.message.role === "custom" || entry.message.role === "hookMessage") &&
+					customMessageSignature(entry.message) === signature
+				);
+			})
+		);
+	}
+
 	async #handleIrcMessage(event: Extract<AgentSessionEvent, { type: "irc_message" }>): Promise<void> {
 		if (!event.message.display) return;
+		// The later canonical message_start or the startup replay owns arrivals
+		// before initial rendering, rather than preserving a second live copy.
+		if (
+			event.message.customType === "irc:incoming" &&
+			!this.ctx.initialChatRendered &&
+			!this.ctx.viewSession.isStreaming
+		)
+			return;
+		if (this.#customMessageRendered(event.message)) return;
 		const signature = customMessageSignature(event.message);
-		if (this.#renderedCustomMessages.has(signature)) return;
-		this.#renderedCustomMessages.add(signature);
 		this.#resetReadGroup();
-		const [block] = this.ctx.addMessageToChat(event.message);
+		const preview = event.message.customType === "irc:incoming" ? signal(true) : undefined;
+		const [block] = this.ctx.addMessageToChat(event.message, preview ? { activityPreview: preview } : undefined);
 		this.#repositionPendingReply();
 		if (!block) return;
+		if (preview) this.ctx.noteActivity(block);
 		const session = this.ctx.viewSession;
 		this.#scheduleIrcExpiry(signature, {
 			message: event.message,
@@ -2136,6 +2162,7 @@ export class EventController {
 			deadline: Date.now() + IRC_MESSAGE_VISIBLE_TTL_MS,
 			session,
 			sessionId: session.sessionManager.getSessionId(),
+			preview,
 		});
 	}
 
@@ -2144,8 +2171,8 @@ export class EventController {
 		this.#liveIrcCards.clear();
 	}
 
-	/** Only remove this exact mounted block, never another view's rows or immutable scrollback. */
-	#removeIrcCard({ session, sessionId, block }: IrcCard): void {
+	/** Retire only this view's mounted preview or observation card, never immutable scrollback. */
+	#retireIrcCard({ session, sessionId, block, preview }: IrcCard): void {
 		const transcript = this.ctx.shell.transcript;
 		if (
 			session === this.ctx.viewSession &&
@@ -2153,19 +2180,20 @@ export class EventController {
 			!block.node.disposed &&
 			!transcript.retired(block)
 		) {
-			transcript.remove(block);
+			if (preview) preview.set(false);
+			else transcript.remove(block);
 		}
 	}
 
 	#scheduleIrcExpiry(signature: string, card: IrcCard): void {
 		const remaining = card.deadline - Date.now();
 		if (remaining <= 0) {
-			this.#removeIrcCard(card);
+			this.#retireIrcCard(card);
 			return;
 		}
 		const timer = setTimeout(() => {
 			this.#liveIrcCards.delete(signature);
-			this.#removeIrcCard(card);
+			this.#retireIrcCard(card);
 		}, remaining);
 		timer.unref?.();
 		this.#liveIrcCards.set(signature, { card, timer });
@@ -2173,7 +2201,7 @@ export class EventController {
 			const [oldest, evicted] = this.#liveIrcCards.entries().next().value!;
 			clearTimeout(evicted.timer);
 			this.#liveIrcCards.delete(oldest);
-			this.#removeIrcCard(evicted.card);
+			this.#retireIrcCard(evicted.card);
 		}
 	}
 
@@ -2217,7 +2245,13 @@ export class EventController {
 						if (drawn.has(signature)) return;
 						const visible =
 							notice.state === "history" || (notice.state === "live" && Date.now() < notice.card.deadline);
-						drawn.set(signature, visible ? draw()[0] : undefined);
+						// Incoming records always replay. Bind the original signal because repair may
+						// reuse their old blocks instead of mounting the face passed to draw().
+						const preview = notice.card.preview;
+						drawn.set(
+							signature,
+							preview ? draw({ activityPreview: preview })[0] : visible ? draw()[0] : undefined,
+						);
 					},
 					commit: () => {
 						// Deadline may have passed after render() but before a yielded replay committed.
@@ -2232,8 +2266,9 @@ export class EventController {
 							}
 							this.#renderedCustomMessages.add(signature);
 							const block = drawn.get(signature);
-							if (state !== "live" || !block || block.node.disposed || !committed.includes(block)) continue;
-							this.#scheduleIrcExpiry(signature, { ...card, block });
+							if (!block || block.node.disposed || !committed.includes(block)) continue;
+							if (state === "live") this.#scheduleIrcExpiry(signature, { ...card, block });
+							else if (state === "gone" && card.preview) this.#retireIrcCard({ ...card, block });
 						}
 					},
 				};
