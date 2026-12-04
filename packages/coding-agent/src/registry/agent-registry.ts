@@ -33,11 +33,13 @@ export type AgentKind = "main" | "sub" | "advisor";
 /**
  * Run lifecycle milestones, stamped as they happen and scoped to the CURRENT
  * run: they are cleared when the ref re-enters `running` for a follow-up or
- * wake turn. Launch is the ref's `createdAt`; these are the post-launch
- * boundaries the parent needs to tell a genuinely working agent from one whose
- * accepted result never terminalized.
+ * wake turn. The start is independent of the ref's creation and activity
+ * heartbeats; the other boundaries distinguish accepted work from a run
+ * whose accepted result never terminalized.
  */
 export interface AgentRunLifecycle {
+	/** When this run entered `running`; never advanced by activity or repeated status notifications. */
+	startedAt?: number;
 	/** When the run produced its final response (an accepted terminal `yield`). */
 	responseAt?: number;
 	/** When the run's final result was accepted by its driver. */
@@ -110,7 +112,7 @@ export interface AgentRef {
 	activity?: string;
 	/** Persisted identity and telemetry restored after the live observer is gone. */
 	history?: AgentHistorySummary;
-	/** Run lifecycle milestones (launch is {@link createdAt}). */
+	/** Current run's start and lifecycle milestones. */
 	lifecycle?: AgentRunLifecycle;
 	/**
 	 * Driven by an extension that runs it elsewhere (`ctx.startAgent`): it never has a local session, its `status` is
@@ -306,7 +308,10 @@ export class AgentRegistry implements AgentRegistryApi {
 			createdAt: input.createdAt ?? now,
 			lastActivity: input.lastActivity ?? now,
 			history: input.history,
-			lifecycle: input.lifecycle,
+			lifecycle:
+				(input.status ?? "running") === "running"
+					? { ...input.lifecycle, startedAt: input.lifecycle?.startedAt ?? now }
+					: input.lifecycle,
 			...(input.runsElsewhere ? { runsElsewhere: true as const } : {}),
 		};
 		setTranscriptStorage(ref, input.sessionStorage ?? localTranscriptStorage(input.session));
@@ -457,7 +462,7 @@ export class AgentRegistry implements AgentRegistryApi {
 			// Milestones are run-scoped. A ref reused by a follow-up or wake
 			// turn must not carry the previous run's response/acceptance into
 			// the new run, or a later yield-less turn would look accepted.
-			ref.lifecycle = undefined;
+			ref.lifecycle = { startedAt: ref.lastActivity };
 		} else if (leftRunning) {
 			ref.lifecycle = { ...ref.lifecycle, terminalAt: ref.lastActivity };
 		}
