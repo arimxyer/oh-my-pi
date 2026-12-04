@@ -369,8 +369,9 @@ defineRolePainter("col", "omp.tool.child", (node, cx): Block => {
 	const own = node.props();
 	const term = "term" in own ? own.term : undefined;
 	const nested = term !== null && typeof term === "object" && "nested" in term && term.nested === true;
-	if (!nested) return cx.paint(child, cx.width, cx.height);
 	const props = toolProps(child);
+	// Message cards own their directional heading, disclosure and title hit.
+	if (!nested || props.term?.activityCategory === "message") return cx.paint(child, cx.width, cx.height);
 	const mark = props.term?.expanded === true ? "▾" : "▸";
 	const prefix = `${cx.theme.fg("muted", mark)} `;
 	const indent = visibleWidth(prefix);
