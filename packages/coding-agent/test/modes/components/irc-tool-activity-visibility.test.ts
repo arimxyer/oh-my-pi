@@ -238,22 +238,23 @@ describe("IRC tool activity visibility", () => {
 				await controller.handleEvent({ type: "irc_message", message });
 				await controller.handleEvent({ type: "message_start", message: { ...message, timestamp: 101 } });
 			}
-			expect(render()).toContain("6 messages received");
+			expect(render()).toContain("receive ×6");
 			for (let index = 0; index < 6; index++) {
 				expect(render().split(`RETAINED_BODY_${index}`).length - 1).toBe(index < 2 ? 0 : 1);
 			}
 			vi.advanceTimersByTime(10_000);
 			expect(render()).not.toContain("RETAINED_BODY_");
-			expect(render()).toContain("6 messages received");
+			expect(render()).toContain("receive ×6");
 
 			const term = attachTerminal(ctx, { columns: 120, rows: 60, fullscreen: true });
 			try {
-				const row = term.screen().findIndex(line => line.includes("6 messages received"));
+				const row = term.screen().findIndex(line => line.includes("receive ×6"));
 				expect(row).toBeGreaterThanOrEqual(0);
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 				// Following opened the live list; fold it, then explicitly open its full history.
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 				const opened = term.screen().join("\n");
+				expect(opened.split("receive").length - 1).toBe(7);
 				for (let index = 0; index < 6; index++) {
 					expect(opened.split(`RETAINED_BODY_${index}`).length - 1).toBe(1);
 				}
@@ -368,12 +369,13 @@ describe("IRC tool activity visibility", () => {
 			};
 			await controller.handleEvent({ type: "irc_message", message: next });
 			let text = renderTranscript(ctx).join("\n");
-			expect(text).toContain("2 messages received");
+			expect(text).toContain("receive ×2");
 			expect(text).toContain("NEW_LIVE_BODY");
 			expect(text).not.toContain("REBUILT_BODY");
 			ctx.noteActivity();
 			expect(ctx.toggleNewestToolCard()).toBe(true);
 			text = renderTranscript(ctx).join("\n");
+			expect(text).toContain("receive ×2");
 			expect(text.split("REBUILT_BODY").length - 1).toBe(1);
 			expect(text.split("NEW_LIVE_BODY").length - 1).toBe(1);
 			vi.advanceTimersByTime(10_000);

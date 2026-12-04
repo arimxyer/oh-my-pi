@@ -15,10 +15,11 @@ function paintReadUrl(node: UiNode, cx: PaintContext): Block {
 	const theme = cx.theme;
 	const width = cx.width;
 	const description = term?.description ? webLink(cx, term.description, term.link) : undefined;
+	const label = typeof props.title === "string" ? props.title : "url";
 	if (!term || term.phase === "call") {
 		const line = statusLine(theme, {
 			glyph: statusGlyph(node, cx),
-			title: "Read",
+			title: label,
 			...(description ? { description } : {}),
 			...(term?.raw ? { meta: ["raw"] } : {}),
 		});
@@ -29,7 +30,7 @@ function paintReadUrl(node: UiNode, cx: PaintContext): Block {
 			rows: frameRows(theme, width, {
 				head: statusLine(theme, {
 					glyph: statusGlyph(node, cx),
-					title: "Read",
+					title: label,
 					...(description ? { description } : {}),
 				}),
 				sections: [{ lines: displayLines(term.error ?? "").map(line => theme.fg("error", line)) }],
@@ -65,7 +66,7 @@ function paintReadUrl(node: UiNode, cx: PaintContext): Block {
 		rows: frameRows(theme, width, {
 			head: statusLine(theme, {
 				glyph: statusGlyph(node, cx),
-				title: "Read",
+				title: label,
 				...(description ? { description } : {}),
 			}),
 			sections: [

@@ -37,6 +37,7 @@ import { providerDisplayData } from "./provider-text";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
 import { type CompactRow, conciseActivityLine, sameToolResult, type ToolPresentation } from "./tool-block";
 import { ActivityBranch, type ActivityEdge } from "./activity-tree";
+import { activityLabelSummary, toolActivityLabel } from "./activity-label";
 
 /** A read's state in the group. */
 export type ReadStatus = "pending" | "success" | "warning" | "error";
@@ -982,6 +983,7 @@ interface GroupNodeProps {
 
 /** The `tool` props a read node shows (everything but children); see {@link groupView}. */
 interface GroupToolProps {
+	readonly title: string;
 	readonly status: TspCardStatus;
 	readonly collapsible: boolean;
 	readonly collapsed?: boolean;
@@ -1018,7 +1020,7 @@ function GroupNode(props: GroupNodeProps): JSXNode {
 		<tool
 			key={props.nodeKey}
 			name="read"
-			title="Read"
+			title={prop("title")}
 			status={prop("status")}
 			frame="inline"
 			collapsible={prop("collapsible")}
@@ -1052,6 +1054,12 @@ function groupView(
 	nested: boolean,
 ): { props: GroupToolProps; body: JSXNode } {
 	const rows = group.rows(entries);
+	const counts = new Map<string, number>();
+	for (const entry of entries) {
+		const label = toolActivityLabel("read", entry.args ?? { path: entry.path });
+		counts.set(label, (counts.get(label) ?? 0) + 1);
+	}
+	const title = activityLabelSummary(counts) || "read";
 	const status = group.status(entries);
 	const previews = entries.filter(
 		entry =>
@@ -1145,6 +1153,7 @@ function groupView(
 		...(nested ? { expanded: entries.some(entry => entry.expanded) } : {}),
 	};
 	const shared = {
+		title,
 		status,
 		at: entries[0]?.timestamp,
 		meta: head.meta,
@@ -1268,7 +1277,7 @@ function readActivityLine(group: ReadGroup, entry: ReadEntry): HubRecentLine {
 	const error = entry.status === "error";
 	return conciseActivityLine({
 		name: "read",
-		args: entry.args,
+		args: entry.args ?? { path: entry.path },
 		timestamp: entry.timestamp,
 		status: entry.status === "pending" ? (group.sealed() ? "aborted" : "pending") : error ? "error" : "success",
 		...(error ? { error: entryError(entry) } : {}),

@@ -7,10 +7,9 @@ interface ActivityResult {
 	readonly isError?: boolean;
 }
 
-/** One label per call, never per selected range, file result or broadcast recipient. */
-export function toolActivityLabel(name: string, args: unknown, result?: ActivityResult, partial = false): string {
-	if (name !== "read" && name !== "write" && name !== "edit") return name;
-	if (name === "edit") return "Edits/writes";
+/** One stable identity per call, independent of execution or delivery status. */
+export function toolActivityLabel(name: string, args: unknown): string {
+	if (name !== "read" && name !== "write") return name;
 	const target = isRecord(args)
 		? typeof args.file_path === "string"
 			? args.file_path.trim()
@@ -24,21 +23,16 @@ export function toolActivityLabel(name: string, args: unknown, result?: Activity
 		switch (scheme) {
 			case undefined:
 			case "file":
-				return "Files";
-			case "skill":
-				return "Skills";
-			case "memory":
-				return "Memory";
-			case "agent":
-				return "Agent reads";
+				return "read";
 			case "http":
 			case "https":
-				return "URL reads";
+				return "url";
 			default:
-				return `${scheme} reads`;
+				return scheme;
 		}
 	}
-	if (scheme !== "agent") return "Edits/writes";
+	if (scheme === undefined || scheme === "file") return "write";
+	if (scheme !== "agent") return `${scheme} update`;
 	if (splitUrlScheme(target)) {
 		const url = parseInternalUrl(target);
 		const segments = url.pathname.split("/").filter(Boolean);
@@ -53,22 +47,41 @@ export function toolActivityLabel(name: string, args: unknown, result?: Activity
 			(segments.length === 1 || (/^\d+$/.test(url.rawHost) && segments.length === 2)) &&
 			(field === "model" || field === "effort")
 		)
-			return "Agent controls";
+			return "agent control";
 	}
-	// A final result alone is not delivery proof: queued/revived sends and empty broadcasts succeed too.
-	const details = result?.details;
+	return "send";
+}
+
+/** Message cards and grouped counts share their directional identity. */
+export function messageActivityLabel(kind: "incoming" | "autoreply" | "relay" | "workpool"): string {
+	return kind === "incoming" || kind === "relay" ? "receive" : "send";
+}
+
+/** Receipt state is separate from the call's stable identity. */
+export function messageActivityStatus(
+	result?: ActivityResult,
+	partial = false,
+): readonly { status: string; count: number }[] {
+	if (!result || partial) return [{ status: "pending", count: 1 }];
+	const details = result.details;
 	const message = isRecord(details) ? details.message : undefined;
 	const receipts = isRecord(message) ? message.receipts : undefined;
-	if (
-		!partial &&
-		result?.isError !== true &&
-		Array.isArray(receipts) &&
-		receipts.some(
-			receipt =>
-				isRecord(receipt) &&
-				(receipt.outcome === "injected" || receipt.outcome === "woken" || receipt.outcome === "delivered"),
-		)
-	)
-		return "Messages sent";
-	return "Message sends";
+	const counts = new Map<string, number>();
+	if (Array.isArray(receipts)) {
+		for (const receipt of receipts) {
+			if (!isRecord(receipt) || typeof receipt.outcome !== "string") continue;
+			const status = receipt.outcome === "injected" || receipt.outcome === "woken" ? "delivered" : receipt.outcome;
+			counts.set(status, (counts.get(status) ?? 0) + 1);
+		}
+	}
+	if (counts.size === 0 && result.isError) counts.set("failed", 1);
+	return [...counts].map(([status, count]) => ({ status, count }));
+}
+
+/** Compact labels count calls, not paths, ranges or message recipients. */
+export function activityLabelSummary(counts: ReadonlyMap<string, number>): string {
+	return [...counts]
+		.sort(([left], [right]) => left.localeCompare(right))
+		.map(([label, count]) => (count === 1 ? label : `${label} ×${count}`))
+		.join(", ");
 }

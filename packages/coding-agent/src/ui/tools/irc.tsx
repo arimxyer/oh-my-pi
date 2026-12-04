@@ -15,6 +15,7 @@ import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { SecretObfuscator } from "../../secrets/obfuscator";
 import { providerMarkdown } from "../transcript/provider-text";
 import { cardExpansion } from "../transcript/expansion";
+import { messageActivityLabel } from "../transcript/activity-label";
 import { cleanText } from "./agent-common";
 
 export interface IrcMessage {
@@ -33,15 +34,16 @@ export interface IrcMessage {
 export function ircTitle(card: IrcMessage, theme: Theme): string {
 	const from = cleanText(card.from?.trim() || "?");
 	const to = cleanText(card.to?.trim() || "?");
+	const label = messageActivityLabel(card.kind);
 	switch (card.kind) {
 		case "incoming":
-			return `IRC ${theme.symbols.symbol("nav.back")} ${from}`;
+			return `${label} ${theme.symbols.symbol("nav.back")} ${from}`;
 		case "autoreply":
-			return `IRC ${theme.symbols.symbol("nav.selected")} ${to}`;
+			return `${label} ${theme.symbols.symbol("nav.selected")} ${to}`;
 		case "workpool":
-			return `Pool ${cleanText(card.pool?.trim() || "?")} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			return `${label} ${cleanText(card.pool?.trim() || "?")} ${theme.symbols.symbol("nav.selected")} ${to}`;
 		case "relay":
-			return `IRC ${from} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			return `${label} ${from} ${theme.symbols.symbol("nav.selected")} ${to}`;
 	}
 }
 
