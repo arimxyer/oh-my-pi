@@ -720,7 +720,11 @@ export class TranscriptPresenter {
 							activityVisible={() => display.toolActivity() !== "hidden"}
 							packed={packed}
 						>
-							{face.face({ expanded: fold.expanded, onToggle: expanded => fold.toggle(!expanded) })}
+							{face.face({
+								expanded: fold.expanded,
+								onToggle: expanded => fold.toggle(!expanded),
+								preview: () => this.#toolRuns.bodyPreview(self?.()),
+							})}
 						</PresentedBlockNode>
 					);
 				}

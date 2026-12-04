@@ -639,7 +639,7 @@
 
 ### Fixed
 
-- Incoming agent messages stay available in expandable tool activity after their live previews expire or a burst replaces them.
+- Incoming agent message rows stay visible in automatically followed activity groups after their temporary body previews expire or a burst replaces them.
 - Clicking the conversation returns keyboard focus after Alt+S focuses the sidebar, and Shift+Tab moves backward through sidebar sections.
 - Saved drafts follow user-created forks and rewinds without sharing later removals; new sessions and background agents keep separate stashes.
 - Requested service shutdowns no longer appear as failures in Jobs because of their nonzero exit code.
