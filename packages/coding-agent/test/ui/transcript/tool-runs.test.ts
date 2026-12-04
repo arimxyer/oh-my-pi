@@ -7,6 +7,7 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
+import { decodeStreamedToolArgs } from "../../../src/modes/controllers/tool-args-reveal";
 import { TranscriptReplica } from "../../../src/modes/interactive/transcript-replica";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
@@ -420,9 +421,142 @@ describe("grouped display boundaries", () => {
 		reads.updateResult({ content: [{ type: "text", text: "one" }] }, false, "read-one");
 		const [row] = renderTranscript(ctx, 180).filter(line => line.includes("tool call"));
 		expect(row).toContain("3 tool calls");
-		expect(row).toContain("read ×2");
+		expect(row).toContain("Files ×2");
 		expect(row).toContain("two.ts");
 	});
+
+	it.each(["regular", "grouped"] as const)(
+		"%s reads classify changing targets without counting selectors twice",
+		mode => {
+			const ctx = createInteractiveModeContext();
+			ctx.toolActivity = "grouped";
+			const pending =
+				mode === "grouped"
+					? ctx.presentReadGroup()
+					: ctx.presentToolCall({ id: "read", name: "read", args: {}, tool: undefined, cwd: "/" });
+			pending.updateArgs({}, "read", 0);
+			for (const [target, label] of [
+				["/outside/project.ts:1-5,8-10", "Files"],
+				["C:\\outside\\project.ts:10", "Files"],
+				["skill://plugin:name/references/example.md:2-4", "Skills"],
+				["memory://root/MEMORY.md", "Memory"],
+				["agent://Worker/reports/0", "Agent reads"],
+				["history://Worker?turns=-1", "history reads"],
+				["https://example.com/source", "URL reads"],
+			]) {
+				// Both live reveals and replay use this decoder for an unfinished argument string.
+				pending.updateArgs(
+					decodeStreamedToolArgs(JSON.stringify({ path: target }).slice(0, -2), {
+						rawInput: false,
+						fullArgs: {},
+						streamingStringKeys: undefined,
+					}),
+					"read",
+				);
+				const [row] = renderTranscript(ctx, 240).filter(line => line.includes("tool call"));
+				expect(row).toContain("1 tool call");
+				expect(row).toContain(label!);
+				expect(row).not.toContain("workspace");
+				expect(row).not.toContain("×2");
+			}
+			pending.seal();
+		},
+	);
+
+	it("counts sends once and reserves sent for proven final delivery, not controls or queue admission", () => {
+		for (const [outcome, label] of [
+			["queued", "Message sends"],
+			["revived", "Message sends"],
+			["failed", "Message sends"],
+			["injected", "Messages sent"],
+			["woken", "Messages sent"],
+		]) {
+			const ctx = createInteractiveModeContext();
+			ctx.toolActivity = "grouped";
+			const pending = ctx.presentToolCall({
+				id: "send",
+				name: "write",
+				args: { path: "agent://Worker", content: "Check this" },
+				tool: undefined,
+				cwd: "/",
+			});
+			const result = {
+				content: [{ type: "text" as const, text: "Receipt" }],
+				details: { message: { to: "Worker", receipts: [{ to: "Worker", outcome }] } },
+				isError: outcome === "failed",
+			};
+			pending.updateResult(result, true, "send");
+			expect(renderTranscript(ctx, 240).join("\n")).not.toContain("Messages sent");
+			pending.updateResult(result, false, "send");
+			pending.seal();
+			const [row] = renderTranscript(ctx, 240).filter(line => line.includes("tool call"));
+			expect(row).toContain("1 tool call");
+			expect(row).toContain(label!);
+			if (outcome === "failed") expect(row).toContain("1 failed");
+			if (label !== "Messages sent") expect(row).not.toContain("Messages sent");
+		}
+		for (const path of ["agent://Worker/model", "agent://123/Worker/effort", "agent://Worker/%6dodel"]) {
+			const ctx = createInteractiveModeContext();
+			ctx.toolActivity = "grouped";
+			ctx.presentToolCall({ id: "control", name: "write", args: { path }, tool: undefined, cwd: "/" });
+			const text = renderTranscript(ctx, 240).join("\n");
+			expect(text).toContain("Agent controls");
+			expect(text).not.toContain("Message sends");
+		}
+	});
+
+	it.each(["batched", "sequential"] as const)(
+		"%s replay preserves semantic counts for reads, writes and delivery receipts",
+		chronology => {
+			const specs = [
+				{ id: "file", name: "read", args: { path: "/outside/file.ts:1-4,8" } },
+				{ id: "skill", name: "read", args: { path: "skill://plugin:name" } },
+				{ id: "memory", name: "read", args: { path: "memory://root" } },
+				{ id: "agent", name: "read", args: { path: "agent://Worker" } },
+				{ id: "edit", name: "write", args: { path: "/outside/new.ts", content: "x" } },
+				{ id: "send", name: "write", args: { path: "agent://Worker", content: "Check this" } },
+			];
+			const results = specs.map(spec => ({
+				role: "toolResult" as const,
+				toolCallId: spec.id,
+				toolName: spec.name,
+				content: [{ type: "text" as const, text: "ok" }],
+				isError: false,
+				timestamp: 0,
+				...(spec.id === "send"
+					? { details: { message: { receipts: [{ to: "Worker", outcome: "injected" }] } } }
+					: {}),
+			}));
+			const live = createInteractiveModeContext();
+			live.toolActivity = "grouped";
+			for (const [index, spec] of specs.entries()) {
+				const pending = live.presentToolCall({ ...spec, tool: undefined, cwd: "/" });
+				pending.updateResult(results[index]!, false, spec.id);
+				pending.seal();
+			}
+			const replay = createInteractiveModeContext();
+			replay.toolActivity = "grouped";
+			// Batched calls can mount file reads later, when their results arrive.
+			const calls = specs.map(spec => ({
+				...reply(""),
+				stopReason: "toolUse" as const,
+				content: [{ type: "toolCall" as const, id: spec.id, name: spec.name, arguments: spec.args }],
+			}));
+			new UiHelpers(replay).renderSessionContext({
+				messages:
+					chronology === "sequential"
+						? calls.flatMap((call, index): AgentMessage[] => [call, results[index]!])
+						: [{ ...calls[0]!, content: calls.flatMap(call => call.content) }, ...results],
+			} as SessionContext);
+			const header = (ctx: InteractiveModeContext) =>
+				renderTranscript(ctx, 320).find(line => line.includes("6 tool calls"));
+			// Latest activity follows the display chronology, not the category order.
+			expect(header(replay)?.split(" · ").slice(0, 2)).toEqual(header(live)?.split(" · ").slice(0, 2));
+			for (const label of ["Files", "Skills", "Memory", "Agent reads", "Edits/writes", "Messages sent"]) {
+				expect(header(replay)).toContain(label);
+			}
+		},
+	);
 
 	it("preserves detailed, per-call concise and hidden presentation outside grouped mode", () => {
 		const ctx = createInteractiveModeContext();
