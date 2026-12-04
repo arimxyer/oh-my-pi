@@ -43,11 +43,12 @@ export function ircTitle(card: IrcMessage, theme: Theme): string {
 	}
 }
 
-/**
- * One IRC message as a card. Its title toggles its local fold; global expansion resets it.
- * In Tern, it folds into the surrounding work run instead of splitting it.
- */
-export function IrcMessageCard(props: { readonly message: IrcMessage; readonly expanded?: () => boolean }): JSXNode {
+/** One IRC message as a card. Its title toggles its local fold; global expansion resets it. */
+export function IrcMessageCard(props: {
+	readonly message: IrcMessage;
+	readonly expanded?: () => boolean;
+	readonly onToggle?: (expanded: boolean) => void;
+}): JSXNode {
 	const card = props.message;
 	const body = card.body ?? "";
 	const tail: TspSpan[] = [];
@@ -55,7 +56,7 @@ export function IrcMessageCard(props: { readonly message: IrcMessage; readonly e
 	if (card.kind === "workpool" && card.mode) tail.push({ s: "muted", t: ` ${cleanText(card.mode)}` });
 	if (card.replyTo) tail.push({ s: "muted", t: " reply" });
 	const collapsible = body.trim().length > 0;
-	const { expanded, toggle } = cardExpansion(props.expanded ?? false);
+	const { expanded, toggle } = cardExpansion(props.expanded ?? false, props.onToggle);
 	return (
 		<card
 			role={`omp.irc.${card.kind}`}

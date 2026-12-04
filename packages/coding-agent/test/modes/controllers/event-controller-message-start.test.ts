@@ -121,10 +121,10 @@ describe("EventController message_start (optimistic submission on InteractiveMod
 	});
 });
 
-describe("EventController IRC expiry", () => {
+describe("EventController transient IRC observations", () => {
 	const irc = (timestamp: number): CustomMessage<{ from: string; message: string }> => ({
 		role: "custom",
-		customType: "irc:incoming",
+		customType: "irc:relay",
 		content: "Ready",
 		display: true,
 		details: { from: "0-Main", message: `Ready ${timestamp}` },
@@ -142,7 +142,7 @@ describe("EventController IRC expiry", () => {
 		return { ctx, blocks: () => ctx.shell.transcript.blocks(), controller: new EventController(ctx) };
 	}
 
-	it("renders IRC messages immediately and removes live-region cards after the TTL, once per duplicate", async () => {
+	it("renders observations immediately and removes live-region cards after the TTL, once per duplicate", async () => {
 		const { ctx, blocks, controller } = setup();
 		const message = irc(1);
 		await feed(controller, { type: "irc_message", message }, { type: "irc_message", message });
