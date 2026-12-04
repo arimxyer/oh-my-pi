@@ -1,12 +1,18 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import type { ToolCall, UserMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
+import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { jsx } from "@oh-my-pi/pi-tui/jsx-runtime";
 import { corpusEnvironment, describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
-import { contextDisplay, createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
+import {
+	attachTerminal,
+	contextDisplay,
+	createInteractiveModeContext,
+	renderTranscript,
+} from "../../helpers/interactive-mode-context";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { type NativeNode, nativeShell } from "../../helpers/native-shell";
 import { assistantMessage } from "../../helpers/ucodingagen12";
@@ -18,6 +24,10 @@ beforeEach(async () => {
 	await Settings.init({ inMemory: true, overrides: { "display.smoothStreaming": false } });
 });
 afterEach(() => resetSettingsForTest());
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
 
 const messages: CustomMessage[] = (
 	[
@@ -141,6 +151,7 @@ describe("IRC tool activity visibility", () => {
 		for (const message of messages) helpers.addMessageToChat(message);
 		expectCoordination(render(), false);
 		toolActivity.set("detailed");
+		ctx.toolOutputExpanded = true;
 		expectCoordination(render(), true);
 	});
 
@@ -206,6 +217,70 @@ describe("IRC tool activity visibility", () => {
 		}
 	});
 
+	it("keeps expired and burst-evicted messages readable without expanding the automatic live list", async () => {
+		vi.useFakeTimers();
+		const { ctx, toolActivity } = context();
+		toolActivity.set("grouped");
+		contextDisplay(ctx).followActiveActivity.set(true);
+		const controller = new EventController(ctx);
+		// A live tool holds following records above terminal scrollback.
+		const running = ctx.presentToolCall({ id: "running", name: "bash", args: {}, tool: undefined, cwd: "/" });
+		ctx.noteActivity(running.block);
+		const incoming = Array.from({ length: 6 }, (_, index): CustomMessage => ({
+			...messages[0]!,
+			timestamp: 100,
+			content: `RETAINED_BODY_${index}`,
+			details: { id: `message-${index}`, from: "Scout", message: `RETAINED_BODY_${index}` },
+		}));
+		const render = () => renderTranscript(ctx).join("\n");
+		try {
+			for (const message of incoming) {
+				await controller.handleEvent({ type: "irc_message", message });
+				await controller.handleEvent({ type: "message_start", message: { ...message, timestamp: 101 } });
+			}
+			expect(render()).toContain("6 messages");
+			for (let index = 0; index < 6; index++) {
+				expect(render().split(`RETAINED_BODY_${index}`).length - 1).toBe(index < 2 ? 0 : 1);
+			}
+			vi.advanceTimersByTime(10_000);
+			expect(render()).not.toContain("RETAINED_BODY_");
+			expect(render()).toContain("6 messages");
+
+			const term = attachTerminal(ctx, { columns: 120, rows: 60, fullscreen: true });
+			try {
+				const row = term.screen().findIndex(line => line.includes("6 messages"));
+				expect(row).toBeGreaterThanOrEqual(0);
+				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+				// Following opened the live list; fold it, then explicitly open its full history.
+				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
+				const opened = term.screen().join("\n");
+				for (let index = 0; index < 6; index++) {
+					expect(opened.split(`RETAINED_BODY_${index}`).length - 1).toBe(1);
+				}
+				expect(ctx.toggleNewestToolCard()).toBe(true);
+				expect(render()).not.toContain("RETAINED_BODY_");
+				expect(ctx.toggleNewestToolCard()).toBe(true);
+				expect(render()).toContain("RETAINED_BODY_0");
+			} finally {
+				term.dispose();
+			}
+
+			for (const mode of ["detailed", "concise"] as const) {
+				toolActivity.set(mode);
+				expect(render()).not.toContain("RETAINED_BODY_");
+				ctx.toolOutputExpanded = true;
+				for (let index = 0; index < 6; index++) expect(render()).toContain(`RETAINED_BODY_${index}`);
+				ctx.toolOutputExpanded = false;
+			}
+			toolActivity.set("hidden");
+			ctx.toolOutputExpanded = true;
+			expect(render()).not.toContain("RETAINED_BODY_");
+		} finally {
+			running.seal();
+			controller.dispose();
+		}
+	});
+
 	const jobNotices: readonly [string, CustomMessage][] = [
 		[
 			"async-notify",
@@ -267,4 +342,44 @@ describe("IRC tool activity visibility", () => {
 			}
 		});
 	}
+	it("rebuilds retained messages once and does not replay their previews into new live activity", async () => {
+		vi.useFakeTimers();
+		const { ctx, helpers, toolActivity } = context();
+		toolActivity.set("grouped");
+		contextDisplay(ctx).followActiveActivity.set(true);
+		const controller = new EventController(ctx);
+		const message: CustomMessage = {
+			...messages[0]!,
+			details: { id: "stable-id", from: "Scout", message: "REBUILT_BODY" },
+		};
+		try {
+			await controller.handleEvent({ type: "irc_message", message });
+			vi.advanceTimersByTime(10_000);
+			controller.resetTranscriptAnchors();
+			ctx.shell.transcript.stage();
+			helpers.renderSessionContext({ messages: [{ ...message, timestamp: 200 }] } as SessionContext);
+			ctx.shell.transcript.commit();
+			for (const type of ["irc_message", "message_start"] as const) {
+				await controller.handleEvent({ type, message });
+			}
+			const next: CustomMessage = {
+				...message,
+				details: { id: "next-id", from: "Builder", message: "NEW_LIVE_BODY" },
+			};
+			await controller.handleEvent({ type: "irc_message", message: next });
+			let text = renderTranscript(ctx).join("\n");
+			expect(text).toContain("2 messages");
+			expect(text).toContain("NEW_LIVE_BODY");
+			expect(text).not.toContain("REBUILT_BODY");
+			ctx.noteActivity();
+			expect(ctx.toggleNewestToolCard()).toBe(true);
+			text = renderTranscript(ctx).join("\n");
+			expect(text.split("REBUILT_BODY").length - 1).toBe(1);
+			expect(text.split("NEW_LIVE_BODY").length - 1).toBe(1);
+			vi.advanceTimersByTime(10_000);
+			expect(renderTranscript(ctx).join("\n")).toContain("NEW_LIVE_BODY");
+		} finally {
+			controller.dispose();
+		}
+	});
 });

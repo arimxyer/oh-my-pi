@@ -7269,6 +7269,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		message: AgentMessage,
 		options?: {
 			readonly imageLinks?: readonly (string | undefined)[];
+			readonly activityPreview?: Accessor<boolean>;
 			readonly live?: boolean;
 			readonly before?: TranscriptBlock;
 		},

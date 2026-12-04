@@ -997,6 +997,7 @@ export interface InteractiveModeContext {
 		message: AgentMessage,
 		options?: {
 			imageLinks?: readonly (string | undefined)[];
+			activityPreview?: Accessor<boolean>;
 			live?: boolean;
 		},
 	): TranscriptBlock[];
@@ -1009,6 +1010,7 @@ export interface InteractiveModeContext {
 		message: AgentMessage,
 		options?: {
 			readonly imageLinks?: readonly (string | undefined)[];
+			readonly activityPreview?: Accessor<boolean>;
 			readonly live?: boolean;
 			readonly before?: TranscriptBlock;
 		},

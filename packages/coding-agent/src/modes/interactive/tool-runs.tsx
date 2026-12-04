@@ -29,6 +29,9 @@ export interface ToolRunMember {
 	readonly latest: Accessor<string | undefined>;
 	readonly thinking?: Accessor<number>;
 	readonly completions?: number;
+	readonly messages?: number;
+	/** Automatic following shows only current previews; explicit expansion shows all records. */
+	readonly preview?: Accessor<boolean>;
 	readonly endsRun?: Accessor<boolean>;
 	/** Request statistics join existing work without starting a group of their own. */
 	readonly usage?: UsageRowProps;
@@ -172,6 +175,7 @@ export class ToolRuns {
 							member.names().length,
 							member.endsRun?.(),
 							member.visible?.(),
+							member.preview?.(),
 							member.running(),
 							member.failed(),
 							member.failedJobs?.(),
@@ -193,7 +197,7 @@ export class ToolRuns {
 		return choice;
 	}
 
-	#open(first: TranscriptBlock): boolean {
+	#open(first: TranscriptBlock, follow = true): boolean {
 		const epoch = this.#epoch();
 		const choice = this.#choiceOf(first)();
 		if (choice !== undefined && choice.epoch === epoch) return choice.open;
@@ -202,7 +206,7 @@ export class ToolRuns {
 		// A global toggle, including Ctrl+O back to folded, outranks automatic following.
 		return (
 			this.#host.expandAll() ||
-			(epoch === 0 && this.#host.followActive() && this.#runs().get(first)?.follow === true)
+			(follow && epoch === 0 && this.#host.followActive() && this.#runs().get(first)?.follow === true)
 		);
 	}
 
@@ -212,9 +216,14 @@ export class ToolRuns {
 	}
 
 	folded(block: TranscriptBlock | undefined): boolean {
-		if (!block || !this.#host.grouped()) return false;
+		if (!block) return false;
+		const preview = this.#members().get(block)?.preview;
+		if (!this.#host.grouped()) return preview?.() === false && !this.#host.expandAll();
 		const run = this.#runs().get(block)?.blocks;
-		return run !== undefined && !this.#open(run[0]!);
+		if (!run) return false;
+		const first = run[0]!;
+		if (!this.#open(first)) return true;
+		return preview?.() === false && !this.#open(first, false);
 	}
 
 	/** Sibling position within the activity run; layout never invents tool dependencies. */
@@ -227,7 +236,8 @@ export class ToolRuns {
 		for (let i = run.length - 1; i >= 0; i--) {
 			const last = run[i]!;
 			const member = members.get(last);
-			if (member && !member.usage && member.visible?.() !== false) return last === block ? "last" : "branch";
+			if (member && !member.usage && member.visible?.() !== false && !this.folded(last))
+				return last === block ? "last" : "branch";
 		}
 		return undefined;
 	}
@@ -335,6 +345,7 @@ export class ToolRuns {
 		let running = false;
 		let thoughts = 0;
 		let completions = 0;
+		let messages = 0;
 		let failed = 0;
 		let failedJobs = 0;
 		let latest: string | undefined;
@@ -344,6 +355,7 @@ export class ToolRuns {
 			if (!info) continue;
 			thoughts += info.thinking?.() ?? 0;
 			completions += info.completions ?? 0;
+			messages += info.messages ?? 0;
 			for (const name of info.names()) counts.set(name, (counts.get(name) ?? 0) + 1);
 			const live = info.running();
 			if (live) running = true;
@@ -355,12 +367,13 @@ export class ToolRuns {
 		}
 		let calls = 0;
 		for (const count of counts.values()) calls += count;
-		if (calls === 0 && thoughts === 0 && completions === 0) return undefined;
+		if (calls === 0 && thoughts === 0 && completions === 0 && messages === 0) return undefined;
 		const shown = this.#open(block);
 		const countsLabel = [
 			thoughts > 0 ? `${thoughts} thinking block${thoughts === 1 ? "" : "s"}` : undefined,
 			calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : undefined,
 			completions > 0 ? `${completions} completion${completions === 1 ? "" : "s"}` : undefined,
+			messages > 0 ? `${messages} message${messages === 1 ? "" : "s"}` : undefined,
 		]
 			.filter(Boolean)
 			.join(" · ");
