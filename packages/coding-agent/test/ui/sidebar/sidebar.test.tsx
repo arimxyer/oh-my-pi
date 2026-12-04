@@ -22,6 +22,8 @@ import type { SessionIdentity, StatusFacts } from "../../../src/ui/status/facts"
 import type { ProjectPortsResult } from "../../../src/exec/project-ports";
 import { sessionAccentHex } from "../../../src/ui/status/accent";
 import { FG_DEFAULT, fgSgr } from "@oh-my-pi/pi-tui/theme/color";
+import type { UnitSnapshot } from "../../../src/daemon/protocol";
+import type { JobsPanelSnapshot } from "../../../src/ui/overlays/pickers/jobs-panel";
 
 function facts(cwd = "/project", sessionId = "one", sessionName?: string): SessionIdentity {
 	return { cwd, sessionId, ...(sessionName ? { sessionName } : {}) };
@@ -193,6 +195,138 @@ describe("session sidebar", () => {
 		}
 	});
 
+	test.each([36, 24])(
+		"groups finished Jobs without hiding failures and follows transitions at %i columns",
+		columns => {
+			const model = new SidebarModel();
+			const opened: (string | undefined)[] = [];
+			const jobs = signal<JobsPanelSnapshot>({
+				running: [],
+				recent: [
+					{ id: "done", type: "bash", status: "completed", label: "Completed command", startTime: 1 },
+					{ id: "cancelled", type: "eval", status: "cancelled", label: "Cancelled command", startTime: 1 },
+				],
+			});
+			const units: UnitSnapshot[] = Array.from({ length: 10 }, (_, index) => ({
+				id: `unit-${index}`,
+				kind: "proc",
+				scope: { kind: "project", dir: "/project" },
+				key: `fixture-service-${index}-${"long-name-".repeat(6)}`,
+				label: "",
+				generation: "one",
+				state: "exited",
+				pids: [],
+				createdAt: 1,
+				startedAt: 1,
+				exitedAt: 2,
+				exitCode: index === 0 ? undefined : 0,
+				restartCount: 0,
+				outputBytes: 0,
+				leases: 0,
+				supervised: true,
+				policy: { hold: "persist", idleMs: 0, onIdle: "stop", restart: "no", survive: "exec" },
+			}));
+			model.source.set({ ...source(), jobs, openJobs: id => opened.push(id) });
+			model.services.set(units);
+			model.collapsed.set(new Set(["agents", "stash", "ports", "session"]));
+			const subagents = new SubagentHudModel();
+			subagents.collapsed.set(true);
+			const term = createTestTerminal(
+				() => ({
+					main: (
+						<Sidebar
+							model={model}
+							todo={new TodoHudModel()}
+							subagents={subagents}
+							rows={() => 40}
+							focused={() => true}
+							onEscape={() => {}}
+						/>
+					),
+				}),
+				{ columns, rows: 40, theme: loadThemeSync("dark") },
+			);
+			const text = () => term.screen().join("\n");
+			try {
+				expect(text()).toContain("└─ 12 finished");
+				expect(text()).not.toContain("fixture-service");
+				expect(text()).not.toContain("Completed command");
+				expect(text()).not.toContain("Cancelled command");
+				expect(text()).not.toContain("exited");
+				expect(text()).toContain("View details");
+				const summaryRow = term.screen().findIndex(row => row.includes("12 finished"));
+				term.mouse({ row: summaryRow, col: 8, button: "left", action: "press", mods: [] });
+				term.mouse({ row: summaryRow, col: 8, button: "left", action: "release", mods: [] });
+				expect(opened).toEqual([undefined]);
+				model.selectedSection.set("jobs");
+				term.focus(term.surface.main()[0]!);
+				term.press("v");
+				expect(opened).toEqual([undefined, undefined]);
+
+				jobs.set({
+					...jobs(),
+					running: [{ id: "live", type: "bash", status: "running", label: "Active command", startTime: 1 }],
+					recent: [
+						{ id: "bad", type: "eval", status: "failed", label: "Failed command", startTime: 1 },
+						...jobs().recent,
+					],
+				});
+				model.services.set([
+					{ ...units[0]!, key: "Active service", state: "ready", exitedAt: undefined, exitCode: undefined },
+					{ ...units[1]!, key: "Failed service", state: "failed", exitCode: 1 },
+					{ ...units[2]!, key: "Abnormal service", exitCode: 9 },
+					...units.slice(3),
+				]);
+				term.render();
+				expect(text()).toContain("Jobs · 2 running");
+				expect(text()).toContain("├─ ⟳ Active command");
+				expect(text()).toContain("Failed command");
+				expect(text()).toContain("Active service");
+				expect(text()).toContain("Failed service");
+				expect(text()).toContain("Abnormal service");
+				expect(text()).toContain("exited(9)");
+				expect(text()).toContain("└─ 9 finished");
+				expect(text()).not.toContain("fixture-service");
+				const summaryIndex = term.screen().findIndex(row => row.includes("9 finished"));
+				expect(
+					term
+						.screen()
+						.slice(0, summaryIndex)
+						.filter(row => row.includes("└─")),
+				).toEqual([]);
+
+				// A restarting unit's previous nonzero exit is not a terminal failure or a finished row.
+				for (const state of ["starting", "running", "restarting", "stopping"] as const) {
+					model.services.set([{ ...units[0]!, key: "Transition", state, exitCode: 1 }]);
+					term.render();
+					expect(text()).toContain("Transition");
+					expect(text()).toContain(state);
+					expect(text()).toContain("Jobs · 2 running");
+					expect(text()).toContain("└─ 2 finished");
+				}
+				jobs.set({
+					running: [],
+					recent: [...jobs().running, ...jobs().recent].map(job => ({ ...job, status: "completed" })),
+				});
+				model.services.set(units);
+				term.render();
+				expect(text()).toContain("└─ 14 finished");
+				expect(text()).not.toContain("Active command");
+				expect(text()).not.toContain("Failed command");
+				expect(text()).not.toContain("Failed service");
+				expect(text()).not.toContain("running");
+				jobs.set({ running: [], recent: [] });
+				model.services.set([]);
+				term.render();
+				expect(text()).toContain("Jobs · none");
+				expect(text()).not.toContain("finished");
+				expect(text()).toContain("View details");
+			} finally {
+				term.dispose();
+			}
+		},
+	);
+
 	test.each([36, 24])("cycles sections backwards through the same visible sections at %i columns", columns => {
 		const model = new SidebarModel();
 		const todo = new TodoHudModel();
@@ -237,12 +371,17 @@ describe("session sidebar", () => {
 	test("keeps process history available when recent task runs fill the general job history", () => {
 		const task = { id: "task", type: "task", status: "completed" as const, label: "Agent work", startTime: 1 };
 		const command = { id: "command", type: "bash", status: "completed" as const, label: "Command", startTime: 0 };
+		const commands = Array.from({ length: 12 }, (_, index) => ({
+			...command,
+			id: `command-${index}`,
+			status: index === 11 ? ("failed" as const) : ("completed" as const),
+		}));
 		const snapshot = sidebarJobs({
 			running: [task, command],
-			recent: [...Array.from({ length: 12 }, () => task), command],
+			recent: [...Array.from({ length: 12 }, () => task), ...commands],
 		});
 		expect(snapshot.running).toEqual([command]);
-		expect(snapshot.recent).toEqual([command]);
+		expect(snapshot.recent).toEqual(commands);
 	});
 
 	test("bounds safe stash previews, opens menus rather than restoring, and keeps View all keyboard-accessible", () => {
