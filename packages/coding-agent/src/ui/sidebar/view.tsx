@@ -492,49 +492,51 @@ export function Sidebar(props: SidebarProps): JSXNode {
 							const snapshot = jobs();
 							if (!snapshot) return undefined;
 							const running =
-								snapshot.running.length + model.services().filter(unit => !TERMINAL_STATES[unit.state]).length;
+								snapshot.running.reduce((count, job) => count + Number(job.status === "running"), 0) +
+								snapshot.recent.reduce((count, job) => count + Number(job.status === "running"), 0) +
+								model.services().filter(unit => !TERMINAL_STATES[unit.state]).length;
 							if (running) return `${running} running`;
 							return snapshot.recent.length || model.services().length ? undefined : "none";
 						},
 						() => {
 							const snapshot = jobs();
 							if (!snapshot) return line([{ t: "Jobs unavailable", s: "muted" }]);
-							const all = [...snapshot.running, ...snapshot.recent].filter(
-								job => job.status === "running" || job.status === "failed",
-							);
-							const services = model
-								.services()
-								.filter(
-									unit => unit.state !== "exited" || (unit.exitCode !== undefined && unit.exitCode !== 0),
-								);
-							const finished =
-								snapshot.running.length +
-								snapshot.recent.length +
-								model.services().length -
-								all.length -
-								services.length;
+							const all = [...snapshot.running, ...snapshot.recent];
+							const active = all.filter(job => job.status === "running");
+							const services = model.services().filter(unit => !TERMINAL_STATES[unit.state]);
+							let finished = 0;
+							let failed = 0;
+							for (const job of all) {
+								if (job.status === "failed") failed++;
+								else if (job.status !== "running") finished++;
+							}
+							for (const unit of model.services()) {
+								if (unit.state === "failed") failed++;
+								else if (TERMINAL_STATES[unit.state]) finished++;
+							}
 							const symbols = currentTheme().symbols;
 							const sep = symbols.symbol("sep.dot");
 							return (
 								<col>
-									{all.map((job, index) => {
+									{active.map((job, index) => {
 										const row: JobTreePlace = {
 											depth: 1,
 											rails: [],
-											last: index === all.length - 1 && services.length === 0 && finished === 0,
+											last:
+												index === active.length - 1 &&
+												services.length === 0 &&
+												finished === 0 &&
+												failed === 0,
 											parent: false,
 										};
 										const guide = { t: jobTreeGuide(row, symbols), s: "dim" };
-										const [glyph, tone] = JOB_STATUS[job.status];
+										const glyph = "status.running";
 										const elapsed = formatDuration(Math.max(0, (job.endTime ?? Date.now()) - job.startTime));
 										return line(
 											[
 												guide,
-												{ t: `${symbols.symbol(glyph)} `, s: tone },
-												{
-													t: sidebarText(job.caption ?? job.intent ?? job.label),
-													s: job.status === "running" ? undefined : "muted",
-												},
+												{ t: `${symbols.symbol(glyph)} `, s: "accent" },
+												{ t: sidebarText(job.caption ?? job.intent ?? job.label) },
 												{ t: `${sep}${elapsed}`, s: "dim" },
 												...(job.ownerId && job.ownerId !== snapshot.rootId
 													? [{ t: `${sep}${sidebarText(formatTaskId(job.ownerId))}`, s: "dim" }]
@@ -548,18 +550,16 @@ export function Sidebar(props: SidebarProps): JSXNode {
 										const row: JobTreePlace = {
 											depth: 1,
 											rails: [],
-											last: index === services.length - 1 && finished === 0,
+											last: index === services.length - 1 && finished === 0 && failed === 0,
 											parent: false,
 										};
-										const failedExit =
-											unit.state === "exited" && unit.exitCode !== undefined && unit.exitCode !== 0;
-										const [glyph, tone] = SERVICE_STATUS[failedExit ? "failed" : unit.state];
+										const [glyph, tone] = SERVICE_STATUS[unit.state];
 										return line(
 											[
 												{ t: jobTreeGuide(row, symbols), s: "dim" },
 												{ t: `${symbols.symbol(glyph)} `, s: tone },
 												{ t: sidebarText(unit.key) },
-												{ t: `${sep}${unit.state}${failedExit ? `(${unit.exitCode})` : ""}`, s: tone },
+												{ t: `${sep}${unit.state}`, s: tone },
 												{
 													t: `${sep}${formatDuration(Math.max(0, (unit.exitedAt ?? Date.now()) - unit.startedAt))}`,
 													s: "dim",
@@ -573,10 +573,24 @@ export function Sidebar(props: SidebarProps): JSXNode {
 										line(
 											[
 												{
-													t: jobTreeGuide({ depth: 1, rails: [], last: true, parent: false }, symbols),
+													t: jobTreeGuide(
+														{ depth: 1, rails: [], last: failed === 0, parent: false },
+														symbols,
+													),
 													s: "dim",
 												},
 												{ t: `${finished} finished`, s: "muted" },
+											],
+											"jobs",
+										)}
+									{failed > 0 &&
+										line(
+											[
+												{
+													t: jobTreeGuide({ depth: 1, rails: [], last: true, parent: false }, symbols),
+													s: "dim",
+												},
+												{ t: `${symbols.symbol("status.error")} ${failed} failed`, s: "error" },
 											],
 											"jobs",
 										)}
@@ -723,14 +737,6 @@ export function Sidebar(props: SidebarProps): JSXNode {
 type SidebarFooter = "full" | "focused" | "close-key" | "unfocused" | "toggle-key";
 const FOCUSED_FOOTERS: readonly SidebarFooter[] = ["full", "focused", "close-key"];
 const UNFOCUSED_FOOTERS: readonly SidebarFooter[] = ["unfocused", "toggle-key"];
-
-/** A job's state as a status glyph in its tone, the symbols and tones session and agent lists use. */
-const JOB_STATUS: Readonly<Record<"running" | "completed" | "failed" | "cancelled", readonly [string, string]>> = {
-	running: ["status.running", "accent"],
-	completed: ["status.success", "success"],
-	failed: ["status.error", "error"],
-	cancelled: ["status.aborted", "muted"],
-};
 
 const SERVICE_STATUS: Readonly<
 	Record<"starting" | "running" | "ready" | "restarting" | "stopping" | "exited" | "failed", readonly [string, string]>
