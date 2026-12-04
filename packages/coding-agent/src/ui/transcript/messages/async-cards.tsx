@@ -420,6 +420,7 @@ export function IrcMessageBlock(props: {
 	expanded: Reactive<boolean>;
 	visible: Reactive<boolean>;
 	onToggle?: (expanded: boolean) => void;
+	preview?: () => boolean;
 }): JSXNode {
 	const { customType, details, timestamp } = props.message;
 	const card = ircMessage(customType, details as IrcMessageDetails | undefined, timestamp) ?? {
@@ -428,7 +429,12 @@ export function IrcMessageBlock(props: {
 	};
 	return (
 		<ToolActivity visible={props.visible} chatPart="note">
-			<IrcMessageCard message={card} expanded={() => read(props.expanded)} onToggle={props.onToggle} />
+			<IrcMessageCard
+				message={card}
+				expanded={() => read(props.expanded)}
+				onToggle={props.onToggle}
+				preview={props.preview}
+			/>
 		</ToolActivity>
 	);
 }
