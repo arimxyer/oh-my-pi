@@ -240,14 +240,13 @@ export class ToolRuns {
 	edge(block: TranscriptBlock | undefined): ActivityEdge | undefined {
 		if (!block || !this.#host.grouped()) return undefined;
 		const run = this.#runs().get(block)?.blocks;
-		if (!run) return undefined;
+		if (!run || !this.#open(run[0]!)) return undefined;
 		const members = this.#members();
 		// Read visibility in the mounted branch's scope, never in a long-lived computed that can retain calls.
 		for (let i = run.length - 1; i >= 0; i--) {
 			const last = run[i]!;
 			const member = members.get(last);
-			if (member && !member.usage && member.visible?.() !== false && !this.folded(last))
-				return last === block ? "last" : "branch";
+			if (member && !member.usage && member.visible?.() !== false) return last === block ? "last" : "branch";
 		}
 		return undefined;
 	}
