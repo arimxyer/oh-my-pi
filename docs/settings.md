@@ -1081,7 +1081,7 @@ Commands and the shortcut change the current session. Set `tui.sidebar: true` to
 Sidebar text wraps to the available width.
 The Session section shows the title, preset, working directory, and the status line's session cost breakdown.
 The title uses the normal session accent, unless `statusLine.sessionAccent` is off.
-The status line hides its path and cost only while the side lane is visible and Session is expanded.
+The status line hides its path, cost, and session title only while the side lane is visible and Session is expanded.
 It keeps them when Session is collapsed, the lane is hidden, or a temporary panel is open.
 The Subagents section lists running agents, the viewed agent, and the three latest finished agents; the agent hub keeps the rest.
 It draws the agents under Main, by which agent spawned which. Listed agents keep their ancestors.

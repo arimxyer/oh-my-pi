@@ -66,7 +66,7 @@ export function statusSegs(settings: StatusLineSettings, facts: StatusFacts): St
 	const collect = (ids: readonly StatusLineSegmentId[]) =>
 		ids.flatMap(id => {
 			if (badge && id === "subagents") return [];
-			if (facts.sessionDetailsInSidebar && (id === "path" || id === "cost")) return [];
+			if (facts.sessionDetailsInSidebar && (id === "path" || id === "cost" || id === "session_name")) return [];
 			const segView = segmentView(id, facts, effective);
 			return segView ? [{ id, view: segView }] : [];
 		});
