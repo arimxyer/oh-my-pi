@@ -42,6 +42,7 @@ import type { CostGateApi } from "../session/cost-gate";
 import type { CustomMessage } from "../session/messages";
 import type { UsageStatistics } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
+import type { SavedDraft } from "../session/draft-stash";
 import type { ToolChoiceQueue } from "../session/tool-choice-queue";
 import { TaskTool } from "../task";
 import type { PerCallModelAdvertisement } from "../task/model-approval";
@@ -333,6 +334,8 @@ export interface ToolSession {
 	getEvalSessionId?: () => string | null;
 	/** Get session file */
 	getSessionFile: () => string | null;
+	/** Read unsent drafts only when the calling tool-state id owns the live stash. */
+	getSavedDrafts?: (callerSessionId: string | null) => readonly SavedDraft[] | undefined;
 	/**
 	 * Owning journal; full SDK managers also supply registered identity and the
 	 * cost ledger (`appendModelUsage`) without changing advisor-local IDs.
