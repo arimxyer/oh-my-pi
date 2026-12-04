@@ -18,6 +18,7 @@ import * as sessionListingModule from "@oh-my-pi/pi-coding-agent/session/session
 import { loadEntriesFromFile, loadSessionFile } from "@oh-my-pi/pi-coding-agent/session/session-loader";
 import { ForkSourceNotFoundError, SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { FileSessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
+import { DraftStash, savedDraftContent } from "../src/session/draft-stash";
 
 const args = (overrides: Partial<Args>): Args => ({
 	messages: [],
@@ -254,6 +255,34 @@ describe("createSessionManager — missing session (#2084)", () => {
 			}
 		},
 	);
+
+	it.each(["path", "selector"] as const)("inherits only active private drafts in a CLI --fork via %s", async route => {
+		const source = SessionManager.create(cwd, sessionDir);
+		try {
+			source.appendMessage({ role: "user", content: "fork source", timestamp: 1 });
+			const stash = new DraftStash(source);
+			const removed = await stash.save(savedDraftContent(["removed synthetic draft"]));
+			const saved = await stash.save(savedDraftContent(["active synthetic draft"]));
+			await stash.remove(removed.id);
+			const sourceFile = source.getSessionFile()!;
+			if (route === "selector") resolvesTo(sessionInfo(source.getSessionId(), sourceFile, cwd));
+			const forked = await createSessionManager(
+				args({ fork: route === "path" ? sourceFile : source.getSessionId(), sessionDir }),
+				cwd,
+				stubSettings,
+			);
+			try {
+				expect(new DraftStash(forked!).list()).toEqual([saved]);
+				await new DraftStash(forked!).remove(saved.id);
+				expect(stash.list()).toEqual([saved]);
+				expect(await Bun.file(forked!.getSessionFile()!).text()).not.toContain("removed synthetic draft");
+			} finally {
+				await forked?.close();
+			}
+		} finally {
+			await source.close();
+		}
+	});
 
 	it.each([
 		{ label: "a missing source", streaming: false },

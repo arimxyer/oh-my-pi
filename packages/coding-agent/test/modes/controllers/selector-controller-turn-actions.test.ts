@@ -48,6 +48,7 @@ function harness(draft = "") {
 		eventController: { resetTranscriptAnchors: () => {} },
 		statusLine: { refresh: () => {} },
 		prepareSessionSwitch: async () => {},
+		preserveDraft: async () => {},
 		cancelGoalContinuation: () => {},
 		cancelPendingSubmission: () => false,
 		updatePendingMessagesDisplay: () => {},

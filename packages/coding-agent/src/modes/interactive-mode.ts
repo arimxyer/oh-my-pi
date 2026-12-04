@@ -152,7 +152,14 @@ import {
 import type { SessionWorktree } from "../worktree/backend";
 import type { ShakeMode } from "../session/shake-types";
 import { BUILTIN_SLASH_COMMAND_RESERVED_NAMES, buildTuiBuiltinSlashCommands } from "../slash-commands/builtin-registry";
-import { scanProjectPorts, type ProjectPortsResult } from "../exec/project-ports";
+import {
+	projectListenerAddress,
+	projectListenerBrowserUrl,
+	scanProjectPorts,
+	type ProjectListener,
+} from "../exec/project-ports";
+import { readProjectServiceLogs, serviceStatus } from "../launch/services";
+import type { UnitSnapshot } from "../daemon/protocol";
 import { formatProjectPortsReport } from "../slash-commands/helpers/ports";
 import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
 import { formatCoarseDuration } from "./view-model/chrome/format";
@@ -492,6 +499,7 @@ import { applyFileLinkSetting } from "../utils/file-links";
 import { openPath } from "../utils/open";
 import { AppFrame } from "./interactive/frame";
 import { followSidebar } from "../ui/sidebar/controller";
+import { sidebarJobs } from "../ui/sidebar/model";
 import { SessionStatusLine } from "./interactive/status-line";
 import type { MessageFaceEnv } from "./interactive/messages";
 import { type DisplayFlags, TranscriptPresenter } from "./interactive/transcript";
@@ -1393,7 +1401,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	#sessionInfoOverlayHandle: OverlayHandle | undefined;
 	#spotlightSheetHandle: OverlayHandle | undefined;
 	#jobsSheetHandle: OverlayHandle | undefined;
-	#portsSheetHandle: OverlayHandle | undefined;
+	#sidebarReportHandle: OverlayHandle | undefined;
+	#sidebarActionAbort: AbortController | undefined;
 	#jobsSheetTimer: NodeJS.Timeout | undefined;
 	/** The last frame presented (seeds a new recorder or stream viewer). */
 	#lastFrame: PresentedFrame | undefined;
@@ -1565,7 +1574,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	clearTransientSessionUi(options?: { viewOnly?: boolean }): void {
 		this.#stashController.cancel();
-		this.#portsSheetHandle?.close();
+		this.#sidebarReportHandle?.close();
+		this.#sidebarActionAbort?.abort();
 		this.#hideSessionInfo();
 		this.#working.clear();
 		this.#presenter.noteActivity();
@@ -1925,12 +1935,14 @@ export class InteractiveMode implements InteractiveModeContext {
 			},
 			viewedAgent: () => (this.focusedAgentId === MAIN_AGENT_ID ? undefined : this.focusedAgentId),
 			agentFailed: id => this.#observerRegistry.getSession(id)?.status === "failed",
-			jobs: () => this.viewSession.getAsyncJobTree() ?? undefined,
-			openJobs: id => this.showJobsSheet(id),
+			jobs: () => this.viewSession.getAsyncJobTree({ recentLimit: Infinity }) ?? undefined,
+			openJobs: id => (id ? this.#showJobsSheet(id, true) : void this.#showSidebarJobsChooser()),
+			openService: unit => void this.#showServiceSheet(unit),
 			stash: () =>
 				!this.collabGuest && this.viewSession === this.session ? this.#stashController.sidebar() : undefined,
 			openStash: (sessionId, id) => void this.#stashController.open(sessionId, id),
 			openPorts: () => void this.#showPortsSheet(),
+			openPort: listener => void this.#showPortActions(listener),
 			openAgents: () => this.showAgentHub(),
 			focusAgent: id => {
 				const ref = getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global()).get(id);
@@ -1952,7 +1964,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#effect(() => {
 			const { sessionId, cwd } = this.statusLine.identity();
 			untrack(() => {
-				if (sessionId !== portsOwner.sessionId || cwd !== portsOwner.cwd) this.#portsSheetHandle?.close();
+				if (sessionId !== portsOwner.sessionId || cwd !== portsOwner.cwd) {
+					this.#sidebarReportHandle?.close();
+					this.#sidebarActionAbort?.abort();
+				}
 				portsOwner = { sessionId, cwd };
 			});
 		});
@@ -6266,7 +6281,8 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	stop(): void {
 		this.#cancelStartupBackground?.();
-		this.#portsSheetHandle?.close();
+		this.#sidebarReportHandle?.close();
+		this.#sidebarActionAbort?.abort();
 		this.#frame.releaseStartupKeys();
 		this.#closeAttempt?.abort();
 		this.syncIdleMaintenanceView(null);
@@ -6895,17 +6911,123 @@ export class InteractiveMode implements InteractiveModeContext {
 		return this.#stashController.command(args, input);
 	}
 
+	async #showPortActions(listener: ProjectListener): Promise<void> {
+		const address = projectListenerAddress(listener);
+		const http = projectListenerBrowserUrl(listener, "http");
+		const https = projectListenerBrowserUrl(listener, "https");
+		const choice = await this.#chooseSidebarAction(`TCP ${address} · choose protocol`, [
+			{ label: "1. Copy address", description: address },
+			{ label: "2. Open as HTTP", description: http },
+			{ label: "3. Open as HTTPS", description: https },
+			"4. Back",
+		]);
+		if (choice === "1. Copy address") await this.#copyToClipboardWithStatus(address);
+		else if (choice === "2. Open as HTTP") this.openInBrowser(http);
+		else if (choice === "3. Open as HTTPS") this.openInBrowser(https);
+	}
+
+	async #showSidebarJobsChooser(): Promise<void> {
+		const snapshot = sidebarJobs(
+			this.viewSession.getAsyncJobTree({ recentLimit: Infinity }) ?? { running: [], recent: [] },
+		);
+		const jobs = [...snapshot.running, ...snapshot.recent];
+		const services = this.#frame.sidebar.services.peek();
+		const entries = [
+			...jobs.map((job, index) => ({
+				label: `${index + 1}. ${sanitizeText(job.caption ?? job.intent ?? job.label)}`,
+				description: `${job.type} · ${job.status}`,
+				open: () => this.#showJobsSheet(job.id, true),
+			})),
+			...services.map((unit, index) => ({
+				label: `${jobs.length + index + 1}. ${unit.key}`,
+				description: `service · ${unit.state}`,
+				open: () => void this.#showServiceSheet(unit),
+			})),
+		];
+		const choice = await this.#chooseSidebarAction("Jobs · commands and services", [
+			...entries.map(({ label, description }) => ({ label, description })),
+			"Back",
+		]);
+		entries.find(entry => entry.label === choice)?.open();
+	}
+
+	async #chooseSidebarAction(title: string, options: ExtensionUISelectItem[]): Promise<string | undefined> {
+		if (this.#sidebarActionAbort) return undefined;
+		const abort = new AbortController();
+		this.#sidebarActionAbort = abort;
+		const session = this.viewSession;
+		const owner = this.statusLine.identity();
+		try {
+			const choice = await this.showHookSelector(title, options, { signal: abort.signal }, { overlay: true });
+			const current = this.statusLine.identity();
+			return !abort.signal.aborted &&
+				this.viewSession === session &&
+				current.sessionId === owner.sessionId &&
+				current.cwd === owner.cwd
+				? choice
+				: undefined;
+		} finally {
+			if (this.#sidebarActionAbort === abort) this.#sidebarActionAbort = undefined;
+		}
+	}
+
+	#showServiceSheet(unit: UnitSnapshot): Promise<void> {
+		return this.#showSidebarReport(
+			`Service ${unit.key}`,
+			"Reading service status and output…",
+			() => readProjectServiceLogs(unit),
+			result =>
+				shortenEmbeddedPaths(
+					sanitizeText(
+						[
+							serviceStatus(result.unit),
+							result.unit.command,
+							result.unit.cwd && `Cwd: ${result.unit.cwd}`,
+							result.unit.exitCode !== undefined && `Exit code: ${result.unit.exitCode}`,
+							"",
+							result.text || "No output recorded.",
+						]
+							.filter(line => line !== undefined && line !== false)
+							.join("\n"),
+					),
+				),
+		);
+	}
+
 	/** A fresh read-only observation, never a submitted command or a live port monitor. */
 	async #showPortsSheet(): Promise<void> {
-		if (this.#portsSheetHandle) return;
+		return this.#showSidebarReport(
+			"Project TCP ports",
+			"Scanning project listeners…",
+			async cwd => {
+				try {
+					return await scanProjectPorts(cwd);
+				} catch (error) {
+					return { status: "unavailable", reason: errorMessage(error) } as const;
+				}
+			},
+			(result, cwd) => {
+				this.#frame.sidebar.ports.set(result);
+				return formatProjectPortsReport(cwd, result, { relativeTo: Date.now() });
+			},
+		);
+	}
+
+	async #showSidebarReport<T>(
+		title: string,
+		loading: string,
+		load: (cwd: string) => Promise<T>,
+		display: (result: T, cwd: string) => string,
+	): Promise<void> {
+		if (this.#sidebarReportHandle) return;
 		const session = this.viewSession;
 		const { sessionId, cwd } = this.statusLine.identity();
-		const report = signal("Scanning project listeners…");
+		const report = signal(loading);
 		const native = this.shell.native();
 		const lane = () => composerLane(this.shell);
 		const panel = () =>
 			jsx(ReportPanel, {
-				title: "Project TCP ports",
+				title,
 				body: () => jsx(AnsiText, { text: report() }),
 				closeKey: "Esc",
 				focused: () => true,
@@ -6913,26 +7035,24 @@ export class InteractiveMode implements InteractiveModeContext {
 				onClose: () => handle.close(),
 			});
 		const onClose = () => {
-			if (this.#portsSheetHandle === handle) this.#portsSheetHandle = undefined;
+			if (this.#sidebarReportHandle === handle) this.#sidebarReportHandle = undefined;
 		};
 		const handle = native
-			? showSheet(this.shell, { title: "Project TCP ports", size: "md", modal: true }, panel, { onClose })
+			? showSheet(this.shell, { title, size: "md", modal: true }, panel, { onClose })
 			: this.shell.overlays.show(() => composerRowsSheet(lane, panel()), {
 					focus: root => root.children()[0] ?? root,
 					onClose,
 				});
-		this.#portsSheetHandle = handle;
-		let result: ProjectPortsResult;
+		this.#sidebarReportHandle = handle;
 		try {
-			result = await scanProjectPorts(cwd);
+			const result = await load(cwd);
+			const current = this.statusLine.identity();
+			if (handle.closed || this.viewSession !== session || current.sessionId !== sessionId || current.cwd !== cwd)
+				return;
+			report.set(display(result, cwd));
 		} catch (error) {
-			result = { status: "unavailable", reason: errorMessage(error) };
+			if (!handle.closed) report.set(`Unavailable: ${errorMessage(error)}`);
 		}
-		const current = this.statusLine.identity();
-		if (handle.closed || this.viewSession !== session || current.sessionId !== sessionId || current.cwd !== cwd)
-			return;
-		this.#frame.sidebar.ports.set(result);
-		report.set(formatProjectPortsReport(cwd, result, { relativeTo: Date.now() }));
 	}
 
 	/**
@@ -6940,6 +7060,10 @@ export class InteractiveMode implements InteractiveModeContext {
 	 * Terminal rows draw it as a modal box above the composer and dock ({@link jobsRowsSheet}).
 	 */
 	showJobsSheet(selected?: string): void {
+		this.#showJobsSheet(selected, false);
+	}
+
+	#showJobsSheet(selected: string | undefined, processOnly: boolean): void {
 		if (this.#jobsSheetHandle) return;
 		const session = this.viewSession;
 		if (!session.getAsyncJobTree()) {
@@ -6953,7 +7077,13 @@ export class InteractiveMode implements InteractiveModeContext {
 		const panel = () =>
 			jsx(JobsPanel, {
 				source: {
-					load: () => session.getAsyncJobTree() ?? { running: [], recent: [] },
+					load: () => {
+						const snapshot = session.getAsyncJobTree(processOnly ? { recentLimit: Infinity } : undefined) ?? {
+							running: [],
+							recent: [],
+						};
+						return processOnly ? sidebarJobs(snapshot) : snapshot;
+					},
 					inspect: (id: string) => session.inspectAsyncJob(id),
 					...(this.focusedAgentId
 						? {}
@@ -6998,6 +7128,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		const focused = this.shell.focused();
 		if (focused && this.shell.overlays.nodes().some(node => node === focused || within(focused, node))) return;
+		if (this.#frame.sidebarFocused()) return;
 		this.#selectorController.focusActiveEditorArea();
 	}
 
@@ -7006,7 +7137,8 @@ export class InteractiveMode implements InteractiveModeContext {
 	}
 
 	resetTranscript(): void {
-		this.#portsSheetHandle?.close();
+		this.#sidebarReportHandle?.close();
+		this.#sidebarActionAbort?.abort();
 		this.transcriptBlocks = new WeakMap();
 		this.#frame.welcomeBlock = undefined;
 		this.#headerBlocks = [];
@@ -7321,6 +7453,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#extensionUiController.clearExtensionTerminalInputListeners();
 		this.clearPinnedError();
 		this.#hidePlanReview();
+	}
+
+	preserveDraft(): Promise<void> {
+		return this.#stashController.preserveInput();
 	}
 
 	async handleClearCommand(): Promise<void> {

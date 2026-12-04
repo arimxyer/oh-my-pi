@@ -486,9 +486,9 @@ export const cfgTuiSidebar = register({
 	ui: {
 		tab: "appearance",
 		group: "Display",
-		label: "Status Sidebar",
+		label: "Status Sidebar at Startup",
 		description:
-			"Show todos, agents, jobs, project ports, and session information beside the fullscreen conversation when space permits",
+			"Show the status sidebar at startup in wide fullscreen terminals; keep keyboard focus in the input. Alt+S focuses or opens it.",
 	},
 });
 

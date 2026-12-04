@@ -16315,33 +16315,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				// A prompt admitted during the drain awaits above belongs to the history
 				// being replaced; the generation bump drops its pending setup.
 				this.#promptGeneration++;
-				if (!leafId) {
-					const title = this.sessionManager.getSessionName();
-					const titleSource = this.sessionManager.titleSource;
-					await this.sessionManager.newSession({
-						parentSession: previousSessionFile,
-						forkTrigger: options.trigger,
-						providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(
-							this.sessionManager.getHeader() ?? undefined,
-						),
-					});
-					this.#restoreSamplingOverrides();
-					if (title) await this.sessionManager.setSessionName(title, titleSource);
-				} else {
-					const previousSessionId = this.sessionManager.getSessionId();
-					// Copied artifacts carry the subagent tree into the new session; without them it starts empty.
-					const subagentTree = options.copyArtifacts ? this.getSubagentTreeSpend() : { cost: 0 };
-					const origin = isAutomaticForkTrigger(options.trigger)
-						? await this.sessionManager.resolveBranchOrigin(leafId)
-						: undefined;
-					this.sessionManager.createBranchedSession(leafId, {
-						trigger: options.trigger,
-						origin,
-						copyArtifacts: options.copyArtifacts,
-						subagentTree,
-					});
-					if (options.copyArtifacts) this.#carrySubagentTree(previousSessionId);
-				}
+				const previousSessionId = this.sessionManager.getSessionId();
+				// Copied artifacts carry the subagent tree into the new session; without them it starts empty.
+				const subagentTree = options.copyArtifacts ? this.getSubagentTreeSpend() : { cost: 0 };
+				const origin = isAutomaticForkTrigger(options.trigger)
+					? await this.sessionManager.resolveBranchOrigin(leafId)
+					: undefined;
+				await this.sessionManager.createUserBranchedSession(leafId, {
+					trigger: options.trigger,
+					origin,
+					copyArtifacts: options.copyArtifacts,
+					subagentTree,
+				});
+				if (leafId === null) this.#restoreSamplingOverrides();
+				else if (options.copyArtifacts) this.#carrySubagentTree(previousSessionId);
 				await this.#secrets.load(this.sessionManager.getBranch());
 				this.#recordActivation();
 				this.#bash.markSessionTransition(bashTransition);
@@ -16469,7 +16456,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				// after the idle check. It still belongs to the pre-branch context.
 				this.#promptGeneration++;
 				// No artifacts are copied, so no subagent spend is carried into the branch.
-				this.sessionManager.createBranchedSession(leafId, { trigger: "btw", subagentTree: { cost: 0 } });
+				await this.sessionManager.createUserBranchedSession(leafId, {
+					trigger: "btw",
+					subagentTree: { cost: 0 },
+				});
 				await this.#secrets.load(this.sessionManager.getBranch());
 				this.#bash.markSessionTransition(bashTransition);
 				this.#advisors.clearCost();

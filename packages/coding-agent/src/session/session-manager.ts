@@ -39,6 +39,7 @@ import { hasAnnotationDraftsSync } from "../extensibility/custom-commands/bundle
 import { resolveLocalRoot } from "../internal-urls/local-root";
 import { ArtifactManager, type ArtifactManagerApi } from "./artifacts";
 import { type BlobPutOptions, type BlobPutResult, BlobStore, lazyImageDataSync } from "./blob-store";
+import { DraftStash } from "./draft-stash";
 import type { CompactionMethod } from "./compaction-methods";
 import {
 	type BashExecutionMessage,
@@ -2957,10 +2958,12 @@ export class SessionManager {
 		subagentTree?: SubagentTreeSpend,
 	): Promise<{ oldSessionFile: string; newSessionFile: string } | undefined> {
 		if (!this.#persist || !this.#sessionFile) return undefined;
+		return this.#forkAtomically(() => this.#forkCurrentSession(subagentTree));
+	}
 
-		const oldSessionFile = this.#sessionFile;
+	#forkCurrentSession(subagentTree?: SubagentTreeSpend): { oldSessionFile: string; newSessionFile: string } {
+		const oldSessionFile = this.#sessionFile!;
 		const parentSessionId = this.#sessionId;
-		await this.#drainAndCloseWriter();
 		this.#clearDiskError();
 		this.#reconcileSessionDirForFallback();
 
@@ -2998,7 +3001,6 @@ export class SessionManager {
 		this.#artifactManagerLocalRoot = null;
 		this.#rememberBreadcrumb(this.#cwd, this.#sessionFile);
 
-		await this.#rewriteAtomically();
 		return { oldSessionFile, newSessionFile: this.#sessionFile };
 	}
 
@@ -3233,28 +3235,133 @@ export class SessionManager {
 
 	/** Persist this session's transcript as a newly identified OMP session. */
 	async persistCopy(
-		options?: { sessionDir?: string; suppressBreadcrumb?: boolean },
+		options?: { sessionDir?: string; suppressBreadcrumb?: boolean; inheritDrafts?: boolean },
 		storage: SessionStorage = new FileSessionStorage(),
 	): Promise<SessionManager> {
-		const sessionDir = options?.sessionDir ?? SessionManager.getDefaultSessionDir(this.#cwd, undefined, storage);
-		const manager = new SessionManager(this.#cwd, sessionDir, true, storage, this.#sessionStorageDirs);
-		manager.#rememberSessionStorageDir(manager.#sessionDir);
-		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
-		manager.#resetToNewSession({ taskPromptCacheKey: this.#header.taskPromptCacheKey });
-		manager.#sessionName = this.#sessionName;
-		manager.#titleSource = this.#titleSource;
-		manager.#titleUpdatedAt = this.#titleUpdatedAt;
-		manager.#header.title = this.#sessionName;
-		manager.#header.titleSource = this.#titleSource;
-		manager.#additionalDirectories = [...this.#additionalDirectories];
-		manager.#header.additionalDirectories =
-			manager.#additionalDirectories.length > 0 ? [...manager.#additionalDirectories] : undefined;
-		manager.#header.inheritedThroughEntryId = inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries);
-		manager.#entries = structuredClone(this.#entries);
-		manager.#index.rebuild(manager.#entries);
-		manager.#forceFileCreation = true;
-		await manager.#rewriteAtomically();
-		return manager;
+		return this.#withAtomicPersistenceLock(async () => {
+			const sessionDir = options?.sessionDir ?? SessionManager.getDefaultSessionDir(this.#cwd, undefined, storage);
+			const manager = new SessionManager(this.#cwd, sessionDir, true, storage, this.#sessionStorageDirs);
+			manager.#rememberSessionStorageDir(manager.#sessionDir);
+			manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
+			manager.#resetToNewSession({ taskPromptCacheKey: this.#header.taskPromptCacheKey });
+			manager.#sessionName = this.#sessionName;
+			manager.#titleSource = this.#titleSource;
+			manager.#titleUpdatedAt = this.#titleUpdatedAt;
+			manager.#header.title = this.#sessionName;
+			manager.#header.titleSource = this.#titleSource;
+			manager.#additionalDirectories = [...this.#additionalDirectories];
+			manager.#header.additionalDirectories =
+				manager.#additionalDirectories.length > 0 ? [...manager.#additionalDirectories] : undefined;
+			manager.#entries = structuredClone(DraftStash.withoutEntries(this.#entries));
+			manager.#header.inheritedThroughEntryId = inheritedMarkerWithin(
+				manager.#entries,
+				this.#entries,
+				inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
+			);
+			if (options?.inheritDrafts) {
+				manager.#entries.push(
+					...DraftStash.inheritedEntries(
+						this.#entries,
+						this.#sessionId,
+						manager.#sessionId,
+						lastSelfSelectedLeafId(manager.#entries),
+					),
+				);
+			}
+			manager.#index.rebuild(manager.#entries);
+			manager.#forceFileCreation = true;
+			await manager.#rewriteAtomically();
+			return manager;
+		});
+	}
+
+	/** Serialize user forks with draft mutations and restore the source when publication fails. */
+	#forkAtomically<T>(transition: () => T): Promise<T> {
+		return this.#withAtomicPersistenceLock(async () => {
+			await this.flush();
+			await this.#drainAndCloseWriter();
+			const snapshot = this.captureState();
+			const oldLeaf = this.#index.leafId();
+			let stagedIds = new Set<string>();
+			try {
+				const result = transition();
+				let leaf = this.#index.leafId();
+				this.#entries = DraftStash.withoutEntries(this.#entries);
+				this.#header.inheritedThroughEntryId = inheritedMarkerWithin(
+					this.#entries,
+					snapshot.entries,
+					this.#header.inheritedThroughEntryId,
+				);
+				stagedIds = new Set(this.#entries.map(entry => entry.id));
+				while (leaf !== null && !stagedIds.has(leaf)) leaf = this.#index.get(leaf)?.parentId ?? null;
+				const inherited = DraftStash.inheritedEntries(snapshot.entries, snapshot.sessionId, this.#sessionId, leaf);
+				this.#entries.push(...inherited);
+				for (const entry of inherited) stagedIds.add(entry.id);
+				this.#index.rebuild(this.#entries);
+				this.#index.setLeaf(leaf);
+				await this.#rewriteAtomically();
+				return result;
+			} catch (error) {
+				// Ordinary completed messages can arrive during an async whole-session fork.
+				const arrived = stagedIds.size ? this.#entries.filter(entry => !stagedIds.has(entry.id)) : [];
+				const failedFile = this.#sessionFile;
+				this.restoreState(snapshot);
+				this.#index.setLeaf(oldLeaf);
+				for (const entry of arrived) {
+					const parentId =
+						entry.parentId !== null && this.#index.has(entry.parentId) ? entry.parentId : this.#index.leafId();
+					const retained = { ...entry, parentId, activeLeafId: undefined };
+					this.#entries.push(retained);
+					this.#index.insert(retained);
+				}
+				if (arrived.length) await this.#authoritativelyRewriteCurrentStateLocked(toError(error));
+				if (failedFile && failedFile !== snapshot.sessionFile) {
+					await this.#storage.deleteSessionWithArtifacts(failedFile);
+				}
+				throw error;
+			}
+		});
+	}
+
+	/** A user rewind carries today's private drafts, including a rewind before the first entry. */
+	async createUserBranchedSession(
+		leafId: string | null,
+		options?: {
+			trigger?: SessionForkTrigger;
+			origin?: SessionBranchOrigin;
+			copyArtifacts?: boolean;
+			subagentTree?: SubagentTreeSpend;
+		},
+	): Promise<string | undefined> {
+		const origin =
+			leafId === null && isAutomaticForkTrigger(options?.trigger)
+				? (options?.origin ?? (await this.resolveBranchOrigin(null)))
+				: undefined;
+		let sourceSessionFile: string | undefined;
+		const file = await this.#forkAtomically(() => {
+			sourceSessionFile = this.#sessionFile;
+			if (leafId !== null) return this.#createBranchedSession(leafId, options, true);
+			const header = this.#header;
+			const title = this.#sessionName;
+			const titleSource = this.#titleSource;
+			const file = this.#resetToNewSession(
+				{
+					parentSession: sourceSessionFile,
+					forkTrigger: options?.trigger,
+					providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(header),
+				},
+				undefined,
+				origin,
+			);
+			this.#sessionName = this.#header.title = title;
+			this.#titleSource = this.#header.titleSource = titleSource;
+			this.#forceFileCreation = this.#persist;
+			return file;
+		});
+		if (file && sourceSessionFile && options?.copyArtifacts) {
+			this.#pendingArtifactCopy = { sessionFile: file, done: copySessionArtifacts(sourceSessionFile, file) };
+		}
+		return file;
 	}
 
 	/**
@@ -4699,6 +4806,19 @@ export class SessionManager {
 			subagentTree?: SubagentTreeSpend;
 		},
 	): string | undefined {
+		return this.#createBranchedSession(leafId, options);
+	}
+
+	#createBranchedSession(
+		leafId: string,
+		options?: {
+			trigger?: SessionForkTrigger;
+			origin?: SessionBranchOrigin;
+			copyArtifacts?: boolean;
+			subagentTree?: SubagentTreeSpend;
+		},
+		deferPersistence = false,
+	): string | undefined {
 		const trigger = options?.trigger;
 		const sourceSessionFile = this.#sessionFile;
 		const branchPath = this.getBranch(leafId);
@@ -4709,7 +4829,7 @@ export class SessionManager {
 		// Every kept entry lies on the forked path, so a late-usage or off-branch leaf
 		// marker no longer applies.
 		const entriesToKeep: SessionEntry[] = [];
-		for (const entry of branchPath) {
+		for (const entry of DraftStash.withoutEntries(branchPath)) {
 			if (entry.type === "label") continue;
 			entriesToKeep.push(entry.activeLeafId === undefined ? entry : { ...entry, activeLeafId: undefined });
 		}
@@ -4793,6 +4913,8 @@ export class SessionManager {
 		}
 
 		this.#sessionFile = newSessionFile;
+		this.#expectedDiskSize = null;
+		if (deferPersistence) return newSessionFile;
 		if (options?.copyArtifacts && sourceSessionFile) {
 			this.#pendingArtifactCopy = {
 				sessionFile: newSessionFile,
@@ -4885,6 +5007,8 @@ export class SessionManager {
 			sessionFile?: string;
 			resetInheritedCost?: boolean;
 			repairInterruptedTail?: boolean;
+			/** Only explicit user forks may copy private unsent drafts. */
+			inheritDrafts?: boolean;
 			/** Id of the fork in place of a minted one (see {@link NewSessionOptions.sessionId}). */
 			sessionId?: string;
 		},
@@ -4906,7 +5030,8 @@ export class SessionManager {
 		await resolveBlobRefsInEntries(sourceEntries, manager.#blobs);
 
 		const sourceHeader = sourceEntries.find(entry => entry.type === "session") as SessionHeader | undefined;
-		const history = sourceEntries.filter(entry => entry.type !== "session") as SessionEntry[];
+		const sourceHistory = sourceEntries.filter(entry => entry.type !== "session") as SessionEntry[];
+		const history = DraftStash.withoutEntries(sourceHistory);
 		normalizeLoadedUsage(history);
 		if (options?.resetInheritedCost) SessionManager.#resetInheritedUsageCost(history);
 		manager.#resetToNewSession(
@@ -4924,7 +5049,11 @@ export class SessionManager {
 		// A reset makes everything copied the parent's; a plain copy keeps the source's own inherited prefix.
 		manager.#header.inheritedThroughEntryId = options?.resetInheritedCost
 			? history.at(-1)?.id
-			: inheritedPrefixEnd(sourceHeader?.inheritedThroughEntryId, history);
+			: inheritedMarkerWithin(
+					history,
+					sourceHistory,
+					inheritedPrefixEnd(sourceHeader?.inheritedThroughEntryId, sourceHistory),
+				);
 		manager.#additionalDirectories = (sourceHeader?.additionalDirectories ?? []).filter(d => d !== path.resolve(cwd));
 		manager.#header.additionalDirectories =
 			manager.#additionalDirectories.length > 0 ? manager.#additionalDirectories : undefined;
@@ -4934,6 +5063,12 @@ export class SessionManager {
 		manager.#hasTitleSlot = true;
 		manager.#entries = history;
 		manager.#index.rebuild(history);
+		if (options?.inheritDrafts && sourceHeader) {
+			history.push(
+				...DraftStash.inheritedEntries(sourceHistory, sourceHeader.id, manager.#sessionId, manager.#index.leafId()),
+			);
+			manager.#index.rebuild(history);
+		}
 		manager.sanitizeLoadedOpenAIResponsesReplayMetadata();
 		if (options?.repairInterruptedTail) {
 			SessionManager.#repairForkedInterruptedTail(history, manager.#index.pathTo());
