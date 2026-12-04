@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
-import { compactImageAtoms, obfuscateRichText, richTextToPlainCopy } from "../atoms";
+import { compactImageAtoms, obfuscateRichText, richTextToPlainCopy, shiftImageAtoms } from "../atoms";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import type { DraftImage } from "../ui/composer/attachments";
 import type { SessionEntry } from "./session-entries";
@@ -58,6 +58,31 @@ export function sameSavedDraft(a: SavedDraftContent, b: SavedDraftContent): bool
 			(image, index) => image.data === b.images[index]!.data && image.mimeType === b.images[index]!.mimeType,
 		)
 	);
+}
+
+/** Join selected drafts without sharing media slots or paste chip numbers between them. */
+export function combineSavedDrafts(drafts: readonly SavedDraft[]): SavedDraftContent {
+	const ordered = [...drafts].sort((a, b) => a.createdAt - b.createdAt);
+	if (ordered.length === 1) return ordered[0]!;
+	const richText: RichTextPart[] = [];
+	const images: DraftImage[] = [];
+	const imageLinks: (string | undefined)[] = [];
+	let pasteNumber = 0;
+	for (const draft of ordered) {
+		const numbers = new Map<number, number>();
+		const remap = (rich: RichText): readonly RichTextPart[] =>
+			flattenRichText(rich).map(part => {
+				if (typeof part === "string" || part.type !== "paste") return part;
+				let n = numbers.get(part.n);
+				if (n === undefined) numbers.set(part.n, (n = ++pasteNumber));
+				return { ...part, n, content: remap(part.content) };
+			});
+		if (richText.length) richText.push("\n\n");
+		richText.push(...remap(shiftImageAtoms(draft.richText, images.length)));
+		images.push(...draft.images);
+		imageLinks.push(...draft.imageLinks);
+	}
+	return { richText, images, imageLinks };
 }
 
 /** Plain-copy rendering keeps secret chips masked; the picker never expands provider text. */
@@ -154,25 +179,75 @@ export class DraftStash {
 	}
 
 	save(content: SavedDraftContent): Promise<SavedDraft> {
+		return this.manager.appendEntriesAtomically(() => this.#save(content));
+	}
+
+	/** Validate selection and occupied input together before publishing any replacement save. */
+	prepareRestore(
+		selected: readonly SavedDraft[],
+		occupied: SavedDraftContent | undefined,
+		validate: () => void,
+	): Promise<void> {
 		return this.manager.appendEntriesAtomically(() => {
-			// Check under the persistence lock: another save may still be publishing or rolling back.
-			const existing = this.list().find(draft => sameSavedDraft(draft, content));
-			if (existing) return existing;
-			const draft: SavedDraft = { ...content, id: randomUUID(), createdAt: Date.now() };
-			this.manager.appendCustomEntry(STASH_ENTRY, { sessionId: this.#sessionId, operation: "save", draft });
-			return draft;
+			validate();
+			this.#selected(
+				selected.map(draft => draft.id),
+				selected,
+			);
+			if (occupied) this.#save(occupied);
 		});
 	}
 
 	async remove(id: string): Promise<void> {
-		await this.#write({ sessionId: this.#sessionId, operation: "remove", id });
+		await this.removeMany([id]);
 	}
 
-	async #write(change: StashChange): Promise<void> {
-		await this.manager.appendEntriesAtomically(() => {
-			this.#assertCurrent();
-			this.manager.appendCustomEntry(STASH_ENTRY, change);
+	/** One journal transaction: missing or changed copies never cause partial removal. */
+	removeMany(
+		ids: readonly string[],
+		validate?: () => void,
+		expected?: readonly SavedDraft[],
+	): Promise<readonly SavedDraft[]> {
+		return this.manager.appendEntriesAtomically(() => {
+			validate?.();
+			const selected = this.#selected(ids, expected);
+			for (const draft of selected) {
+				this.manager.appendCustomEntry(STASH_ENTRY, {
+					sessionId: this.#sessionId,
+					operation: "remove",
+					id: draft.id,
+				});
+			}
+			return selected;
 		});
+	}
+
+	#selected(ids: readonly string[], expected?: readonly SavedDraft[]): readonly SavedDraft[] {
+		const drafts = this.list();
+		if (!ids.length || new Set(ids).size !== ids.length) throw new Error("Select distinct saved draft IDs.");
+		return ids.map((id, index) => {
+			const draft = drafts.find(draft => draft.id === id);
+			if (
+				!draft ||
+				(expected &&
+					(expected[index]?.id !== id ||
+						expected[index]?.createdAt !== draft.createdAt ||
+						!sameSavedDraft(draft, expected[index]!)))
+			) {
+				throw new Error(
+					`Saved draft not found or changed in the calling session: ${id}. No saved copies were removed.`,
+				);
+			}
+			return draft;
+		});
+	}
+
+	#save(content: SavedDraftContent): SavedDraft {
+		const existing = this.list().find(draft => sameSavedDraft(draft, content));
+		if (existing) return existing;
+		const draft: SavedDraft = { ...content, id: randomUUID(), createdAt: Date.now() };
+		this.manager.appendCustomEntry(STASH_ENTRY, { sessionId: this.#sessionId, operation: "save", draft });
+		return draft;
 	}
 
 	#assertCurrent(): void {

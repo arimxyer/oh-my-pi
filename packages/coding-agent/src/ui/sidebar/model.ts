@@ -2,7 +2,7 @@ import { type Accessor, computed, signal } from "@oh-my-pi/pi-tui";
 import type { ProjectPortsResult } from "../../exec/project-ports";
 import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
-import type { SessionIdentity } from "../status/facts";
+import type { SessionIdentity, StatusFacts, StatusLineSettings } from "../status/facts";
 
 export type SidebarSection = "todo" | "agents" | "jobs" | "stash" | "ports" | "session";
 /** Display and Tab order: live work first, the static session preset last. */
@@ -20,6 +20,8 @@ export interface SidebarStash {
 export interface SidebarSource {
 	/** The viewed session's identity; its title updates on rename and session switch. */
 	readonly session: Accessor<SessionIdentity>;
+	readonly facts: Accessor<StatusFacts>;
+	readonly statusSettings: Accessor<StatusLineSettings>;
 	readonly preset: Accessor<string>;
 	/** Every agent of the viewed session's tree, the viewed subagent included, in registry order. */
 	readonly agents: Accessor<readonly AgentRecordLike[]>;
@@ -50,6 +52,10 @@ export class SidebarModel {
 	readonly active = computed(() => this.visible() || this.overlay());
 	readonly revision = signal(0);
 	readonly collapsed = signal<ReadonlySet<SidebarSection>>(new Set());
+	/** Only the persistent lane replaces path and cost in the status bar, never its temporary sheet. */
+	readonly sessionDetailsVisible = computed(
+		() => this.visible() && this.source() !== undefined && !this.collapsed().has("session"),
+	);
 	readonly ports = signal<ProjectPortsResult | undefined>(undefined);
 	readonly portsPending = signal(false);
 	readonly offset = signal(0);

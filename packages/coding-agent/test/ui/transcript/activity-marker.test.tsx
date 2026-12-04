@@ -1,8 +1,8 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { describe, expect, test } from "bun:test";
 import { createRoot, type JSXNode, resolveChildren } from "@oh-my-pi/pi-tui";
-import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
-import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
+import { defineRolePainter, paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
+import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { loadThemeJsonSync } from "@oh-my-pi/pi-tui/theme/loader";
 import type { SymbolPreset } from "@oh-my-pi/pi-tui/theme/schema";
 import { createTheme } from "@oh-my-pi/pi-tui/theme/theme";
@@ -172,6 +172,66 @@ describe("unified terminal activity markers", () => {
 					{ preset, width },
 				);
 				for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+			}
+		}
+	});
+
+	test("nested tool geometry keeps body targets, cursor and heading under the disclosure", () => {
+		defineRolePainter("tool", "test.activity.geometry", (node, cx) => ({
+			rows: [truncate("Head", cx.width), truncate("Body content wraps within its allocated width", cx.width)],
+			heading: 1,
+			hits: [{ row: 1, col: 1, width: 2, height: 1, node, item: "body" }],
+			cursor: { row: 1, col: 1 },
+		}));
+		const theme = createTheme(loadThemeJsonSync("dark"));
+		for (const width of [12, 20, 80]) {
+			createRoot(dispose => {
+				try {
+					const node = resolveChildren(
+						<ActivityBranch edge={() => "branch"}>
+							<col role="omp.tool.child" term={{ nested: true }}>
+								<tool role="test.activity.geometry" name="custom" collapsible />
+							</col>
+						</ActivityBranch>,
+					)()[0]!;
+					const block = paintNode(staticEnvironment(theme), node, width);
+					const rows = block.rows.map(row => Bun.stripANSI(row));
+					const body = rows[1]!.indexOf("Body");
+					expect(body).toBe(rows[0]!.indexOf("Head"));
+					expect(block.cursor).toEqual({ row: 1, col: body + 1 });
+					expect(block.hits?.find(hit => hit.item === "body")).toMatchObject({ row: 1, col: body + 1 });
+					expect(block.hits?.find(hit => hit.toggle)).toMatchObject({ row: 0, col: 0, width });
+					expect(block.heading).toBe(1);
+					for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+				} finally {
+					dispose();
+				}
+			});
+		}
+	});
+
+	test("thought headers and wrapped bodies stay within narrow activity branches", () => {
+		for (const preset of ["nerd", "unicode", "ascii"] as const) {
+			for (const width of [1, 3, 4, 8, 20, 80]) {
+				const rows = render(
+					() => (
+						<ActivityBranch edge={() => "last"}>
+							<section role="omp.thinking">
+								<text text="Thought for 2s" />
+								<md text="Choose a clear path through these long words." />
+							</section>
+						</ActivityBranch>
+					),
+					{ preset, width },
+				);
+				for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+				if (width >= 20) {
+					const body = rows.find(row => row.includes("Choose"))!;
+					const header = rows[0]!;
+					expect(visibleWidth(body.slice(0, body.indexOf("Choose")))).toBe(
+						visibleWidth(header.slice(0, header.indexOf("▾"))) + 2,
+					);
+				}
 			}
 		}
 	});

@@ -1502,6 +1502,7 @@ export class CollabHost {
 					hasSessionFile: !!ref.sessionFile,
 					createdAt: ref.createdAt,
 					lastActivity: ref.lastActivity,
+					...(ref.lifecycle?.startedAt !== undefined ? { runStartedAt: ref.lifecycle.startedAt } : {}),
 				}))
 		);
 	}
