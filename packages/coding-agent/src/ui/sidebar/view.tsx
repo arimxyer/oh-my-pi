@@ -499,8 +499,20 @@ export function Sidebar(props: SidebarProps): JSXNode {
 						() => {
 							const snapshot = jobs();
 							if (!snapshot) return line([{ t: "Jobs unavailable", s: "muted" }]);
-							const all = [...snapshot.running, ...snapshot.recent];
-							const services = model.services();
+							const all = [...snapshot.running, ...snapshot.recent].filter(
+								job => job.status === "running" || job.status === "failed",
+							);
+							const services = model
+								.services()
+								.filter(
+									unit => unit.state !== "exited" || (unit.exitCode !== undefined && unit.exitCode !== 0),
+								);
+							const finished =
+								snapshot.running.length +
+								snapshot.recent.length +
+								model.services().length -
+								all.length -
+								services.length;
 							const symbols = currentTheme().symbols;
 							const sep = symbols.symbol("sep.dot");
 							return (
@@ -509,7 +521,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 										const row: JobTreePlace = {
 											depth: 1,
 											rails: [],
-											last: index === all.length - 1 && services.length === 0,
+											last: index === all.length - 1 && services.length === 0 && finished === 0,
 											parent: false,
 										};
 										const guide = { t: jobTreeGuide(row, symbols), s: "dim" };
@@ -536,16 +548,18 @@ export function Sidebar(props: SidebarProps): JSXNode {
 										const row: JobTreePlace = {
 											depth: 1,
 											rails: [],
-											last: index === services.length - 1,
+											last: index === services.length - 1 && finished === 0,
 											parent: false,
 										};
-										const [glyph, tone] = SERVICE_STATUS[unit.state];
+										const failedExit =
+											unit.state === "exited" && unit.exitCode !== undefined && unit.exitCode !== 0;
+										const [glyph, tone] = SERVICE_STATUS[failedExit ? "failed" : unit.state];
 										return line(
 											[
 												{ t: jobTreeGuide(row, symbols), s: "dim" },
 												{ t: `${symbols.symbol(glyph)} `, s: tone },
 												{ t: sidebarText(unit.key) },
-												{ t: `${sep}${unit.state}`, s: tone },
+												{ t: `${sep}${unit.state}${failedExit ? `(${unit.exitCode})` : ""}`, s: tone },
 												{
 													t: `${sep}${formatDuration(Math.max(0, (unit.exitedAt ?? Date.now()) - unit.startedAt))}`,
 													s: "dim",
@@ -555,6 +569,17 @@ export function Sidebar(props: SidebarProps): JSXNode {
 											{ lead: 2, hang: [{ t: treeHang(row, `${symbols.symbol(glyph)} `), s: "dim" }] },
 										);
 									})}
+									{finished > 0 &&
+										line(
+											[
+												{
+													t: jobTreeGuide({ depth: 1, rails: [], last: true, parent: false }, symbols),
+													s: "dim",
+												},
+												{ t: `${finished} finished`, s: "muted" },
+											],
+											"jobs",
+										)}
 									{model.servicesError() &&
 										line([{ t: `Services unavailable: ${sidebarText(model.servicesError()!)}`, s: "muted" }])}
 									{line([{ t: "View details ", s: "muted" }, ...keyHintSpans("v", "open")], "jobs")}

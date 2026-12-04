@@ -85,7 +85,7 @@ export class SidebarModel {
 export function sidebarJobs(snapshot: JobsPanelSnapshot): JobsPanelSnapshot {
 	return {
 		running: snapshot.running.filter(job => job.type !== "task"),
-		recent: snapshot.recent.filter(job => job.type !== "task").slice(0, 10),
+		recent: snapshot.recent.filter(job => job.type !== "task"),
 		rootId: snapshot.rootId,
 	};
 }
