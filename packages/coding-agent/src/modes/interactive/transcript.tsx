@@ -24,6 +24,7 @@ import {
 	getOwner,
 	type Host,
 	type JSXNode,
+	nativeRendering,
 	onCleanup,
 	Owner,
 	runWithOwner,
@@ -283,7 +284,7 @@ export class TranscriptPresenter {
 		this.#toolRuns = new ToolRuns({
 			blocks: () => host.shell.transcript.blocks(),
 			entryOf: block => this.transcriptEntry(block),
-			grouped: () => host.display.toolActivity() === "grouped",
+			grouped: () => !nativeRendering() && host.display.toolActivity() === "grouped",
 			expandAll: () => host.display.toolOutputExpanded(),
 			followActive: host.display.followActiveActivity,
 			redraw: blocks => {
@@ -608,6 +609,7 @@ export class TranscriptPresenter {
 				});
 			});
 			onCleanup(() => this.#toolRuns.remove(untrack(self)));
+			if (nativeRendering()) return <AssistantMessageBlock model={model} />;
 			return (
 				<col role="omp.tool.slot">
 					{() => this.#toolRuns.summary(self())}
@@ -737,6 +739,7 @@ export class TranscriptPresenter {
 			? () => {
 					this.#toolRuns.watch(self);
 					onCleanup(() => this.#toolRuns.remove(untrack(self)));
+					if (nativeRendering()) return contentFactory();
 					return (
 						<col role="omp.tool.slot">
 							{() => this.#toolRuns.summary(self())}
@@ -1052,6 +1055,7 @@ export class TranscriptPresenter {
 				if (this.#newestTool?.call === call) this.#newestTool = undefined;
 				this.#toolRuns.remove(untrack(self));
 			});
+			if (nativeRendering()) return [<ToolBlock call={call} />, notice];
 			// The transcript paints one root: the run header and card share the same slot.
 			const slot = (
 				<col role="omp.tool.slot">
@@ -1289,6 +1293,7 @@ export class TranscriptPresenter {
 				if (unattached) for (const [id, result] of unattached) nodes.push(this.#spotlightNotice(id, result));
 				return nodes;
 			};
+			if (nativeRendering()) return [ReadGroupBlock({ group }), notices];
 			const slot = (
 				<col role="omp.tool.slot">
 					{() => this.#toolRuns.summary(self())}

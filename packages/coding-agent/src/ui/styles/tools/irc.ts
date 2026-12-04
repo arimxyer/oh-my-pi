@@ -16,9 +16,9 @@ const COLLAPSED_LINES = 3;
 const LINE_WIDTH = 100;
 const INDENT = "  ";
 
-function bodyRows(cx: PaintContext, body: string, expanded: boolean): string[] {
+export function messageBodyRows(cx: PaintContext, body: string, expanded: boolean, spine = false): string[] {
 	const theme = cx.theme;
-	const prefix = `${INDENT}${theme.fg("dim", theme.symbols.symbol("md.quoteBorder"))} `;
+	const prefix = `${INDENT}${theme.fg("dim", theme.symbols.symbol(spine ? "tree.vertical" : "md.quoteBorder"))} `;
 	const source = body.split("\n").filter(line => line.trim());
 	const shown = expanded ? source : source.slice(0, COLLAPSED_LINES);
 	const hidden = source.length - shown.length;
@@ -66,7 +66,8 @@ function paintIrcCard(node: UiNode, cx: PaintContext): Block {
 	if (meta.length > 0) line += ` ${theme.fg("dim", meta.join(" · "))}`;
 	const rows = [line];
 	const md = children.find(child => child.kind === "md");
-	if (md) rows.push(...bodyRows(cx, (md.props() as { text?: string }).text ?? "", props.term?.expanded === true));
+	if (md)
+		rows.push(...messageBodyRows(cx, (md.props() as { text?: string }).text ?? "", props.term?.expanded === true));
 	return { rows: rows.map(row => truncate(row, cx.width)) };
 }
 

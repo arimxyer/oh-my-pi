@@ -62,6 +62,8 @@ export interface ToolView {
 	readonly label?: TspText;
 	/** Result-aware activity facts shared by compact rows and grouped summaries. */
 	readonly activity?: ToolActivity;
+	/** Message cards keep their bounded body preview instead of a generic concise activity row. */
+	readonly presentation?: "message";
 	/** Body nodes (sections, code, diff, ansi, lists, …). */
 	readonly body?: JSXNode;
 	/** Tone override; otherwise derived from the call status. */
