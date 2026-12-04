@@ -7350,6 +7350,7 @@ export class InteractiveMode implements InteractiveModeContext {
 							serviceStatus(result.unit),
 							result.unit.command,
 							result.unit.cwd && `Cwd: ${result.unit.cwd}`,
+							result.unit.exitReason !== undefined && `Exit reason: ${result.unit.exitReason}`,
 							result.unit.exitCode !== undefined && `Exit code: ${result.unit.exitCode}`,
 							"",
 							result.text || "No output recorded.",
