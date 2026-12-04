@@ -114,6 +114,7 @@ describe("manual bash background ownership", () => {
 						exited: false,
 						movedCwd: false,
 						errexit: false,
+						outputIncomplete: false,
 					}),
 				{ once: true },
 			);
@@ -156,6 +157,7 @@ describe("manual bash background ownership", () => {
 					exited: false,
 					movedCwd: false,
 					errexit: false,
+					outputIncomplete: false,
 				}),
 			advance: (ms: number) => {
 				now += ms;
