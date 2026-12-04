@@ -14,6 +14,7 @@ import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
 import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { shortenHome } from "@oh-my-pi/pi-tui/text/sanitize";
 import { formatDuration } from "@oh-my-pi/pi-utils";
+import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type {
 	ToolActivity,
 	ToolFigure,
@@ -36,6 +37,7 @@ import {
 } from "./file-common";
 import { registerToolPresenter } from "./registry";
 import { messageActivityStatus, toolActivityLabel } from "../transcript/activity-label";
+import { MessageBody, messageTitle } from "./irc";
 
 export interface WriteArgs {
 	readonly path?: unknown;
@@ -196,25 +198,16 @@ function messageView(
 			meta: meta.map(span => (span.t === "broadcast" ? { ...span, s: "dim" } : span)),
 		},
 	};
-	const label = toolHead(
-		toolActivityLabel("write", { path: `agent://${target}` }),
-		{ s: "accent", t: recipient },
-		...meta,
-	);
-	if (result?.isError && receipts.length === 0) {
-		return {
-			label,
-			tone: "error",
-			body: <ErrorText message={resultText(result) || "Message delivery failed."} />,
-			term,
-		};
-	}
+	const label = toolHead(messageTitle("send", recipient, currentTheme()), ...meta);
 	return {
+		presentation: "message",
+		preview: { lines: 3 },
 		label,
 		tone: error ? "error" : undefined,
 		body: [
-			<QuotedPreview body={body} />,
-			result !== undefined && receipts.length === 0 ? (
+			<MessageBody body={body} />,
+			result?.isError ? <ErrorText message={resultText(result) || "Message delivery failed."} /> : undefined,
+			result !== undefined && !result.isError && receipts.length === 0 ? (
 				<NoteText message={resultText(result) || "No live peers to broadcast to."} />
 			) : undefined,
 			receipts.length > 1 || failed > 0 ? (
