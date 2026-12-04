@@ -1721,6 +1721,7 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@f7fed99e52fb](
 ### Changed
 
 - Grouped summaries and tool rows share compact lowercase activity labels, including special read targets, stash updates, and sent and received messages.
+- Sent and received agent messages use matching headings and bounded body previews in grouped activity, with delivery status shown separately.
 - Sidebar Jobs lists command and service work separately from Subagents.
 - Sidebar ports show available service labels and open listener addresses.
 - Settings identify sidebar startup visibility separately from the Alt+S focus shortcut.

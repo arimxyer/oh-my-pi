@@ -446,4 +446,132 @@ describe("IRC tool activity visibility", () => {
 			controller.dispose();
 		}
 	});
+
+	it("keeps send and receive previews together without losing receipts, control identity or manual folds", async () => {
+		const { ctx, toolActivity } = context();
+		toolActivity.set("grouped");
+		contextDisplay(ctx).followActiveActivity.set(true);
+		const controller = new EventController(ctx);
+		const outgoing = ctx.presentToolCall({ id: "sent", name: "write", args: {}, tool: undefined, cwd: "/" });
+		ctx.noteActivity(outgoing.block);
+		const body = "MATCH_FIRST\nsecond\nthird\nMATCH_LAST";
+		const screen = () => renderTranscript(ctx).join("\n");
+		try {
+			outgoing.updateArgs({ path: "agent://Reviewer", content: body, i: "Sharing findings" }, "sent");
+			outgoing.setExecutionStarted("sent");
+			outgoing.updateResult(
+				{
+					content: [],
+					details: {
+						message: {
+							to: "all",
+							receipts: [
+								{ to: "Reviewer", outcome: "delivered" },
+								{ to: "Later", outcome: "queued" },
+								{ to: "Gone", outcome: "failed", error: "NOT_RUNNING" },
+							],
+						},
+					},
+				},
+				false,
+				"sent",
+			);
+			await controller.handleEvent({
+				type: "irc_message",
+				message: {
+					...messages[0]!,
+					details: { id: "paired-receive", from: "Reviewer", message: body },
+				},
+			});
+			expect(screen()).toContain("send");
+			expect(screen()).toContain("receive");
+			expect(screen().split("MATCH_FIRST").length - 1).toBe(2);
+			expect(screen()).not.toContain("MATCH_LAST");
+			for (const status of ["delivered", "queued", "failed", "NOT_RUNNING"]) expect(screen()).toContain(status);
+			expect(screen()).toContain("1 tool call");
+			expect(screen()).not.toContain("2 tool calls");
+			outgoing.call!.toggle(false);
+			expect(screen().split("MATCH_LAST").length - 1).toBe(1);
+			outgoing.call!.toggle(true);
+			expect(screen()).not.toContain("MATCH_LAST");
+			expect(screen().split("MATCH_FIRST").length - 1).toBe(2);
+			ctx.toolOutputExpanded = true;
+			expect(screen().split("MATCH_LAST").length - 1).toBe(2);
+			ctx.toolOutputExpanded = false;
+			expect(screen()).not.toContain("MATCH_LAST");
+			for (const path of ["agent://Reviewer/model", "agent://123/Reviewer/effort"]) {
+				const control = ctx.presentToolCall({
+					id: path,
+					name: "write",
+					args: { path, content: "CONTROL_VALUE" },
+					tool: undefined,
+					cwd: "/",
+				});
+				ctx.noteActivity(control.block);
+				control.setExecutionStarted(path);
+				control.updateResult({ content: [{ type: "text", text: "CONTROL_RESULT" }] }, false, path);
+				control.seal();
+			}
+			expect(screen()).toContain("agent control");
+			expect(screen()).not.toContain("CONTROL_VALUE");
+			expect(screen()).toContain("send");
+			await using native = await nativeShell(ctx.shell);
+			const nodes = (node: NativeNode): NativeNode[] => [node, ...native.children(node).flatMap(nodes)];
+			const sent = native
+				.surface()
+				.main.flatMap(nodes)
+				.find(node => node.k === "tool" && node.p.name === "write")!;
+			expect(sent.p).toMatchObject({ name: "write", frame: "card", collapsed: true, preview: { lines: 3 } });
+			expect(JSON.stringify(native.tree(sent.id))).toContain("MATCH_LAST");
+			native.send({ ev: "toggle", sf: native.sf, id: sent.id, collapsed: false });
+			expect(native.get(sent.id).p.collapsed).toBe(false);
+			native.send({ ev: "toggle", sf: native.sf, id: sent.id, collapsed: true });
+			expect(native.get(sent.id).p).toMatchObject({ collapsed: true, preview: { lines: 3 } });
+		} finally {
+			outgoing.seal();
+			controller.dispose();
+		}
+	});
+
+	it("rebuilds one outgoing call with its receipts and bounded preview, without a duplicate message record", () => {
+		const { ctx, helpers, toolActivity } = context();
+		toolActivity.set("grouped");
+		const message = createAssistantMessage("");
+		message.content = [
+			{
+				type: "toolCall",
+				id: "replayed-send",
+				name: "write",
+				arguments: {
+					path: "agent://Reviewer",
+					content: "REPLAY_FIRST\nsecond\nthird\nREPLAY_LAST",
+				},
+			},
+		];
+		message.stopReason = "toolUse";
+		helpers.renderSessionContext({
+			messages: [
+				message,
+				{
+					role: "toolResult",
+					toolName: "write",
+					toolCallId: "replayed-send",
+					content: [],
+					isError: false,
+					details: { message: { to: "Reviewer", receipts: [{ to: "Reviewer", outcome: "queued" }] } },
+					timestamp: 200,
+				},
+			],
+		} as SessionContext);
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		let text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("1 tool call");
+		expect(text).toContain("queued");
+		expect(text).not.toContain("delivered");
+		expect(text.split("REPLAY_FIRST").length - 1).toBe(1);
+		expect(text).not.toContain("REPLAY_LAST");
+		ctx.toolOutputExpanded = true;
+		text = renderTranscript(ctx).join("\n");
+		expect(text.split("REPLAY_LAST").length - 1).toBe(1);
+	});
 });
