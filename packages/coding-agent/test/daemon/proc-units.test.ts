@@ -195,6 +195,25 @@ describe.skipIf(process.platform === "win32")("daemon proc units", () => {
 		);
 	}, 30_000);
 
+	it("keeps requested stop intent distinct from unexpected nonzero exits", async () => {
+		const { conn, root } = await startDaemon();
+		for (const exitCode of [0, 1, 143]) {
+			const key = `exit-${exitCode}`;
+			await conn.openProc(key, shProc(`exit ${exitCode}`, root));
+			expect((await waitExit(conn, key)).unit).toMatchObject({
+				state: exitCode === 0 ? "exited" : "failed",
+				exitCode,
+			});
+		}
+		await conn.openProc(
+			"requested",
+			shProc("trap 'sleep 0.1; exit 143' TERM; echo armed; while :; do sleep 0.01; done", root, readyOn("^armed$")),
+		);
+		const stopped = stop(conn, "requested");
+		await until(async () => (await conn.describe("requested")).state === "stopping" || undefined, "stopping state");
+		expect((await stopped).unit).toMatchObject({ state: "exited", exitCode: 143, exitReason: "stopped" });
+	});
+
 	it("stop naming a stale generation leaves the relaunched process running; the current generation stops it", async () => {
 		const { conn, root } = await startDaemon();
 		const opened = await conn.openProc("gen", shProc("exec sleep 30", root));

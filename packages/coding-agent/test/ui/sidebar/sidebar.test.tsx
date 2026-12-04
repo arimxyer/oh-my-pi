@@ -219,7 +219,8 @@ describe("session sidebar", () => {
 				createdAt: 1,
 				startedAt: 1,
 				exitedAt: 2,
-				exitCode: index === 0 ? undefined : 0,
+				exitCode: index === 0 ? undefined : 143,
+				exitReason: "stopped",
 				restartCount: 0,
 				outputBytes: 0,
 				leases: 0,
@@ -280,14 +281,15 @@ describe("session sidebar", () => {
 				term.render();
 				expect(text()).toContain("Jobs · 2 running");
 				expect(text()).toContain("├─ ⟳ Active command");
-				expect(text()).toContain("Failed command");
+				expect(text()).not.toContain("Failed command");
 				expect(text()).toContain("Active service");
-				expect(text()).toContain("Failed service");
-				expect(text()).toContain("Abnormal service");
-				expect(text()).toContain("exited(9)");
-				expect(text()).toContain("└─ 9 finished");
+				expect(text()).not.toContain("Failed service");
+				expect(text()).not.toContain("Abnormal service");
+				expect(text()).not.toContain("exited(9)");
+				expect(text()).toContain("├─ 10 finished");
+				expect(text()).toContain("2 failed");
 				expect(text()).not.toContain("fixture-service");
-				const summaryIndex = term.screen().findIndex(row => row.includes("9 finished"));
+				const summaryIndex = term.screen().findIndex(row => row.includes("2 failed"));
 				expect(
 					term
 						.screen()
@@ -302,7 +304,8 @@ describe("session sidebar", () => {
 					expect(text()).toContain("Transition");
 					expect(text()).toContain(state);
 					expect(text()).toContain("Jobs · 2 running");
-					expect(text()).toContain("└─ 2 finished");
+					expect(text()).toContain("├─ 2 finished");
+					expect(text()).toContain("1 failed");
 				}
 				jobs.set({
 					running: [],
