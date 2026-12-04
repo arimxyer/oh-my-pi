@@ -39,7 +39,7 @@ test("IRC writes paint the preset's direction arrow, receipt badge and error sep
 	);
 	const rows = plainToolRows(call, env);
 	expect(rows).toContainEqual(expect.stringContaining("send  Reviewer failed"));
-	expect(rows.find(row => row.includes("send"))).toContain("Failed");
+	expect(rows.find(row => row.includes("send"))).toContain("failed");
 	expect(rows).toContain("  └─ Reviewer ⟨failed⟩ – not running");
 });
 
@@ -135,4 +135,67 @@ test("internal updates retain their label and result when opened through the ter
 		expect(text).toContain("SAFE_CONTROL_RESULT");
 		expect(text).not.toContain("send");
 	}
+});
+
+test("streamed sends keep bounded message previews through receipts and manual folds", () => {
+	const env = staticEnvironment(loadThemeSync("dark"));
+	const call = new ToolCall({ id: "stream-message", name: "write", presenter: writePresenter });
+	call.setPresentation("concise");
+	call.updateArgs({ path: "agent://Review" });
+	expect(call.facts.presentation()).toBe("concise");
+	call.updateArgs({
+		path: "agent://Reviewer",
+		content: `FIRST ${"wide ".repeat(100)}\nSECOND\nTHIRD\nLAST`,
+		i: "Checking findings",
+	});
+	expect(call.facts.presentation()).toBe("full");
+	const text = () => plainToolRows(call, env).join("\n");
+	expect(text()).toContain("send ➤ Reviewer pending");
+	expect(text()).toContain("FIRST");
+	expect(text()).not.toContain("LAST");
+	expect(text()).not.toContain("Checking findings");
+	call.setExecutionStarted();
+	call.updateResult(
+		{ content: [], details: { message: { receipts: [{ to: "Reviewer", outcome: "queued" }] } } },
+		true,
+	);
+	expect(text()).toContain("pending");
+	expect(text()).not.toContain("queued");
+	call.updateResult(
+		{ content: [], details: { message: { receipts: [{ to: "Reviewer", outcome: "queued" }] } } },
+		false,
+	);
+	expect(text()).toContain("queued");
+	expect(text()).not.toContain("delivered");
+	call.toggle(false);
+	expect(text()).toContain("LAST");
+	expect(text()).toContain("Checking findings");
+	call.toggle(true);
+	expect(text()).not.toContain("LAST");
+	expect(text()).toContain("FIRST");
+	call.setExpanded(true);
+	expect(text()).toContain("LAST");
+	call.setExpanded(false);
+	expect(text()).not.toContain("LAST");
+});
+
+test("failed sends retain the full body and error evidence when expanded", () => {
+	const env = staticEnvironment(loadThemeSync("dark"));
+	const call = new ToolCall({
+		id: "failed-message",
+		name: "write",
+		presenter: writePresenter,
+		args: { path: "agent://Reviewer", content: "one\ntwo\nthree\nLAST_BODY" },
+	});
+	call.setPresentation("concise");
+	call.setExecutionStarted();
+	call.updateResult(
+		{ isError: true, content: [{ type: "text", text: `FAILURE ${"details ".repeat(60)}LAST_ERROR` }] },
+		false,
+	);
+	expect(plainToolRows(call, env).join("\n")).toContain("send ➤ Reviewer failed");
+	call.toggle(false);
+	const expanded = plainToolRows(call, env).join("\n");
+	expect(expanded).toContain("LAST_BODY");
+	expect(expanded).toContain("LAST_ERROR");
 });

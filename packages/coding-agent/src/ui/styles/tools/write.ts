@@ -23,7 +23,10 @@ import { nodePlain, nodeStyle } from "./agent-common";
 import { diagnosticsRows, fileLink, sectionDiagnostics, wrapGutterRow } from "./file-common";
 import { bracketed, expandHint, frameInner, frameRows, isActive, statusIcon } from "./frame";
 import { defineToolLook, type ToolProps, toolProps } from "./look";
-import { activityLead, activityState, toolActivityState } from "../activity-marker";
+import { marker } from "@oh-my-pi/pi-tui/term/painters/card";
+import { messageTitle } from "../../tools/irc";
+import { messageBodyRows } from "./irc";
+import { activityLead, activityMarker, activityState, toolActivityState } from "../activity-marker";
 
 /** Lines a collapsed result shows. */
 const PREVIEW_ROWS = 6;
@@ -288,9 +291,7 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	const { card } = term;
 	if (!card) return EMPTY_BLOCK;
 	const message = term.message === true;
-	const title = message
-		? `${props.term?.label ?? "send"} ${theme.symbols.symbol("nav.selected")} ${card.title}`
-		: card.title;
+	const title = message ? messageTitle("send", card.title, theme) : card.title;
 	const state =
 		card.icon === "error"
 			? "error"
@@ -299,7 +300,9 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 				: card.icon === "aborted"
 					? "cancelled"
 					: toolActivityState(props);
-	let head = `${activityLead(cx, "execution", state)} ${theme.fg("accent", title)}`;
+	let head = message
+		? `${activityMarker(cx, "message", state)} ${marker(theme, props.collapsible, props.collapsed)}${theme.fg("accent", title)}`
+		: `${activityLead(cx, "execution", state)} ${theme.fg("accent", title)}`;
 	if (card.description) head += `: ${theme.fg("muted", card.description)}`;
 	const meta = (card.meta ?? []).map(span => theme.style(span.s, span.t));
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(theme.fg("dim", " · ")))}`;
@@ -307,6 +310,8 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	const rows = [head];
 	// The transcript's expand state: a live call stays unfolded natively while its body streams.
 	const expanded = props.term?.expanded === true;
+	if (message && expanded && props.intent)
+		rows.push(...wrap(`  ${theme.fg("muted", replaceTabs(props.intent))}`, cx.width));
 	const spine = node.children().some(child => child.kind === "list");
 	for (const child of node.children()) {
 		const childProps = child.props() as {
@@ -315,11 +320,20 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 		};
 		if (child.kind === "list" && childProps.role === "omp.tool.proc.cancelled")
 			rows.push(...cancelledRows(cx, child));
-		else if (child.kind === "list") rows.push(...receiptRows(theme, child, expanded));
-		else if (childProps.role === "omp.tool.proc.preview")
+		else if (child.kind === "list") {
+			const receipts = receiptRows(theme, child, expanded);
+			rows.push(...(expanded ? receipts.flatMap(row => wrap(row, cx.width)) : receipts));
+		} else if (message && child.kind === "md") {
+			const body = child.props();
+			rows.push(
+				...messageBodyRows(cx, "text" in body && typeof body.text === "string" ? body.text : "", expanded, spine),
+			);
+		} else if (childProps.role === "omp.tool.proc.preview")
 			rows.push(...quoteRows(theme, nodePlain(child), spine, expanded, message ? cx.width : undefined));
-		else if (childProps.role === "omp.tool.error") rows.push(errorDetail(theme, nodePlain(child)));
-		else if (nodeStyle(child) === "muted" && childProps.spans?.length === 1)
+		else if (childProps.role === "omp.tool.error") {
+			const error = nodePlain(child);
+			rows.push(...(expanded && message ? wrap(replaceTabs(error), cx.width) : [errorDetail(theme, error)]));
+		} else if (nodeStyle(child) === "muted" && childProps.spans?.length === 1)
 			rows.push(`  ${theme.fg("muted", nodePlain(child))}`);
 		else rows.push(`  ${looseSpans(theme, childProps.spans ?? [])}`);
 	}

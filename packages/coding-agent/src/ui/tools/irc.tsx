@@ -28,6 +28,16 @@ export interface IrcMessage {
 	readonly mode?: string;
 }
 
+/** Shared directional heading for received and explicitly sent messages. */
+export function messageTitle(direction: "send" | "receive", peer: string, theme: Theme): string {
+	return `${direction} ${theme.symbols.symbol(direction === "receive" ? "nav.back" : "nav.selected")} ${cleanText(peer.trim() || "?")}`;
+}
+
+/** The same semantic body in native received and outgoing cards. */
+export function MessageBody(props: { readonly body: string }): JSXNode {
+	return props.body.trim() ? <md text={props.body} /> : undefined;
+}
+
 /** An IRC heading with the given preset's directional glyph. */
 export function ircTitle(card: IrcMessage, theme: Theme): string {
 	const from = cleanText(card.from?.trim() || "?");
@@ -35,9 +45,9 @@ export function ircTitle(card: IrcMessage, theme: Theme): string {
 	const label = messageActivityLabel(card.kind);
 	switch (card.kind) {
 		case "incoming":
-			return `${label} ${theme.symbols.symbol("nav.back")} ${from}`;
+			return messageTitle("receive", from, theme);
 		case "autoreply":
-			return `${label} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			return messageTitle("send", to, theme);
 		case "workpool":
 			return `${label} ${cleanText(card.pool?.trim() || "?")} ${theme.symbols.symbol("nav.selected")} ${to}`;
 		case "relay":
@@ -79,7 +89,7 @@ export function IrcMessageCard(props: {
 					<text spans={[{ s: "dim", t: "ago" }]} />
 				</row>
 			) : undefined}
-			{() => (body.trim() && (expanded() || props.preview?.() !== false) ? <md text={body} /> : undefined)}
+			{() => (expanded() || props.preview?.() !== false ? <MessageBody body={body} /> : undefined)}
 		</card>
 	);
 }
