@@ -67,6 +67,7 @@ import type { BlockOptions, Shell, TranscriptBlock, ViewList } from "../../ui/sh
 import { holdSettle, mountNode } from "../../ui/shell";
 import { type ExecRun, ExecRunBlock } from "../../ui/transcript/exec-run";
 import { ActivityBranch } from "../../ui/transcript/activity-tree";
+import { toolActivityLabel } from "../../ui/transcript/activity-label";
 import type { FleetView } from "../../ui/fleet/types";
 import { cardExpansion } from "../../ui/transcript/expansion";
 import { PresentedBlock, presentedMode } from "../../ui/transcript/figures/presented-block";
@@ -782,7 +783,9 @@ export class TranscriptPresenter {
 		});
 		self.set(block);
 		this.#toolRuns.add(block, {
-			names: () => [call.name],
+			names: computed(() => [
+				toolActivityLabel(call.name, call.facts.args(), call.facts.result(), call.facts.partial()),
+			]),
 			visible: () => call.facts.presentation() !== "hidden",
 			running: () => call.facts.running(),
 			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
@@ -962,7 +965,9 @@ export class TranscriptPresenter {
 		});
 		self.set(block);
 		this.#toolRuns.add(block, {
-			names: () => group.entries().map(() => "read"),
+			names: computed(() =>
+				group.entries().map(entry => toolActivityLabel("read", entry.args ?? { path: entry.path })),
+			),
 			visible: () => group.entries().some(entry => group.presentation(entry) !== "hidden"),
 			running: () => group.entries().some(entry => entry.status === "pending"),
 			failed: () => group.entries().filter(entry => entry.status === "error").length,

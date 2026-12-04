@@ -21,6 +21,7 @@ import type { TranscriptEntry } from "../types";
 
 /** A block's contribution to its activity summary. */
 export interface ToolRunMember {
+	/** Semantic call labels; their count remains the number of calls. */
 	readonly names: Accessor<readonly string[]>;
 	readonly running: Accessor<boolean>;
 	readonly failed: Accessor<number>;
@@ -172,7 +173,7 @@ export class ToolRuns {
 							this.#open(run[0]!),
 							this.edge(current),
 							member.thinking?.(),
-							member.names().length,
+							member.names().join("\0"),
 							member.endsRun?.(),
 							member.visible?.(),
 							member.preview?.(),
@@ -373,12 +374,15 @@ export class ToolRuns {
 			thoughts > 0 ? `${thoughts} thinking block${thoughts === 1 ? "" : "s"}` : undefined,
 			calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : undefined,
 			completions > 0 ? `${completions} completion${completions === 1 ? "" : "s"}` : undefined,
-			messages > 0 ? `${messages} message${messages === 1 ? "" : "s"}` : undefined,
+			messages > 0 ? `${messages} message${messages === 1 ? "" : "s"} received` : undefined,
 		]
 			.filter(Boolean)
 			.join(" · ");
 		const label = `${shown ? "▾" : "▸"} ${countsLabel}`;
-		const names = [...counts].map(([name, count]) => (count === 1 ? name : `${name} ×${count}`)).join(", ");
+		const names = [...counts]
+			.sort(([left], [right]) => left.localeCompare(right))
+			.map(([name, count]) => (count === 1 ? name : `${name} ×${count}`))
+			.join(", ");
 		const newest = latestRunning ?? latest;
 		const failure = [
 			failed > 0 ? `${failed} failed` : undefined,

@@ -138,6 +138,22 @@ describe("unsent session draft stash", () => {
 		expect(t.saved().map(savedDraftPreview)).toEqual(["first draft"]);
 	});
 
+	it("keeps occupied rich input and its attachments saved when a rewind replaces the composer", async () => {
+		const t = harness();
+		const content = savedDraftContent(["occupied ", { type: "image", n: 1 }], [pngImage()], ["/tmp/synthetic.png"]);
+		t.editor.setRichText(content.richText, content.images, content.imageLinks);
+		const originalRichText = t.editor.richText();
+		await t.stash.preserveInput();
+		await t.manager.createUserBranchedSession(null);
+		t.editor.setText("selected prompt");
+		expect(t.saved()).toMatchObject([content]);
+		await t.stash.restore(t.saved()[0]!.id);
+		expect(t.editor.richText()).toEqual(originalRichText);
+		expect(content.images).toEqual(t.editor.pendingImages);
+		expect(content.imageLinks).toEqual(t.editor.pendingImageLinks);
+		expect(t.saved().map(savedDraftPreview)).toEqual(["selected prompt", savedDraftPreview(content)]);
+	});
+
 	it("reuses exact duplicate saves, keep/restash copies, and occupied drafts without changing their identity", async () => {
 		for (const mode of ["keep", "once"] as const) {
 			const t = harness();
@@ -233,6 +249,150 @@ describe("unsent session draft stash", () => {
 			} finally {
 				await manager.close();
 			}
+		}
+	});
+
+	it.each(["fork", "branch", "earliest"] as const)(
+		"carries only active rich drafts into an independent user %s, preserving identity and order",
+		async kind => {
+			const storage = new MemorySessionStorage();
+			const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, kind), storage);
+			try {
+				const first = manager.appendMessage({ role: "user", content: "first prompt", timestamp: 1 });
+				const store = new DraftStash(manager);
+				await store.save(savedDraftContent(["older draft"]));
+				const removed = await store.save(savedDraftContent(["removed private draft"]));
+				manager.appendMessage({ role: "user", content: "later prompt", timestamp: 2 });
+				await store.save(
+					savedDraftContent(
+						["rich ", { type: "paste", n: 1, content: "block" }, { type: "image", n: 1 }],
+						[pngImage()],
+						["/tmp/synthetic.png"],
+					),
+				);
+				await store.remove(removed.id);
+				const expected = store.list();
+				const sourceFile = manager.getSessionFile()!;
+				const sourceId = manager.getSessionId();
+				// Same-file tree navigation must not rewind private draft history.
+				manager.branch(first);
+				expect(store.list()).toEqual(expected);
+				if (kind === "fork") await manager.fork();
+				else await manager.createUserBranchedSession(kind === "earliest" ? null : first);
+				expect(manager.getSessionId()).not.toBe(sourceId);
+				const inherited = new DraftStash(manager);
+				expect(inherited.list()).toEqual(expected);
+				expect(JSON.stringify(manager.getEntriesView())).not.toContain("removed private draft");
+				if (kind === "earliest") expect(manager.buildSessionContext().messages).toEqual([]);
+				const destinationFile = manager.getSessionFile()!;
+				await inherited.remove(expected[0]!.id);
+				const source = await SessionManager.open(sourceFile, undefined, storage, { suppressBreadcrumb: true });
+				const destination = await SessionManager.open(destinationFile, undefined, storage, {
+					suppressBreadcrumb: true,
+				});
+				try {
+					expect(new DraftStash(source).list()).toEqual(expected);
+					expect(new DraftStash(destination).list()).toEqual(expected.slice(1));
+				} finally {
+					await source.close();
+					await destination.close();
+				}
+				await manager.newSession();
+				expect(new DraftStash(manager).list()).toEqual([]);
+			} finally {
+				await manager.close();
+			}
+		},
+	);
+
+	it.each(["forkFrom", "persistCopy"] as const)(
+		"requires explicit private-draft inheritance for %s and strips excluded payloads from the copied journal",
+		async kind => {
+			const storage = new MemorySessionStorage();
+			const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "privacy-source"), storage);
+			try {
+				manager.appendMessage({ role: "user", content: "before stash", timestamp: 1 });
+				await new DraftStash(manager).save(savedDraftContent(["synthetic private draft"]));
+				manager.appendMessage({ role: "user", content: "after stash", timestamp: 2 });
+				for (const inheritDrafts of [false, true]) {
+					const sessionDir = path.join(dirs.dir, `${kind}-${inheritDrafts}`);
+					const copied =
+						kind === "forkFrom"
+							? await SessionManager.forkFrom(manager.getSessionFile()!, dirs.cwd, sessionDir, storage, {
+									copyArtifacts: false,
+									suppressBreadcrumb: true,
+									...(inheritDrafts ? { inheritDrafts: true } : {}),
+								})
+							: await manager.persistCopy({ sessionDir, suppressBreadcrumb: true, inheritDrafts }, storage);
+					try {
+						expect(copied.buildSessionContext().messages).toMatchObject([
+							{ role: "user", content: "before stash" },
+							{ role: "user", content: "after stash" },
+						]);
+						if (inheritDrafts) expect(new DraftStash(copied).list()).toEqual(new DraftStash(manager).list());
+						else {
+							expect(new DraftStash(copied).list()).toEqual([]);
+							expect(JSON.stringify(copied.getEntriesView())).not.toContain("synthetic private draft");
+							expect(await storage.readText(copied.getSessionFile()!)).not.toContain("synthetic private draft");
+						}
+					} finally {
+						await copied.close();
+					}
+				}
+			} finally {
+				await manager.close();
+			}
+		},
+	);
+
+	it.each(["fork", "branch", "earliest"] as const)(
+		"rolls a failed user %s back to its source and keeps draft mutations usable",
+		async kind => {
+			const storage = new HeldStorage();
+			const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, `failed-${kind}`), storage);
+			try {
+				const first = manager.appendMessage({ role: "user", content: "source prompt", timestamp: 1 });
+				const store = new DraftStash(manager);
+				const saved = await store.save(savedDraftContent(["source draft"]));
+				const sourceFile = manager.getSessionFile()!;
+				const sourceId = manager.getSessionId();
+				const sourceText = await storage.readText(sourceFile);
+				storage.failNext = true;
+				const transition =
+					kind === "fork" ? manager.fork() : manager.createUserBranchedSession(kind === "earliest" ? null : first);
+				await expect(transition).rejects.toThrow("stash storage unavailable");
+				expect(manager.getSessionId()).toBe(sourceId);
+				expect(manager.getSessionFile()).toBe(sourceFile);
+				expect(store.list()).toEqual([saved]);
+				expect(await storage.readText(sourceFile)).toBe(sourceText);
+				await store.remove(saved.id);
+				expect(store.list()).toEqual([]);
+			} finally {
+				await manager.close();
+			}
+		},
+	);
+
+	it("orders an active save before the fork snapshot and rejects a stale source removal after the fork", async () => {
+		const storage = new HeldStorage();
+		const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "fork-order"), storage);
+		await manager.ensureOnDisk();
+		try {
+			manager.appendMessage({ role: "user", content: "source prompt", timestamp: 1 });
+			const store = new DraftStash(manager);
+			const pause = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+			storage.pause = pause;
+			const saving = store.save(savedDraftContent(["save before fork"]));
+			await pause.entered.promise;
+			const forking = manager.fork();
+			const staleRemoval = saving.then(draft => store.remove(draft.id)).catch(error => error as Error);
+			pause.release.resolve();
+			const saved = await saving;
+			await forking;
+			expect(new DraftStash(manager).list()).toEqual([saved]);
+			expect(await staleRemoval).toBeInstanceOf(Error);
+		} finally {
+			await manager.close();
 		}
 	});
 
@@ -765,6 +925,19 @@ describe("restore-once live dispatch", () => {
 		await session.sessionManager.appendEntriesAtomically(() => {});
 	}
 
+	it("keeps active drafts when AgentSession rewinds the earliest user prompt before any parent entry", async () => {
+		const manager = SessionManager.inMemory();
+		const first = manager.appendMessage({ role: "user", content: "earliest prompt", timestamp: 1 });
+		const { session } = sessions.create({ sessionManager: manager });
+		const store = new DraftStash(manager);
+		const saved = await store.save(savedDraftContent(["active draft after earliest prompt"]));
+		const sourceId = manager.getSessionId();
+		expect(await session.branch(first)).toMatchObject({ selectedText: "earliest prompt", cancelled: false });
+		expect(manager.getSessionId()).not.toBe(sourceId);
+		expect(manager.buildSessionContext().messages).toEqual([]);
+		expect(new DraftStash(manager).list()).toEqual([saved]);
+	});
+
 	it("gates live Enter acceptance on unchanged submitted text, not unrelated identical prompts", async () => {
 		for (const change of ["none", "edit", "replace"] as const) {
 			const { session, t, input } = await restored();
@@ -823,6 +996,21 @@ describe("restore-once live dispatch", () => {
 		}
 	});
 
+	it("does not let a restore-once receipt remove either copy after a user fork changes its owner", async () => {
+		const { session, t, input } = await restored();
+		const source = session.sessionManager.cloneCurrentSession({ persist: false });
+		const expected = t.saved();
+		try {
+			await session.sessionManager.createUserBranchedSession(null);
+			t.editor.submit();
+			await input.waitForSubmissionDispatches();
+			await settleWrites(session);
+			expect(t.saved()).toEqual(expected);
+			expect(new DraftStash(source).list()).toEqual(expected);
+		} finally {
+			await source.close();
+		}
+	});
 	it("keeps the saved copy when preflight rejects before live acceptance", async () => {
 		const { session, t, input } = await restored();
 		const key = vi.spyOn(sessions.registry, "getApiKey").mockRejectedValueOnce(new Error("preflight denied"));

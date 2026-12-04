@@ -1605,6 +1605,7 @@ export class SelectorController {
 							);
 			if (!entry || !isTranscriptEntry(entry)) {
 				if (typeof target !== "string") {
+					await this.ctx.preserveDraft();
 					// Cancelled before dispatch: there is no persisted turn to rewind past.
 					await this.#rebuildEditedTranscript();
 					if (target.richText) composer.setRichText(target.richText, target.images ?? [], target.imageLinks);
@@ -1632,6 +1633,7 @@ export class SelectorController {
 			const sourceFile = this.ctx.sessionManager.isSessionOnDisk()
 				? this.ctx.sessionManager.getSessionFile()
 				: undefined;
+			if (isUserTarget) await this.ctx.preserveDraft();
 			await this.ctx.prepareSessionSwitch();
 			const result = isUserTarget
 				? await this.ctx.session.branch(entryId, { requireIdle: true })
@@ -1653,6 +1655,7 @@ export class SelectorController {
 			}
 			this.ctx.statusLine.refresh();
 			if ("selectedText" in result) {
+				await this.ctx.preserveDraft();
 				if (result.selectedRichText) composer.setRichText(result.selectedRichText, result.selectedImages);
 				else composer.setDraft(result.selectedText, result.selectedImages);
 				if (turn === "retry") this.ctx.composer.submit();

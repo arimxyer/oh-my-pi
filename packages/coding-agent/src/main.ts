@@ -1323,6 +1323,7 @@ export async function createSessionManager(
 		try {
 			return await SessionManager.forkFrom(match?.session.path ?? forkSource, cwd, sessionDir, undefined, {
 				repairInterruptedTail: true,
+				inheritDrafts: true,
 				sessionId,
 			});
 		} catch (err) {

@@ -5,6 +5,8 @@ import type { SecretObfuscator } from "../secrets/obfuscator";
 import type { DraftImage } from "../ui/composer/attachments";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
+import { currentRuntimeIdentity } from "./runtime-identity";
+import { generateId } from "./session-migrations";
 
 const STASH_ENTRY = "draft-stash";
 
@@ -24,6 +26,24 @@ type StashChange = { sessionId: string } & (
 	| { operation: "save"; draft: SavedDraft }
 	| { operation: "remove"; id: string }
 );
+
+function applyStashChange(saved: Map<string, SavedDraft>, entry: SessionEntry, sessionId: string): boolean {
+	if (entry.type !== "custom" || entry.customType !== STASH_ENTRY) return false;
+	const change = entry.data as StashChange | undefined;
+	if (change?.sessionId !== sessionId) return false;
+	if (change.operation === "save") {
+		const draft = change.draft;
+		// JSON arrays encode missing links as null; the composer uses undefined slots.
+		saved.set(
+			draft.id,
+			draft.imageLinks.some(link => link === null)
+				? { ...draft, imageLinks: draft.imageLinks.map(link => link ?? undefined) }
+				: draft,
+		);
+		return true;
+	}
+	return change.operation === "remove" && saved.delete(change.id);
+}
 
 /** Compact only referenced media, and apply the same secret masking used by submissions. */
 export function savedDraftContent(
@@ -136,6 +156,61 @@ export class DraftStash {
 		this.#sessionId = manager.getSessionId();
 	}
 
+	/** Private draft payloads must not travel in background or generic transcript copies. */
+	static withoutEntries(entries: readonly SessionEntry[]): SessionEntry[] {
+		const removed = new Map(
+			entries
+				.filter(entry => entry.type === "custom" && entry.customType === STASH_ENTRY)
+				.map(entry => [entry.id, entry.parentId]),
+		);
+		const parent = (id: string | null): string | null => {
+			while (id !== null && removed.has(id)) id = removed.get(id)!;
+			return id;
+		};
+		const kept: SessionEntry[] = [];
+		for (const entry of entries) {
+			if (removed.has(entry.id)) continue;
+			const parentId = parent(entry.parentId);
+			const activeLeafId = entry.activeLeafId === undefined ? undefined : parent(entry.activeLeafId);
+			kept.push(
+				parentId === entry.parentId && activeLeafId === entry.activeLeafId
+					? entry
+					: { ...entry, parentId, activeLeafId },
+			);
+		}
+		return kept;
+	}
+
+	/** Copy the active stash, not the stash at a historical transcript leaf. */
+	static inheritedEntries(
+		entries: readonly SessionEntry[],
+		sourceSessionId: string,
+		destinationSessionId: string,
+		parentId: string | null,
+	): SessionEntry[] {
+		const saved = new Map<string, SavedDraft>();
+		for (const entry of entries) applyStashChange(saved, entry, sourceSessionId);
+		const usedIds = new Set(entries.map(entry => entry.id));
+		const activeLeafId = parentId;
+		const copies: SessionEntry[] = [];
+		for (const draft of saved.values()) {
+			const id = generateId(usedIds);
+			usedIds.add(id);
+			copies.push({
+				type: "custom",
+				id,
+				parentId,
+				activeLeafId,
+				timestamp: new Date().toISOString(),
+				runtime: currentRuntimeIdentity(),
+				customType: STASH_ENTRY,
+				data: { sessionId: destinationSessionId, operation: "save", draft: structuredClone(draft) },
+			});
+			parentId = id;
+		}
+		return copies;
+	}
+
 	isCurrent(): boolean {
 		return this.manager.getSessionId() === this.#sessionId;
 	}
@@ -157,21 +232,7 @@ export class DraftStash {
 		}
 		let changed = false;
 		for (; cache.cursor < entries.length; cache.cursor++) {
-			const entry = entries[cache.cursor]!;
-			if (entry.type !== "custom" || entry.customType !== STASH_ENTRY) continue;
-			const change = entry.data as StashChange | undefined;
-			if (change?.sessionId !== this.#sessionId) continue;
-			if (change.operation === "save") {
-				const draft = change.draft;
-				// JSON arrays encode missing links as null; the composer uses undefined slots.
-				cache.saved.set(
-					draft.id,
-					draft.imageLinks.some(link => link === null)
-						? { ...draft, imageLinks: draft.imageLinks.map(link => link ?? undefined) }
-						: draft,
-				);
-				changed = true;
-			} else if (change.operation === "remove") changed = cache.saved.delete(change.id) || changed;
+			changed = applyStashChange(cache.saved, entries[cache.cursor]!, this.#sessionId) || changed;
 		}
 		cache.tail = entries[cache.cursor - 1];
 		if (changed) cache.list = Array.from(cache.saved.values()).reverse();

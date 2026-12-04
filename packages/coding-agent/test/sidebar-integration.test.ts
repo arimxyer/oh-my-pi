@@ -1,13 +1,33 @@
-import { describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { jsx } from "@oh-my-pi/pi-tui";
 import { cfgComposerShape, cfgTuiScreen, cfgTuiSidebar } from "../src/modes/settings";
 import * as projectPorts from "../src/exec/project-ports";
+import * as clipboard from "../src/utils/clipboard";
+import * as services from "../src/launch/services";
+import type { UnitSnapshot } from "../src/daemon/protocol";
 import { useModeHarness } from "./helpers/ucodingagen28";
 
 const shows = (screen: string[], text: string) => screen.some(row => row.includes(text));
 
 describe("fullscreen sidebar integration", () => {
+	// Refresh callbacks bind during mode construction, before each test supplies its fixture data.
+	beforeEach(() => {
+		vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue({
+			status: "ok",
+			listeners: [],
+			observedAt: 1,
+			limitations: [],
+		});
+		vi.spyOn(projectPorts, "watchProjectServices").mockResolvedValue(() => {});
+		vi.spyOn(services, "listProjectServices").mockResolvedValue([]);
+	});
 	const h = useModeHarness("@pi-sidebar-", 32);
+	beforeEach(() => {
+		const waitFor = h.term.waitFor;
+		// Fail with the live viewport before Bun's test deadline tears down the terminal engine.
+		h.term.waitFor = (ready, timeoutMs = 1500) => waitFor(ready, timeoutMs);
+	});
+	afterEach(() => vi.restoreAllMocks());
 
 	it("moves HUDs on responsive resize without changing preferences, duplicating todo, or stealing a draft", async () => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
@@ -91,6 +111,52 @@ describe("fullscreen sidebar integration", () => {
 		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
 		h.term.type(" again");
 		await h.term.waitFor(screen => shows(screen, "keep this draft intact again"));
+	});
+
+	it.each([false, true])("keeps startup visibility %s separate from keyboard and mouse focus", async visible => {
+		cfgTuiScreen.set(h.mode.settings, "fullscreen");
+		cfgTuiSidebar.override(h.mode.settings, visible);
+		h.term.frame.sidebar.collapsed.set(new Set(["ports"]));
+		await h.mode.init({ suppressWelcomeIntro: true });
+		void h.mode.getUserInput();
+		h.mode.present(() => jsx("text", { text: "MAIN CLICK TARGET" }));
+		await h.term.waitFor(screen => shows(screen, "MAIN CLICK TARGET"));
+		expect(h.mode.shell.contentSize().columns).toBe(visible ? 84 : 120);
+		expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+		h.term.type("protected draft");
+		h.term.press("alt+s");
+		await h.term.waitFor(
+			() => h.mode.shell.contentSize().columns === 84 && h.mode.shell.focused() !== h.mode.composer.field,
+		);
+		const sidebar = h.mode.shell.focused();
+		const selected = h.term.frame.sidebar.selectedSection();
+		const row = h.term.screen().findIndex(line => line.includes("MAIN CLICK TARGET"));
+		h.term.mouse({ x: 5, y: row });
+		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+		h.term.type(" kept");
+		h.term.press("tab");
+		await h.term.settle();
+		expect(h.mode.composer.text()).toBe("protected draft kept");
+		expect(h.term.frame.sidebar.selectedSection()).toBe(selected);
+		const jobs = h.term.screen().findIndex(line => line.slice(84).includes("Jobs"));
+		h.term.mouse({ x: 89, y: jobs });
+		await h.term.waitFor(() => h.mode.shell.focused() === sidebar);
+		expect(h.term.frame.sidebar.selectedSection()).toBe("jobs");
+		h.term.press("tab");
+		await h.term.waitFor(() => h.term.frame.sidebar.selectedSection() === "stash");
+		h.term.press("shift+tab");
+		await h.term.waitFor(() => h.term.frame.sidebar.selectedSection() === "jobs");
+		h.term.type("not input");
+		await h.term.settle();
+		expect(h.mode.composer.text()).toBe("protected draft kept");
+		// Blank conversation space, like transcript text, returns scope after an explicit focus shortcut.
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+		h.term.press("alt+s");
+		await h.term.waitFor(() => h.mode.shell.focused() === sidebar);
+		h.term.mouse({ x: 5, y: 0 });
+		await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+		expect(cfgTuiSidebar.get(h.mode.settings)).toBe(true);
 	});
 
 	it("keeps the band title in one place and restores it when Session is not visible", async () => {
@@ -366,4 +432,187 @@ describe("fullscreen sidebar integration", () => {
 			}
 		},
 	);
+
+	it.each([120, 80])("requires an explicit protocol for clickable Ports at %i columns", async columns => {
+		cfgTuiScreen.set(h.mode.settings, "fullscreen");
+		cfgTuiSidebar.override(h.mode.settings, false);
+		h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "session"]));
+		h.term.resize(columns, 32);
+		const result: projectPorts.ProjectPortsResult = {
+			status: "ok",
+			observedAt: Date.now(),
+			limitations: [],
+			listeners: [
+				{
+					address: "::",
+					port: 3000,
+					pid: 42,
+					startedAt: 1,
+					family: "ipv6",
+					exposure: "wildcard",
+					attribution: "cwd",
+					command: "bun run dev",
+					serviceName: "preview-service",
+				},
+				{
+					address: "127.0.0.1",
+					port: 5432,
+					pid: 43,
+					startedAt: 1,
+					family: "ipv4",
+					exposure: "loopback",
+					attribution: "cwd",
+					command: "database-server",
+				},
+			],
+		};
+		const scan = vi.spyOn(projectPorts, "scanProjectPorts").mockResolvedValue(result);
+		const open = vi.spyOn(h.mode, "openInBrowser").mockImplementation(() => {});
+		const copy = vi.spyOn(clipboard, "copyToClipboard").mockResolvedValue(undefined);
+		try {
+			await h.mode.init({ suppressWelcomeIntro: true });
+			void h.mode.getUserInput();
+			h.mode.composer.setText("protected input");
+			h.mode.toggleSidebar(true);
+			await h.term.waitFor(screen => shows(screen, "preview-service") && shows(screen, "database-server"));
+			h.mode.focusSidebar();
+			h.term.frame.sidebar.selectedSection.set("ports");
+			const sidebarFocus = h.mode.shell.focused();
+			const screen = h.term.screen();
+			const row = screen.findIndex(line => line.includes("[::]:3000"));
+			h.term.mouse({ x: screen[row]!.indexOf("[::]:3000") + 1, y: row });
+			await h.term.waitFor(screen => shows(screen, "choose protocol") && shows(screen, "Open as HTTPS"));
+			expect(open).not.toHaveBeenCalled();
+			expect(copy).not.toHaveBeenCalled();
+			const lane = h.mode.shell.contentSize().columns;
+			const menu = h.term.screen();
+			const top = menu.findIndex(row => row.startsWith("╭") && row.slice(0, lane).includes("choose protocol"));
+			const bottom = menu.findIndex((row, index) => index > top && row.startsWith("╰"));
+			expect(top).toBeGreaterThan(0);
+			expect(bottom).toBe(32 - h.mode.shell.rowsBelow("report")! - 1);
+			expect(menu.slice(top, bottom + 1).every(row => "╮│┤╯".includes(row[lane - 1]!))).toBe(true);
+			h.term.press("down");
+			h.term.press("enter");
+			await h.term.waitFor(() => open.mock.calls.length === 1 && h.mode.shell.focused() === sidebarFocus);
+			expect(open).toHaveBeenLastCalledWith("http://[::1]:3000");
+			h.term.press("1");
+			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
+			h.term.press("down");
+			h.term.press("down");
+			h.term.press("enter");
+			await h.term.waitFor(() => open.mock.calls.length === 2 && h.mode.shell.focused() === sidebarFocus);
+			expect(open).toHaveBeenLastCalledWith("https://[::1]:3000");
+			h.term.press("2");
+			await h.term.waitFor(screen => shows(screen, "127.0.0.1:5432") && h.mode.hookSelector !== undefined);
+			expect(open).toHaveBeenCalledTimes(2);
+			h.term.press("enter");
+			await h.term.waitFor(() => copy.mock.calls.length === 1 && h.mode.shell.focused() === sidebarFocus);
+			expect(copy).toHaveBeenCalledWith("127.0.0.1:5432");
+			h.term.press("1");
+			await h.term.waitFor(() => h.mode.hookSelector !== undefined);
+			h.mode.clearTransientSessionUi({ viewOnly: true });
+			await h.term.waitFor(() => h.mode.hookSelector === undefined && h.mode.shell.focused() === sidebarFocus);
+			expect(open).toHaveBeenCalledTimes(2);
+			expect(h.mode.composer.text()).toBe("protected input");
+			expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+		} finally {
+			scan.mockRestore();
+			open.mockRestore();
+			copy.mockRestore();
+		}
+	});
+
+	it.each([120, 80])("keeps service states and process-only Jobs details consistent at %i columns", async columns => {
+		cfgTuiScreen.set(h.mode.settings, "fullscreen");
+		cfgTuiSidebar.override(h.mode.settings, false);
+		h.term.frame.sidebar.collapsed.set(new Set(["agents", "stash", "ports", "session"]));
+		h.term.resize(columns, 32);
+		let unit: UnitSnapshot = {
+			id: "service-fixture",
+			kind: "proc",
+			scope: { kind: "project", dir: h.dir.path() },
+			key: "fixture-service",
+			label: "fixture-service",
+			generation: "one",
+			state: "ready",
+			pids: [42],
+			startedAt: Date.now() - 1000,
+			createdAt: Date.now() - 1000,
+			restartCount: 0,
+			outputBytes: 12,
+			leases: 1,
+			supervised: true,
+			command: "fixture-command",
+			cwd: h.dir.path(),
+			policy: { hold: "leases", idleMs: 0, onIdle: "stop", restart: "no", survive: "exec" },
+		};
+		let changed: (() => void) | undefined;
+		const watch = vi.spyOn(projectPorts, "watchProjectServices").mockImplementation(async (_cwd, listener) => {
+			changed = listener;
+			return () => {};
+		});
+		const list = vi.spyOn(services, "listProjectServices").mockImplementation(async () => [unit]);
+		const logs = vi.spyOn(services, "readProjectServiceLogs").mockImplementation(async () => ({
+			unit,
+			text: "SERVICE FIXTURE OUTPUT",
+			terminalOutput: "",
+			cursor: 1,
+		}));
+		const jobs = vi.spyOn(h.session, "getAsyncJobTree").mockReturnValue({
+			running: [
+				{ id: "command", type: "bash", status: "running", label: "COMMAND JOB", startTime: Date.now() },
+				{ id: "agent", type: "task", status: "running", label: "TASK AGENT DUPLICATE", startTime: Date.now() },
+			],
+			recent: [],
+			agents: [],
+		});
+		try {
+			await h.mode.init({ suppressWelcomeIntro: true });
+			void h.mode.getUserInput();
+			h.mode.composer.setText("protected input");
+			h.mode.toggleSidebar(true);
+			await h.term.waitFor(
+				screen => shows(screen, "Jobs · 2 running") && shows(screen, "fixture-service") && changed !== undefined,
+			);
+			expect(h.term.screen().join("\n")).toContain("ready");
+			expect(h.term.screen().join("\n")).not.toContain("TASK AGENT DUPLICATE");
+			h.mode.focusSidebar();
+			h.term.frame.sidebar.selectedSection.set("jobs");
+			const sidebarFocus = h.mode.shell.focused();
+			h.term.press("v");
+			await h.term.waitFor(screen => shows(screen, "commands and services") && shows(screen, "service · ready"));
+			expect(h.term.screen().join("\n")).not.toContain("TASK AGENT DUPLICATE");
+			h.term.press("down");
+			h.term.press("enter");
+			await h.term.waitFor(screen => shows(screen, "SERVICE FIXTURE OUTPUT") && shows(screen, "fixture-command"));
+			expect(logs).toHaveBeenCalledWith(unit);
+			h.term.press("escape");
+			await h.term.waitFor(
+				screen => !shows(screen, "SERVICE FIXTURE OUTPUT") && h.mode.shell.focused() === sidebarFocus,
+			);
+			const screen = h.term.screen();
+			const commandRow = screen.findIndex(line => line.includes("COMMAND JOB"));
+			h.term.mouse({ x: screen[commandRow]!.indexOf("COMMAND JOB") + 1, y: commandRow });
+			await h.term.waitFor(screen => shows(screen, "Background jobs · 1 running"));
+			expect(h.term.screen().join("\n")).not.toContain("TASK AGENT DUPLICATE");
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			unit = { ...unit, state: "failed", exitedAt: Date.now(), exitCode: 1 };
+			changed!();
+			await h.term.waitFor(screen => shows(screen, "Jobs · 1 running") && shows(screen, "failed"));
+			const failed = h.term.screen();
+			const serviceRow = failed.findIndex(line => line.includes("fixture-service"));
+			h.term.mouse({ x: failed[serviceRow]!.indexOf("fixture-service") + 1, y: serviceRow });
+			await h.term.waitFor(screen => shows(screen, "SERVICE FIXTURE OUTPUT") && shows(screen, "Exit code: 1"));
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			expect(h.mode.composer.text()).toBe("protected input");
+			expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+		} finally {
+			watch.mockRestore();
+			list.mockRestore();
+			logs.mockRestore();
+			jobs.mockRestore();
+		}
+	});
 });
