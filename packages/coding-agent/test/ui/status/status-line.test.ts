@@ -12,7 +12,7 @@ import type { SymbolPreset } from "@oh-my-pi/pi-tui/theme/schema";
 import { getSegmentGalleryEntries } from "../../../src/cli/gallery-fixtures/segments";
 import type { StatusLineSegmentId } from "../../../src/config/status-line-schema";
 import type { StatusFacts, StatusPlacement } from "../../../src/ui/status/facts";
-import { createStatusLine, StatusLine } from "../../../src/ui/status/status-line";
+import { createStatusLine, StatusLine, statusSegs } from "../../../src/ui/status/status-line";
 import "../../../src/ui/styles/status";
 import { ensureTheme } from "../../../src/ui/theme/service";
 import type { StatusLineSettings } from "../../../src/modes/view-model/status-line/types";
@@ -21,6 +21,26 @@ import { corpusStatusFacts } from "./fixture";
 
 const HOOK_A = "hook \x1b[31mred\x1b[0m\twith tab and a long long long long long long text";
 const HOOK_B = "second 日本語";
+
+test("moves only path and cost to the expanded persistent sidebar and restores their fallback", () => {
+	const facts = corpusStatusFacts();
+	const settings: StatusLineSettings = {
+		preset: "custom",
+		leftSegments: ["path", "model"],
+		rightSegments: ["cost", "session_name"],
+	};
+	expect(statusSegs(settings, facts).map(seg => seg.key)).toEqual(["path", "model", "cost", "session_name"]);
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
+		"model",
+		"session_name",
+	]);
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: false }).map(seg => seg.key)).toEqual([
+		"path",
+		"model",
+		"cost",
+		"session_name",
+	]);
+});
 
 describe("status segment gallery", () => {
 	let restoreTheme: () => void;

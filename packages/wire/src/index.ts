@@ -249,6 +249,8 @@ export interface AgentSnapshot {
 	hasSessionFile: boolean;
 	createdAt: number;
 	lastActivity: number;
+	/** Host wall-clock start of the current run; absent when the host has no authoritative timing. */
+	runStartedAt?: number;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

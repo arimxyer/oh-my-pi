@@ -841,6 +841,9 @@ export class CollabGuestLink {
 				ref.createdAt = snap.createdAt;
 				ref.lastActivity = snap.lastActivity;
 				ref.displayName = snap.displayName;
+				// Never use guest registration time as the host's run start, including with older hosts.
+				ref.lifecycle =
+					snap.runStartedAt !== undefined ? { ...ref.lifecycle, startedAt: snap.runStartedAt } : undefined;
 			}
 			this.#agentHasTranscript.set(snap.id, snap.hasSessionFile);
 		}
