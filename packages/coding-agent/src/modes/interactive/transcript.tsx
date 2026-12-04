@@ -783,18 +783,24 @@ export class TranscriptPresenter {
 		});
 		self.set(block);
 		this.#toolRuns.add(block, {
-			names: computed(() => [
-				toolActivityLabel(call.name, call.facts.args(), call.facts.result(), call.facts.partial()),
-			]),
+			names: computed(() => [toolActivityLabel(call.name, call.facts.args())]),
 			visible: () => call.facts.presentation() !== "hidden",
 			running: () => call.facts.running(),
 			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
 			failedJobs: () => call.activity().failedJobs ?? 0,
 			latest: () => {
 				const view = call.view();
-				const title = flatText(view?.head?.title ?? view?.label ?? call.label);
+				const title =
+					call.name === "read" || call.name === "write" || call.name === "edit"
+						? toolActivityLabel(call.name, call.facts.args())
+						: flatText(view?.head?.title ?? view?.label ?? call.label);
 				const head = view?.head;
-				const target = flatText(head?.target) || head?.command;
+				const target =
+					flatText(head?.target) ||
+					head?.command ||
+					(call.name === "read" || call.name === "write" || call.name === "edit"
+						? call.activity().detail
+						: undefined);
 				const shown = target && head?.targetKind === "path" ? shortenPath(target) : target;
 				return [title, shown].filter(Boolean).join(" ") || undefined;
 			},
@@ -973,8 +979,10 @@ export class TranscriptPresenter {
 			failed: () => group.entries().filter(entry => entry.status === "error").length,
 			latest: () => {
 				const entries = group.entries();
-				const path = (entries.findLast(entry => entry.status === "pending") ?? entries.at(-1))?.path;
-				return path ? `Read ${shortenPath(path)}` : undefined;
+				const entry = entries.findLast(entry => entry.status === "pending") ?? entries.at(-1);
+				return entry?.path
+					? `${toolActivityLabel("read", entry.args ?? { path: entry.path })} ${shortenPath(entry.path)}`
+					: undefined;
 			},
 		});
 		const pending: PendingTool = {

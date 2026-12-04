@@ -106,7 +106,7 @@ function fileHead(cx: PaintContext, props: ToolProps, term: WriteTerm): string {
 		if (lines !== undefined) description += theme.fg("dim", ` · ${typeof lines === "string" ? lines : ""}`);
 		if (term.executable) description += `${theme.fg("dim", " · ")}${theme.fg("success", "made executable!")}`;
 	}
-	const title = `${theme.fg("accent", "Write")}: ${theme.fg("muted", description)}`;
+	const title = `${theme.fg("accent", typeof props.title === "string" ? props.title : "write")}: ${theme.fg("muted", description)}`;
 	return glyph ? `${glyph} ${title}` : title;
 }
 
@@ -288,7 +288,9 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	const { card } = term;
 	if (!card) return EMPTY_BLOCK;
 	const message = term.message === true;
-	const title = message ? `IRC ${theme.symbols.symbol("nav.selected")} ${card.title}` : card.title;
+	const title = message
+		? `${props.term?.label ?? "send"} ${theme.symbols.symbol("nav.selected")} ${card.title}`
+		: card.title;
 	const state =
 		card.icon === "error"
 			? "error"

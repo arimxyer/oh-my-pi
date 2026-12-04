@@ -33,6 +33,7 @@ import { imageSize } from "../transcript/tool-block";
 import { isReadableUrlPath, readUrlPresenter } from "./read-url";
 import { registerToolPresenter } from "./registry";
 import { StatsFoot } from "./search-common";
+import { toolActivityLabel } from "../transcript/activity-label";
 
 /** Read call args. */
 export interface ReadArgs {
@@ -143,7 +144,7 @@ function readHead(rawPath: string, args: ReadArgs | undefined, details?: ReadToo
 	const conflicts = (details as { conflictCount?: number } | undefined)?.conflictCount ?? 0;
 	const href = fileHref(readLinkPath(details));
 	return {
-		title: "Read",
+		title: toolActivityLabel("read", args ?? { path: rawPath }),
 		target: sanitizeText(target) || "…",
 		targetKind: "path",
 		...(href ? { href } : {}),
@@ -280,10 +281,10 @@ function readActivity(args: ReadArgs): ToolActivity {
 	const routed = routedScheme(rawPath);
 	if (routed)
 		return {
-			label: routed.scheme.label,
+			label: toolActivityLabel("read", args),
 			detail: routed.target || routed.scheme.rootDetail,
 		};
-	return { label: "Read", detail: sanitizeText(shortenPath(rawPath)) };
+	return { label: toolActivityLabel("read", args), detail: sanitizeText(shortenPath(rawPath)) };
 }
 
 /** The `image` node of a read image (decoded only when no native media node shows it). */
