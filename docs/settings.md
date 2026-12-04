@@ -1083,10 +1083,17 @@ Todos and subagents move out of the bottom dock while the side lane is visible.
 Use `/sidebar off` to restore the compact dock.
 Commands and the shortcut change the current session. Set `tui.sidebar: true` to enable it at startup.
 Sidebar text wraps to the available width.
-The session section shows the conversation's title, once generated or set, above the preset; select either to open full details.
-The subagents section lists running agents, the agent being viewed, and the three most recently finished ones; the agent hub keeps the full history and the section counts the rest.
-It draws them as a tree under the main session, by which agent spawned which (a listed agent's ancestors stay listed).
-Each branch shows the agent's status mark and name, its state when it is not simply running, and a running agent's current intent as a child row.
+The Session section shows the title, preset, working directory, and the status line's session cost breakdown.
+The title uses the normal session accent, unless `statusLine.sessionAccent` is off.
+The status line hides its path and cost only while the side lane is visible and Session is expanded.
+It keeps them when Session is collapsed, the lane is hidden, or a temporary panel is open.
+The Subagents section lists running agents, the viewed agent, and the three latest finished agents; the agent hub keeps the rest.
+It draws the agents under Main, by which agent spawned which. Listed agents keep their ancestors.
+Running entries show elapsed time for the current run and current intent as a child row.
+Activity updates do not reset elapsed time. The last activity time stays in the entry's tooltip.
+Finished entries keep their lifecycle marks; failed, aborted, idle, and waiting states stay explicit.
+Jobs keeps task and background-job actions, including jobs owned by subagents; agent entries open their separate agent views.
+Jobs and Stash previews use tree guides below their section headings. Controls such as **View all** stay separate.
 
 The sidebar scrolls independently from the conversation.
 The bottom row shows the configured focus and hide bindings while content scrolls.

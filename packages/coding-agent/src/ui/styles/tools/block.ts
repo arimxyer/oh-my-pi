@@ -369,21 +369,22 @@ defineRolePainter("col", "omp.tool.child", (node, cx): Block => {
 	const own = node.props();
 	const term = "term" in own ? own.term : undefined;
 	const nested = term !== null && typeof term === "object" && "nested" in term && term.nested === true;
-	if (!nested || cx.width <= 4) return cx.paint(child, cx.width, cx.height);
-	const block = cx.paint(child, cx.width - 4, cx.height);
-	const first = block.rows.findIndex(row => Bun.stripANSI(row).trim().length > 0);
-	if (first < 0) return block;
+	if (!nested) return cx.paint(child, cx.width, cx.height);
 	const props = toolProps(child);
 	const mark = props.term?.expanded === true ? "▾" : "▸";
-	const rows = block.rows.map(
-		(row, index) => `${index === first ? `  ${cx.theme.fg("muted", mark)} ` : "    "}${row}`,
-	);
-	const hits: Hit[] = (block.hits ?? []).map(hit => ({ ...hit, col: hit.col + 4 }));
-	if (props.collapsible) hits.push({ row: first, col: 2, width: cx.width - 2, height: 1, node: child, toggle: true });
+	const prefix = `${cx.theme.fg("muted", mark)} `;
+	const indent = visibleWidth(prefix);
+	if (cx.width <= indent) return cx.paint(child, cx.width, cx.height);
+	const block = cx.paint(child, cx.width - indent, cx.height);
+	const first = block.rows.findIndex(row => Bun.stripANSI(row).trim().length > 0);
+	if (first < 0) return block;
+	const rows = block.rows.map((row, index) => `${index === first ? prefix : " ".repeat(indent)}${row}`);
+	const hits: Hit[] = (block.hits ?? []).map(hit => ({ ...hit, col: hit.col + indent }));
+	if (props.collapsible) hits.push({ row: first, col: 0, width: cx.width, height: 1, node: child, toggle: true });
 	return {
 		...block,
 		rows,
 		hits,
-		...(block.cursor ? { cursor: { row: block.cursor.row, col: block.cursor.col + 4 } } : {}),
+		...(block.cursor ? { cursor: { row: block.cursor.row, col: block.cursor.col + indent } } : {}),
 	};
 });

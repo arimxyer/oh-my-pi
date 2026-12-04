@@ -2887,6 +2887,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			sessionManager,
 			getSavedDrafts: callerSessionId =>
 				callerSessionId === sessionManager.getSessionId() ? new DraftStash(sessionManager).list() : undefined,
+			mutateSavedDrafts: (callerSessionId, ids, validate) =>
+				new DraftStash(sessionManager).removeMany(ids, () => {
+					validate();
+					if (callerSessionId !== sessionManager.getSessionId() || session?.isDisposed) {
+						throw new Error("Stash unavailable: the calling session no longer owns these drafts.");
+					}
+				}),
 			getEvalKernelOwnerId: () => evalKernelOwnerId,
 			getEvalSessionId: () => session?.getEvalSessionId() ?? defaultEvalSessionId(toolSession),
 			assertEvalExecutionAllowed: () => session?.assertEvalExecutionAllowed(),

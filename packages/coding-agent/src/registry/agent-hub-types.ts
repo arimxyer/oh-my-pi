@@ -73,7 +73,7 @@ export interface AgentRecordLike {
 		branchName?: string;
 		nestedPatchPaths?: string[];
 	};
-	lifecycle?: { responseAt?: number; acceptedAt?: number; terminalAt?: number };
+	lifecycle?: { startedAt?: number; responseAt?: number; acceptedAt?: number; terminalAt?: number };
 }
 
 /** Registry operations needed to display a live roster. */

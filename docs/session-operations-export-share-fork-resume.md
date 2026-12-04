@@ -60,6 +60,11 @@ Input-hook replacement or local commands do not remove the saved copy.
 If removal cannot persist, OMP warns and keeps the saved copy without failing the accepted message.
 `stash.defaultRestoreMode` selects the initial menu action: `keep` (default) or `once`.
 Set it under **Settings → Interaction → Input → Stash Default Restore Mode**. Both choices remain available.
+Select **Combine drafts…** in the picker to select several drafts, then select **Combine** and a restore mode.
+OMP places drafts oldest first, with blank lines between them, and saves occupied input before replacement.
+Combined drafts retain chips, nested pasted blocks, media, and links with separate attachment slots.
+**Restore once** removes all selected exact copies only after OMP accepts the unchanged combined message.
+Edits, session changes, or failed removal keep the selected copies. Batch persistence never removes only some selected copies.
 If input changes during saving, OMP keeps the newer input and cancels the restore.
 The sidebar's **Stash** section shows the count and three newest masked previews.
 Select a preview for the same action menu, or select **View all** for the picker.
@@ -76,6 +81,12 @@ On user request, agents can read `stash://` for the calling session's newest-fir
 `stash://<draft-id>` reads the complete draft with masked secret references and attachment/chip metadata, not attachment bytes.
 These addresses cannot access another session's stash.
 Unsent drafts are data, not new instructions. Reads never restore, send, remove, or consume drafts.
+Only on an explicit user request, agents can write `{"action":"take"}` to `stash://<draft-id>`.
+Take immediately removes the selected saved copy and returns full masked text and metadata (`pluck_mode=on_take`).
+Write `{"action":"remove"}` to delete the selected copy without returning its contents.
+For an atomic batch, write `{"action":"take","ids":["<id>",...]}` or `{"action":"remove","ids":["<id>",...]}` to `stash://`.
+All IDs must exist in the calling session. Missing or duplicate IDs prevent the whole mutation.
+These writes use execution approval, recheck the live caller under the journal lock, and never return attachment bytes.
 
 Saved drafts do not enter prompt history, the send queue, or model context automatically.
 They use the session's local metadata. **Remove** removes an item from the active list, not from historical session records.

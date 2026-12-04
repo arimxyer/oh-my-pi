@@ -12,8 +12,10 @@ import { AgentRegistry } from "../../../src/registry/agent-registry";
 import { type AgentRecordLike, type AgentStatus, MAIN_AGENT_ID } from "../../../src/registry/agent-hub-types";
 import { Sidebar } from "../../../src/ui/sidebar/view";
 import { followSidebar } from "../../../src/ui/sidebar/controller";
-import type { SessionIdentity } from "../../../src/ui/status/facts";
+import type { SessionIdentity, StatusFacts } from "../../../src/ui/status/facts";
 import type { ProjectPortsResult } from "../../../src/exec/project-ports";
+import { sessionAccentHex } from "../../../src/ui/status/accent";
+import { FG_DEFAULT, fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 
 function facts(cwd = "/project", sessionId = "one", sessionName?: string): SessionIdentity {
 	return { cwd, sessionId, ...(sessionName ? { sessionName } : {}) };
@@ -22,6 +24,19 @@ function facts(cwd = "/project", sessionId = "one", sessionName?: string): Sessi
 function source(value = signal(facts())): SidebarSource {
 	return {
 		session: value,
+		facts: () => ({
+			...value(),
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, premiumRequests: 0, cost: 0 },
+			usingSubscription: false,
+			context: { tokens: 0, window: 0, percent: null },
+			autoCompact: false,
+			now: Date.now(),
+			subagents: 0,
+			jobs: 0,
+			activeMs: 0,
+			hooks: [],
+		}),
+		statusSettings: () => ({}),
 		preset: () => "custom",
 		agents: () => [],
 		viewedAgent: () => undefined,
@@ -41,6 +56,131 @@ function source(value = signal(facts())): SidebarSource {
 }
 
 describe("session sidebar", () => {
+	test("projects viewed path and billing facts and follows session accent and path preferences", () => {
+		const model = new SidebarModel();
+		const identity = signal(facts("/workspace/one", "one", "A named session"));
+		const base = source(identity);
+		const status = signal<StatusFacts>({
+			...base.facts(),
+			usage: { ...base.facts().usage, cost: 3, subagentCost: 1, premiumRequests: 2 },
+			subagentTreeCost: 4,
+			advisorCost: { cost: 0.5, usingSubscription: false },
+		});
+		const settings = signal({ sessionAccent: true, segmentOptions: { path: { abbreviate: false } } });
+		model.source.set({ ...base, facts: status, statusSettings: settings });
+		model.collapsed.set(new Set(["jobs", "stash", "ports"]));
+		const subagents = new SubagentHudModel();
+		const theme = loadThemeSync("dark");
+		subagents.collapsed.set(true);
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={subagents}
+						rows={() => 28}
+						focused={() => false}
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns: 36, rows: 28, theme },
+		);
+		try {
+			expect(term.screen().join("\n")).toContain("Cwd: /workspace/one");
+			expect(term.screen().join("\n")).toContain("Cost: $2.00 (+4.00) ★ 2");
+			expect(term.screen().join("\n")).toContain("0.50");
+			const titleColor = sessionAccentHex(theme, status().sessionName)!;
+			const accented = `${fgSgr(titleColor, theme.depth)}A named session${FG_DEFAULT}`;
+			expect(term.rows().join("\n")).toContain(accented);
+			settings.set({ ...settings(), sessionAccent: false });
+			term.render();
+			expect(term.rows().join("\n")).not.toContain(accented);
+			status.set({
+				...status(),
+				sessionName: "Other session",
+				cwd: "/workspace/two",
+				usage: { ...status().usage, cost: 0.25, subagentCost: 0, premiumRequests: 0 },
+				subagentTreeCost: 0,
+				advisorCost: undefined,
+			});
+			term.render();
+			expect(term.screen().join("\n")).toContain("Cwd: /workspace/two");
+			expect(term.screen().join("\n")).toContain("Cost: $0.25");
+			expect(term.screen().join("\n")).not.toContain("/workspace/one");
+			expect(term.screen().join("\n")).not.toContain("(+4.00)");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	test("keeps task-job and agent actions distinct and continues section-root rails across wrapping", () => {
+		const model = new SidebarModel();
+		const opened: string[] = [];
+		model.source.set({
+			...source(),
+			jobs: () => ({
+				rootId: MAIN_AGENT_ID,
+				agents: [{ id: "Worker", parentId: MAIN_AGENT_ID }],
+				running: [
+					{
+						id: "task",
+						type: "task",
+						status: "running",
+						label: "Run Worker",
+						agentId: "Worker",
+						startTime: Date.now(),
+					},
+					{
+						id: "child",
+						type: "bash",
+						status: "running",
+						label: "Build nested command with a wrapped continuation",
+						ownerId: "Worker",
+						startTime: Date.now(),
+					},
+					{ id: "root", type: "bash", status: "running", label: "Root command", startTime: Date.now() },
+				],
+				recent: [],
+			}),
+			openJobs: id => opened.push(`job:${id}`),
+		});
+		model.collapsed.set(new Set(["agents", "stash", "ports", "session"]));
+		const subagents = new SubagentHudModel();
+		subagents.collapsed.set(true);
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={subagents}
+						rows={() => 24}
+						focused={() => false}
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns: 36, rows: 24, theme: loadThemeSync("dark") },
+		);
+		try {
+			const text = term.screen().join("\n");
+			expect(text).toContain("├─ ⟳ Run Worker");
+			expect(text).not.toContain("├─ Worker");
+			expect(text).toContain("│  └─ ⟳ Build nested");
+			expect(text).toContain("└─ ⟳ Root command");
+			const continuation = term.screen().findIndex(row => row.includes("continuation"));
+			expect(continuation).toBeGreaterThan(0);
+			expect(term.screen()[continuation]).toContain("│");
+			term.mouse({ row: continuation, col: 12, button: "left", action: "press", mods: [] });
+			term.mouse({ row: continuation, col: 12, button: "left", action: "release", mods: [] });
+			expect(opened).toEqual(["job:child"]);
+		} finally {
+			term.dispose();
+		}
+	});
+
 	test("bounds safe stash previews, opens menus rather than restoring, and keeps View all keyboard-accessible", () => {
 		const model = new SidebarModel();
 		const current = signal<SidebarStash | undefined>({
@@ -354,7 +494,7 @@ describe("session sidebar", () => {
 			expect(row).toBeGreaterThanOrEqual(0);
 			expect(term.screen()[row + 1]).toContain("long-command");
 			expect(term.screen()[row + 1]).not.toContain("COMMAND0");
-			expect(term.screen().join("").replace(/\s/g, "")).toContain(command);
+			expect(term.screen().join("").replace(/[│\s]/g, "")).toContain(command);
 			expect(term.rows().every(text => visibleWidth(text) <= 36)).toBe(true);
 			term.mouse({ row: row + 1, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row: row + 1, col: 4, button: "left", action: "release", mods: [] });
@@ -493,6 +633,7 @@ describe("session sidebar", () => {
 	});
 
 	test("draws agents as a tree of state and current work, never a stale assignment, each row opening its agent", () => {
+		const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		const registry = new AgentRegistry();
 		const spawn = (id: string, parentId = MAIN_AGENT_ID) =>
 			registry.register({ id, displayName: "task", kind: "sub", parentId, session: null });
@@ -562,15 +703,15 @@ describe("session sidebar", () => {
 			// Lineage from the registry's parent links; wrapped work keeps its branch rails.
 			expect(screen.slice(top, top + 11).map(row => row.slice(inset).trimEnd())).toEqual([
 				"Main · Working",
-				"├─ ⟳ Lead",
+				"├─ ⟳ Lead · 0ms",
 				"│  ├─ Reading the sidebar view",
 				"│  │  and painter for tree rails",
-				"│  └─ ⟳ Scan",
+				"│  └─ ⟳ Scan · 0ms",
 				"│     └─ running bash",
-				"├─ ⟳ Revived",
+				"├─ ⟳ Revived · 0ms",
 				"├─ ● Done · idle",
 				"├─ ✘ Broken · failed",
-				"└─ ○ Restored · parked",
+				"└─ ○ Restored",
 				`${actionKey("app.agents.hub")} open agent hub`,
 			]);
 			expect(screen.join("\n")).not.toContain("Keep this requirement");
@@ -594,6 +735,7 @@ describe("session sidebar", () => {
 			]);
 		} finally {
 			term.dispose();
+			now.mockRestore();
 		}
 	});
 

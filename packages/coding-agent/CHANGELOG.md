@@ -202,7 +202,14 @@
 - Saved drafts offer Restore once, Restore and keep, Remove, and Back. Restore once removes only the restored copy after OMP accepts its message for sending, never on queue admission. `stash.defaultRestoreMode` selects the initial action and defaults to `keep`.
 - The sidebar's Stash section shows the saved-draft count and three newest masked previews. Select a preview for its action menu, or use View all; drafts remain unsent and local to the main session.
 - Agents can read saved unsent drafts on user request with `stash://` and `stash://<draft-id>`, scoped to the calling session. Reads keep secrets masked and leave drafts untouched.
+- Combine selected saved drafts into one message while preserving attachments and secret references.
+- Explicit stash take and remove actions let agents consume or discard selected drafts on request; ordinary reads leave drafts untouched.
 - `/ports` lists project TCP listeners, including attributable servers started outside OMP on Linux, with explicit scan limitations.
+
+### Changed
+
+- The Session sidebar shows the working directory and session cost with status-line fallback, title colors, subagent elapsed times, and tree guides.
+- Activity rows use tighter disclosure spacing while keeping aligned branches and independent tool and thinking controls.
 
 ### Fixed
 
