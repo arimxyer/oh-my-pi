@@ -38,8 +38,8 @@ test("IRC writes paint the preset's direction arrow, receipt badge and error sep
 		false,
 	);
 	const rows = plainToolRows(call, env);
-	expect(rows).toContainEqual(expect.stringContaining("IRC  Reviewer failed"));
-	expect(rows.find(row => row.includes("IRC"))).toContain("Failed");
+	expect(rows).toContainEqual(expect.stringContaining("send  Reviewer failed"));
+	expect(rows.find(row => row.includes("send"))).toContain("Failed");
 	expect(rows).toContain("  └─ Reviewer ⟨failed⟩ – not running");
 });
 
@@ -78,4 +78,61 @@ test("default-preset messages without receipt branches keep the quote border", (
 		false,
 	);
 	expect(plainToolRows(call, env)).toContain("  ▏ Take a look");
+});
+
+test("mixed broadcast receipts never count queued or revived messages as delivered", () => {
+	const env = staticEnvironment(loadThemeSync("dark"));
+	const call = new ToolCall({
+		id: "mixed",
+		name: "write",
+		presenter: writePresenter,
+		args: { path: "agent://all", content: "Check this" },
+	});
+	call.setExecutionStarted();
+	call.updateResult(
+		{
+			content: [],
+			details: {
+				message: {
+					to: "all",
+					receipts: [
+						{ to: "Live", outcome: "injected" },
+						{ to: "Later", outcome: "queued" },
+						{ to: "Revived", outcome: "revived" },
+						{ to: "Gone", outcome: "failed" },
+					],
+				},
+			},
+		},
+		false,
+	);
+	const text = plainToolRows(call, env).join("\n");
+	expect(text).toContain("send");
+	expect(text).toContain("delivered");
+	expect(text).toContain("queued");
+	expect(text).toContain("revived");
+	expect(text).not.toContain("3 delivered");
+});
+
+test("internal updates retain their label and result when opened through the terminal", () => {
+	const env = staticEnvironment(loadThemeSync("dark"));
+	for (const [path, label] of [
+		["stash://synthetic", "stash update"],
+		["agent://Worker/model", "agent control"],
+	]) {
+		const call = new ToolCall({
+			id: path!,
+			name: "write",
+			presenter: writePresenter,
+			args: { path, content: "SAFE_CONTROL_VALUE" },
+		});
+		call.setExpanded(true);
+		call.setExecutionStarted();
+		call.updateResult({ content: [{ type: "text", text: "SAFE_CONTROL_RESULT" }] }, false);
+		const text = plainToolRows(call, env).join("\n");
+		expect(text).toContain(label!);
+		expect(text).toContain("SAFE_CONTROL_VALUE");
+		expect(text).toContain("SAFE_CONTROL_RESULT");
+		expect(text).not.toContain("send");
+	}
 });

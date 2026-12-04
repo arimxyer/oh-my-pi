@@ -27,6 +27,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 	const phase = term?.phase ?? "call";
 	const link = term?.link;
 	const shown = term?.display ?? "";
+	const label = typeof props.title === "string" ? props.title : "read";
 	// The path (not its selector) links to the file the read resolved to.
 	const display =
 		link && link.length > 0
@@ -35,7 +36,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 	if (phase === "call") {
 		return {
 			rows: wrap(
-				statusLine(theme, { glyph: statusGlyph(node, cx), title: "Read", description: display || "…" }),
+				statusLine(theme, { glyph: statusGlyph(node, cx), title: label, description: display || "…" }),
 				width,
 			),
 		};
@@ -43,7 +44,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 	if (phase === "error") {
 		return {
 			rows: frameRows(theme, width, {
-				head: statusLine(theme, { glyph: statusGlyph(node, cx), title: display ? `Read ${display}` : "Read" }),
+				head: statusLine(theme, { glyph: statusGlyph(node, cx), title: display ? `${label} ${display}` : label }),
 				sections: [{ lines: displayLines(term?.error ?? "").map(line => theme.fg("error", line)) }],
 				border: "error",
 				bg: outcomeBg("error"),
@@ -76,7 +77,7 @@ function paintRead(node: UiNode, cx: PaintContext): Block {
 			}),
 		};
 	}
-	let title = display ? `Read ${display}${correction}` : "Read";
+	let title = display ? `${label} ${display}${correction}` : label;
 	if (term?.summarySpans !== undefined)
 		title += ` (summary: ${term.summarySpans} elided span${term.summarySpans === 1 ? "" : "s"})`;
 	if (term?.conflicts)
