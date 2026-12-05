@@ -49,6 +49,10 @@ defineRolePainter("rows", "test.image", node => {
 	return { rows, stable: stable < 0 ? rows.length + stable : stable };
 });
 
+defineRolePainter("overlay", "test.overlay-cut", () => ({
+	rows: ["\x1b[31mXX\x1b[0m", ""],
+}));
+
 describe("TermBackend animation", () => {
 	it("keeps ticking past identical output and presents cursor-only changes", () => {
 		vi.useFakeTimers();
@@ -816,6 +820,42 @@ describe("TermBackend main surface", () => {
 		open.set(false);
 		expect(render()).toEqual(["base", "dock"]);
 	});
+
+	it.each(["inline", "fullscreen"] as const)(
+		"preserves styled cells outside a sheet and beneath its transparent rows in %s mode",
+		screen => {
+			const open = signal(false);
+			const { driver, render } = mount(
+				() => ({
+					main: <rows role="test.image" lines={Array<string>(6).fill("\x1b[32;44mabcdefghijklmnopqrst\x1b[0m")} />,
+					layer: () => open() && <overlay role="test.overlay-cut" anchor="top" modal term={{ width: 6 }} />,
+				}),
+				{ screen: () => screen, scrollbar: () => false },
+			);
+			const vt = new Vt({ columns: driver.columns, rows: driver.rows });
+			const present = () => {
+				render();
+				vt.present(driver.frames.at(-1)!);
+			};
+			present();
+			const cells = () =>
+				Array.from({ length: driver.rows }, (_, row) =>
+					Array.from({ length: driver.columns }, (_, col) => vt.term.cell(col, row)),
+				);
+			const before = cells();
+			open.set(true);
+			present();
+			const during = cells();
+			expect(during[0]!.slice(0, 7)).toEqual(before[0]!.slice(0, 7));
+			expect(during[0]!.slice(9)).toEqual(before[0]!.slice(9));
+			expect(during[0]![7]?.ch).toBe("X");
+			expect(during[0]![7]?.fg).not.toEqual(before[0]![7]?.fg);
+			expect(during.slice(1)).toEqual(before.slice(1));
+			open.set(false);
+			present();
+			expect(cells()).toEqual(before);
+		},
+	);
 
 	it("places a screen by its terminal-only anchor", () => {
 		const { driver } = mount(() => ({

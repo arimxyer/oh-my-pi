@@ -275,7 +275,7 @@ import titleCardPrompt from "../prompts/system/title-card.md" with { type: "text
 import titleForkPrompt from "../prompts/system/title-fork.md" with { type: "text" };
 import skillfulNoticePrompt from "../prompts/system/skillful-notice.md" with { type: "text" };
 import vibeModeActivePrompt from "../prompts/system/vibe-mode-active.md" with { type: "text" };
-import { obfuscateProviderContext, obfuscateToolArguments } from "../secrets/message-transform";
+import { obfuscateProviderContext, obfuscateToolArguments, obfuscateToolResult } from "../secrets/message-transform";
 import { obfuscateProviderError, obfuscateProviderStream, obfuscateRawSseEvent } from "../secrets/provider-stream";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import { stripPendingSecretPlaceholderSuffix } from "../secrets/placeholder";
@@ -16201,8 +16201,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		return this.#ircWakeHolds > 0 || this.#ircWakesAwaitingCompaction > 0 || this.#irc.hasPending();
 	}
 
-	/** Emits an IRC relay observation for UI rendering without persisting it. */
+	/** Retain a masked IRC observation in display history without adding it to the agent's context. */
 	emitIrcRelayObservation(record: CustomMessage): void {
+		const obfuscator = this.#obfuscator;
+		if (obfuscator?.obfuscates()) {
+			const masked = obfuscateToolResult(obfuscator, {
+				content: typeof record.content === "string" ? [{ type: "text", text: record.content }] : record.content,
+				details: record.details,
+			});
+			record = {
+				...record,
+				content: typeof record.content === "string" ? (masked.content[0] as TextContent).text : masked.content,
+				details: masked.details,
+			};
+		}
 		this.#irc.emitRelayObservation(record);
 	}
 

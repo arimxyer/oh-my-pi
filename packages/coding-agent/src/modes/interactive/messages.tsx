@@ -39,6 +39,8 @@ import {
 	AsyncNotify,
 	AsyncResult,
 	type AsyncResultDetails,
+	ircMessage,
+	type IrcMessageDetails,
 	IrcMessageBlock,
 	isIrcMessageType,
 	LaunchCompletion,
@@ -50,6 +52,7 @@ import { CustomMessageBlock, type FrameRenderer, HookMessageBlock } from "../../
 import { LateDiagnostics } from "../../ui/transcript/messages/late-diagnostics";
 import { IdleCompactionMarker } from "../../ui/transcript/messages/markers";
 import { ToolActivity } from "../../ui/transcript/messages/panel";
+import { messageActivityLabel } from "../../ui/transcript/activity-label";
 import { TangentDispatch, TangentResult } from "../../ui/transcript/messages/notices";
 import { SkillMessage } from "../../ui/transcript/messages/skill-message";
 import {
@@ -120,8 +123,10 @@ export interface MessageFace {
 	readonly matches?: (options?: MessageFaceOptions) => boolean;
 	/** Finished background jobs or services counted by the outer activity fold. */
 	readonly completions?: number;
-	/** Incoming coordination messages retained by the outer activity fold. */
+	/** Coordination messages retained by the outer activity fold. */
 	readonly messages?: number;
+	/** Direction shared by the message card and the activity count. */
+	readonly messageLabel?: string;
 	/** A bounded live preview; explicit expansion still reveals the retained message. */
 	readonly preview?: Accessor<boolean>;
 	/** A prompt bubble's reaction: the next reply's opening emoji lands here. */
@@ -235,6 +240,7 @@ function customFace(
 		};
 	}
 	if (isIrcMessageType(customType)) {
+		const card = ircMessage(customType, message.details as IrcMessageDetails | undefined, message.timestamp)!;
 		return {
 			face: fold => (
 				<IrcMessageBlock
@@ -243,9 +249,10 @@ function customFace(
 					visible={env.activityVisible}
 				/>
 			),
-			...(customType === "irc:incoming"
-				? { presented: message, messages: 1, preview: options?.activityPreview ?? (() => false) }
-				: {}),
+			presented: message,
+			messages: 1,
+			messageLabel: messageActivityLabel(card.kind),
+			preview: options?.activityPreview ?? (() => false),
 		};
 	}
 	if (customType === "advisor") {
@@ -341,6 +348,8 @@ function promptFace(
 		const parentIrc = message.parentIrc;
 		return {
 			face: () => <ParentIrcMessage parentIrc={parentIrc} timestamp={message.timestamp} expanded={env.expanded} />,
+			messages: 1,
+			messageLabel: messageActivityLabel("incoming"),
 		};
 	}
 	const images = imageContent(message.content);

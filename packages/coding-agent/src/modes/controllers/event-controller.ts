@@ -76,6 +76,7 @@ import { SpeechEnhancer } from "../../tts/speech-enhancer";
 import { vocalizer } from "../../tts/vocalizer";
 import type { TranscriptBlock } from "../../ui/shell";
 import { toolEditMode } from "../../ui/tools/edit";
+import { isIrcMessageType } from "../../ui/transcript/messages/async-cards";
 import { PREVIEW_LIMITS, previewLine, TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import { type RunFlowStatus, setRunStatus } from "../../utils/run-status";
 import { reportProgramResume } from "../../utils/program-resume";
@@ -2125,7 +2126,7 @@ export class EventController {
 		// A replay can replace objects and clear the controller's anchors. Match the
 		// retained record too, so its later live notification never paints twice.
 		return (
-			message.customType === "irc:incoming" &&
+			isIrcMessageType(message.customType) &&
 			this.ctx.shell.transcript.blocks().some(block => {
 				const entry = this.ctx.transcriptEntry(block);
 				return (
@@ -2141,16 +2142,11 @@ export class EventController {
 		if (!event.message.display) return;
 		// The later canonical message_start or the startup replay owns arrivals
 		// before initial rendering, rather than preserving a second live copy.
-		if (
-			event.message.customType === "irc:incoming" &&
-			!this.ctx.initialChatRendered &&
-			!this.ctx.viewSession.isStreaming
-		)
-			return;
+		if (!this.ctx.initialChatRendered && !this.ctx.viewSession.isStreaming) return;
 		if (this.#customMessageRendered(event.message)) return;
 		const signature = customMessageSignature(event.message);
 		this.#resetReadGroup();
-		const preview = event.message.customType === "irc:incoming" ? signal(true) : undefined;
+		const preview = isIrcMessageType(event.message.customType) ? signal(true) : undefined;
 		const [block] = this.ctx.addMessageToChat(event.message, preview ? { activityPreview: preview } : undefined);
 		this.#repositionPendingReply();
 		if (!block) return;

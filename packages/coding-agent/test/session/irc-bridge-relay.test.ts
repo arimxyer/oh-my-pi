@@ -7,9 +7,11 @@ import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { IrcBridge, type IrcBridgeHost } from "@oh-my-pi/pi-coding-agent/session/irc-bridge";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
+import { convertToLlm, type CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { createInteractiveModeContext } from "../helpers/interactive-mode-context";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
+import { useSessionHarness } from "../helpers/agent-session-8";
 
 const restoreTheme = currentTheme();
 afterAll(() => setCurrentTheme(restoreTheme));
@@ -118,5 +120,67 @@ describe("IrcBridge with a streaming recipient", () => {
 		} finally {
 			controller.dispose();
 		}
+	});
+});
+
+describe("retained IRC observations", () => {
+	const harness = useSessionHarness();
+
+	it("keeps masked display history once per message id without adding peer traffic to model context", () => {
+		const secret = "PRIVATE_IRC_FIXTURE_SECRET";
+		const obfuscator = new SecretObfuscator([{ type: "plain", content: secret }]);
+		const { session, agent, sessionManager } = harness.create({ config: { obfuscator } });
+		const observed: AgentSessionEvent[] = [];
+		session.subscribe(event => observed.push(event));
+		const relay: CustomMessage<{ id: string; from: string; to: string; body: string }> = {
+			role: "custom",
+			customType: "irc:relay",
+			content: `same body ${secret}`,
+			display: true,
+			details: { id: "relay-1", from: "Scout", to: "Builder", body: `same body ${secret}` },
+			timestamp: 100,
+		};
+		session.emitIrcRelayObservation(relay);
+		session.emitIrcRelayObservation({ ...relay });
+		session.emitIrcRelayObservation({ ...relay, details: { ...relay.details, id: "relay-2" } });
+		session.emitIrcRelayObservation({
+			...relay,
+			customType: "irc:workpool",
+			details: { from: "pool:Review", pool: "Review", to: "Builder", mode: "dispatched", body: secret },
+		});
+		const records = () =>
+			sessionManager
+				.buildSessionContext({ transcript: true })
+				.messages.filter(
+					(message): message is CustomMessage =>
+						message.role === "custom" && message.customType.startsWith("irc:"),
+				);
+		expect(records()).toHaveLength(3);
+		expect(records().map(record => record.timestamp)).toEqual([100, 100, 100]);
+		expect(records().every(record => record.excludeFromContext === true)).toBe(true);
+		expect(JSON.stringify(records())).not.toContain(secret);
+		expect(records()[0]!.details).toMatchObject({ id: "relay-1", from: "Scout", to: "Builder" });
+		expect(records()[0]!.details).toMatchObject({ body: obfuscator.obfuscate(`same body ${secret}`) });
+		expect(observed.filter(event => event.type === "irc_message")).toHaveLength(3);
+		expect(JSON.stringify(observed)).not.toContain(secret);
+		expect(
+			agent.state.messages.some(message => message.role === "custom" && message.customType.startsWith("irc:")),
+		).toBe(false);
+		expect(JSON.stringify(convertToLlm(sessionManager.buildSessionContext().messages))).not.toContain("same body");
+		expect(convertToLlm(records())).toEqual([]);
+
+		// A resumed observer sees the retained id and does not append or emit a second copy.
+		const resumed = new IrcBridge({
+			sessionManager,
+			isDisposed: () => false,
+			emitSessionEvent: async event => {
+				observed.push(event);
+			},
+		} as IrcBridgeHost);
+		resumed.emitRelayObservation(relay);
+		expect(records()).toHaveLength(3);
+		expect(observed.filter(event => event.type === "irc_message")).toHaveLength(3);
+		const other = harness.create();
+		expect(other.sessionManager.buildSessionContext({ transcript: true }).messages).toEqual([]);
 	});
 });

@@ -39,6 +39,11 @@ export interface Hit {
 	readonly act?: string;
 	/** A left click toggles this collapsible node's title, never its body. */
 	readonly toggle?: boolean;
+	/**
+	 * Rows from this title through its body. Fullscreen pins this title row while
+	 * the body scrolls above the window; containers shift it with the hit.
+	 */
+	readonly sticky?: number;
 }
 
 /** What a painter returns: rows (none wider than the width it got), plus cursor and hit regions. */
@@ -108,6 +113,7 @@ function sameBlock(a: Block, b: Block): boolean {
 					x.item !== y.item ||
 					x.act !== y.act ||
 					x.toggle !== y.toggle ||
+					x.sticky !== y.sticky ||
 					x.row !== y.row ||
 					x.col !== y.col ||
 					x.width !== y.width ||
@@ -334,6 +340,7 @@ function withFoldHit(node: UiNode, block: Block, width: number, height: number |
 	if (!("collapsible" in props) || props.collapsible !== true) return block;
 	const row = block.rows.findIndex(text => stripEscapes(text).trim() !== "");
 	if (row < 0) return block;
+	if (block.hits?.some(hit => hit.node === node && hit.toggle && hit.row === row)) return block;
 	const fold: Hit = { row, col: 0, width, height: 1, node, toggle: true };
 	return { ...block, hits: block.hits ? [fold, ...block.hits] : [fold] };
 }

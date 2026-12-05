@@ -23,7 +23,6 @@
  * focused kind's widget (an editor turns them into `edit` events); clicks
  * resolve through the last frame's hit regions.
  */
-import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import type {
 	FramePlan,
 	HistoryRowMark,
@@ -35,7 +34,6 @@ import type {
 import { dropCutImages, holdsImage } from "../driver/images/anchor";
 import { DEFAULT_CELL, layoutCell } from "../driver/images/fit";
 import type { TerminalImages } from "../driver/images/store";
-import { KITTY_PLACEHOLDER } from "../driver/images/kitty";
 import { clipViewportImages, joinViewportColumns, maskOverlayImages } from "../driver/images/viewport";
 import { column, coveredCells } from "../driver/output/ansi";
 import { bubbleEvent, bubbleKey, bubblePaste, keypathOf, pathTo } from "../dispatch";
@@ -122,8 +120,9 @@ interface SessionWindow {
 	readonly columns: number;
 	/** The wheel scrolls it: no modal sheet owns the pointer. */
 	readonly wheel: boolean;
-	/** First hit belonging to the pinned header; underlying row-zero hits cannot receive its clicks. */
+	/** First pinned-header hit; covered body hits cannot receive clicks in the header rows. */
 	readonly headerHits?: number;
+	readonly headerRows?: number;
 }
 
 /** Options for replaying terminal scrollback from the current transcript. */
@@ -373,34 +372,21 @@ function materializeColumns(row: string): string {
 }
 
 /** Overlay `block` onto `rows` at (`top`, `left`), cutting the rows underneath. */
-function composite(
-	rows: string[],
-	block: Block,
-	top: number,
-	left: number,
-	width: number,
-	fullscreenSession: boolean,
-): void {
+function composite(rows: string[], block: Block, top: number, left: number, width: number): void {
 	for (let i = 0; i < block.rows.length; i++) {
 		const target = top + i;
 		if (target < 0 || target >= rows.length) continue;
+		const cell = block.rows[i]!;
+		// Lane sheets use empty rows to anchor above the dock without painting over it.
+		if (!cell) continue;
 		const original = rows[target] ?? "";
 		const skipped = /^\x1b\[(\d+)G/.exec(original);
 		const base = padTo(materializeColumns(original), width);
-		const cell = block.rows[i]!;
 		const cellWidth = visibleWidth(cell);
 		const before = padTo(base, left);
 		const afterStart = left + cellWidth;
-		// The tail keeps the base row's cells right of the overlay.
-		let after = "";
-		if (afterStart < width) {
-			const full = padTo(base, width);
-			// Placeholder colors and diacritics are image coordinates, not decoration.
-			after =
-				fullscreenSession && full.includes(KITTY_PLACEHOLDER)
-					? sliceColumns(full, afterStart, width)
-					: sliceAfter(full, afterStart);
-		}
+		// Keep the tail's colors, backgrounds and links, including the sidebar beside a lane sheet.
+		const after = afterStart < width ? sliceColumns(base, afterStart, width) : "";
 		const joined = `${before}\x1b[0m${cell}\x1b[0m${after}`;
 		const skip = skipped ? Math.min(Number(skipped[1]) - 1, coveredCells(rows, target)) : 0;
 		// A sheet outside the covered prefix must not turn the continuation's skipped cells into
@@ -410,18 +396,6 @@ function composite(
 				? column(skip) + sliceColumns(joined, skip, width)
 				: joined;
 	}
-}
-
-function sliceAfter(text: string, column: number): string {
-	// Re-measured by the writer; styles of the cut prefix are reset above.
-	let col = 0;
-	let index = 0;
-	for (const { segment } of segmentGraphemes(Bun.stripANSI(text))) {
-		if (col >= column) break;
-		col += Bun.stringWidth(segment);
-		index += segment.length;
-	}
-	return Bun.stripANSI(text).slice(index);
 }
 
 /** Whether `rows` start with the `count` rows of `emitted` in history. */
@@ -830,14 +804,19 @@ export class TermBackend {
 		if (!search) return;
 		const selected = accept ? search.selectedAnchor : undefined;
 		let anchor = selected ?? search.savedAnchor;
-		if (selected && this.#options.stickyHeader) {
-			const doc = this.#index?.read();
+		if (selected) {
+			const index = this.#index;
+			const doc = index?.read();
 			const entry = doc?.entry(selected.node);
-			if (entry && this.#options.stickyHeader(selected.node, selected.row - entry.lead)) {
-				// Accept keeps the matched row below the pinned heading, not underneath it.
-				const row = entry.top + selected.row - 1;
-				const above = doc?.at(row);
-				if (above) anchor = { node: above.node, row: row - above.top };
+			if (index && doc && entry) {
+				const offset = entry.top + selected.row;
+				const headers = this.#stickyHeaders(doc, offset, index.width, Number.POSITIVE_INFINITY);
+				if (headers) {
+					// Accept keeps the matched row below every pinned heading.
+					const row = Math.max(0, offset - headers.rows.length);
+					const above = doc.at(row);
+					if (above) anchor = { node: above.node, row: row - above.top };
+				}
 			}
 		}
 		this.#anchor = anchor;
@@ -1205,7 +1184,7 @@ export class TermBackend {
 				fullscreenSession && this.#options.images
 					? maskOverlayImages(rows, top, block.rows.length, left, overlayCols, this.#options.images.rasterCell().w)
 					: undefined;
-			composite(rows, block, top, left, width, fullscreenSession);
+			composite(rows, block, top, left, width);
 			restore?.();
 			if (block.cursor) cursor = { row: top + block.cursor.row, col: left + block.cursor.col };
 			for (const hit of block.hits ?? []) hits.push({ hit, top, left });
@@ -1737,6 +1716,33 @@ export class TermBackend {
 		return this.#index.read();
 	}
 
+	/** Reuse painted title rows and hits; inspect only the block under the pinned rows. */
+	#stickyHeaders(doc: TranscriptDocument, offset: number, width: number, content: number): Block | undefined {
+		const first = doc.at(offset);
+		if (!first || content <= 1) return undefined;
+		const header = this.#options.stickyHeader?.(first.node, offset - first.top - first.lead);
+		const head = header ? this.#paint(header, width) : undefined;
+		const headRows = head?.rows.length ? 1 : 0;
+		const entry = content > headRows + 1 ? doc.at(offset + headRows) : undefined;
+		const block = entry ? this.#paint(entry.node, width) : undefined;
+		const local = entry ? offset + headRows - entry.top - entry.lead : 0;
+		const end = block?.rows.length ?? 0;
+		const title = block?.hits?.findLast(
+			hit => hit.sticky !== undefined && hit.row < local && local + 1 < Math.min(end, hit.row + hit.sticky),
+		);
+		if (!headRows && !title) return undefined;
+		const rows: string[] = headRows ? [head!.rows[0]!] : [];
+		const hits: Hit[] = [];
+		if (headRows) for (const hit of head?.hits ?? []) if (hit.row === 0) hits.push({ ...hit, height: 1 });
+		if (title && block) {
+			const top = rows.length;
+			rows.push(block.rows[title.row]!);
+			for (const hit of block.hits ?? [])
+				if (hit.row <= title.row && title.row < hit.row + hit.height) hits.push({ ...hit, row: top, height: 1 });
+		}
+		return rows.length ? { rows, hits } : undefined;
+	}
+
 	/**
 	 * The fullscreen session frame (before layers): the transcript window over the dock pinned to the
 	 * bottom row. The window follows the tail, or starts at {@link #anchor} (clamped to the
@@ -1798,10 +1804,8 @@ export class TermBackend {
 		// The window: entry rows from the top down, the indicator taking its last row while anchored.
 		const indicator = !search && below > 0 && room > 1;
 		const content = indicator ? room - 1 : room;
-		const header =
-			!search && first && content > 1 ? this.#options.stickyHeader?.(first.node, skip - first.lead) : undefined;
-		const head = header ? this.#paint(header, width) : undefined;
-		const coveredTop = head?.rows.length ? 1 : 0;
+		const head = !search ? this.#stickyHeaders(doc, offset, width, content) : undefined;
+		const coveredTop = head?.rows.length ?? 0;
 		const window: string[] = [];
 		for (let i = index; i < main.length && window.length < content; i++) {
 			const rows = size(i);
@@ -1831,9 +1835,8 @@ export class TermBackend {
 		dropCutImages(window, 0);
 		const headerHits = coveredTop ? hits.length : undefined;
 		if (coveredTop && head) {
-			window[0] = head.rows[0]!;
-			for (const hit of head.hits ?? [])
-				if (hit.row === 0) hits.push({ hit: { ...hit, height: 1 }, top: 0, left: 0 });
+			for (let row = 0; row < coveredTop; row++) window[row] = head.rows[row]!;
+			for (const hit of head.hits ?? []) hits.push({ hit, top: 0, left: 0 });
 		}
 		if (indicator) {
 			const theme = this.#options.theme();
@@ -1848,7 +1851,7 @@ export class TermBackend {
 			width,
 			columns: screenWidth,
 			wheel,
-			...(headerHits === undefined ? {} : { headerHits }),
+			...(headerHits === undefined ? {} : { headerHits, headerRows: coveredTop }),
 		};
 
 		this.#sessionPointer().update(
@@ -2009,7 +2012,9 @@ export class TermBackend {
 					viewportRow >= rect.top && viewportRow < rect.bottom && mouse.col >= rect.left && mouse.col < rect.right,
 			);
 		const headerHits =
-			viewportRow === 0 && mouse.col < (this.#window?.width ?? 0) ? this.#window?.headerHits : undefined;
+			viewportRow < (this.#window?.headerRows ?? 0) && mouse.col < (this.#window?.width ?? 0)
+				? this.#window?.headerHits
+				: undefined;
 		const firstHit = Math.max(cover ? cover.firstHit : 0, headerHits ?? 0);
 		this.#trackHover(viewportRow, mouse.col, firstHit);
 		for (let i = this.#hits.length - 1; i >= firstHit; i--) {
