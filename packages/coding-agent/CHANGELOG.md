@@ -1647,9 +1647,16 @@ Older entries are archived in [packages/coding-agent/CHANGELOG.md@1a1dbd9559c6](
 - Fixed quitting printing the "Resume this session with" hint before omp finished handing the terminal back, so the last screen update and terminal resets landed after the hint; `/restart` likewise waits for the hand-back before starting the new process ([#21829](https://github.com/can1357/oh-my-pi/pull/21829) by [@oshinop](https://github.com/oshinop))
 - Fixed Auto-Learn capture running indefinitely in the background: each capture stops after `autolearn.maxTurns` model requests (default 10), or earlier when it keeps repeating a tool call, and shows a notice saying why ([#21828](https://github.com/can1357/oh-my-pi/issues/21828))
 - Fixed Node and Bun programs run from the bash tool in an interactive Windows session reporting `process.connected` as `true`, because they inherited omp's restart-supervisor IPC channel ([#21748](https://github.com/can1357/oh-my-pi/issues/21748))
+### Changed
+
+- Grouped activity summaries show assigned action titles instead of file paths when available.
+- Expanded tool actions keep clickable headers visible while scrolling through their output.
+- Activity groups retain sent, received, and relayed IRC messages for inspection, including after transcript rebuilds.
+
 ### Fixed
 
 - Reduced view pauses when long, folded activity groups update.
+- Sidebar Ports and Jobs panels preserve the surrounding conversation's colors.
 
 Older entries are archived in [packages/coding-agent/CHANGELOG.md@f7fed99e52fb](https://github.com/can1357/oh-my-pi/blob/f7fed99e52fbb940cd8f0ea1543ed966e6448afc/packages/coding-agent/CHANGELOG.md).
 ## [19.4.4] - 2026-12-04

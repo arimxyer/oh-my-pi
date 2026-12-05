@@ -19,7 +19,7 @@ const INDENT = "  ";
 export function messageBodyRows(cx: PaintContext, body: string, expanded: boolean, spine = false): string[] {
 	const theme = cx.theme;
 	const prefix = `${INDENT}${theme.fg("dim", theme.symbols.symbol(spine ? "tree.vertical" : "md.quoteBorder"))} `;
-	const source = body.split("\n").filter(line => line.trim());
+	const source = expanded ? body.split(/\r?\n/) : body.split(/\r?\n/).filter(line => line.trim());
 	const shown = expanded ? source : source.slice(0, COLLAPSED_LINES);
 	const hidden = source.length - shown.length;
 	const content = Math.max(1, cx.width - visibleWidth(prefix));
@@ -27,9 +27,9 @@ export function messageBodyRows(cx: PaintContext, body: string, expanded: boolea
 	let cut = false;
 	const rows: string[] = [];
 	for (const line of shown) {
-		const text = replaceTabs(line.trim());
+		const text = replaceTabs(expanded ? line : line.trim());
 		if (expanded) {
-			for (const row of wrap(text, content)) rows.push(`${prefix}${theme.fg("toolOutput", row)}`);
+			for (const row of text ? wrap(text, content) : [""]) rows.push(`${prefix}${theme.fg("toolOutput", row)}`);
 			continue;
 		}
 		cut ||= visibleWidth(text) > cap;
