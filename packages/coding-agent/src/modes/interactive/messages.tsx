@@ -329,7 +329,13 @@ function promptFace(
 	if (message.parentIrc) {
 		const parentIrc = message.parentIrc;
 		return {
-			face: () => <ParentIrcMessage parentIrc={parentIrc} timestamp={message.timestamp} expanded={env.expanded} />,
+			face: fold => (
+				<ParentIrcMessage
+					parentIrc={parentIrc}
+					timestamp={message.timestamp}
+					{...(fold ?? { expanded: env.expanded })}
+				/>
+			),
 			messages: 1,
 			messageLabel: messageActivityLabel("incoming"),
 		};

@@ -17,6 +17,7 @@ import { AGENT_START, toolEnd, toolStart } from "../helpers/ucodingagen14";
 
 import {
 	cfgDisplayFollowActiveActivity,
+	cfgDisplayIrcPreview,
 	cfgDisplayToolActivity,
 	cfgGitChildRepoDiscovery,
 	cfgStatusLineContextLine,
@@ -125,6 +126,60 @@ describe("InteractiveMode live settings", () => {
 		await Promise.resolve();
 		expect(screen()).toContain("▾ 1 tool call");
 		controller.dispose();
+	});
+
+	it("changes grouped IRC previews on mounted cards without resetting their full expansion", async () => {
+		await mode.renderInitialMessages();
+		cfgDisplayToolActivity.set(session.settings, "grouped");
+		cfgDisplayFollowActiveActivity.set(session.settings, true);
+		await Promise.resolve();
+		const controller = new EventController(mode);
+		const screen = async () => {
+			const host = mode.shell.host!;
+			const { promise, resolve } = Promise.withResolvers<void>();
+			const unwatch = host.onFrame(() => {
+				unwatch();
+				resolve();
+			});
+			host.requestFrame();
+			await promise;
+			return term.text();
+		};
+		try {
+			await controller.handleEvent(AGENT_START);
+			await controller.handleEvent({
+				type: "irc_message",
+				message: {
+					role: "custom",
+					customType: "irc:incoming",
+					display: true,
+					content: "FIRST\nsecond\nthird\nLAST",
+					details: { from: "Reviewer", message: "FIRST\nsecond\nthird\nLAST" },
+					timestamp: Date.now(),
+				},
+			});
+			const blocks = mode.shell.transcript.blocks();
+			expect(await screen()).toContain("Reviewer");
+			expect(await screen()).not.toContain("FIRST");
+			cfgDisplayIrcPreview.set(session.settings, true);
+			await Promise.resolve();
+			expect(await screen()).toContain("FIRST");
+			expect(await screen()).not.toContain("LAST");
+			mode.toolOutputExpanded = true;
+			cfgDisplayIrcPreview.set(session.settings, false);
+			await Promise.resolve();
+			expect(await screen()).toContain("LAST");
+			expect(mode.shell.transcript.blocks()).toEqual(blocks);
+			mode.toolOutputExpanded = false;
+			expect(await screen()).not.toContain("FIRST");
+			mode.toggleNewestToolCard();
+			expect(await screen()).not.toContain("FIRST");
+			cfgDisplayIrcPreview.set(session.settings, true);
+			await Promise.resolve();
+			expect(await screen()).toContain("FIRST");
+		} finally {
+			controller.dispose();
+		}
 	});
 
 	it("invalidates the idle checkout on both child discovery transitions", async () => {

@@ -510,6 +510,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 				toolOutputExpanded: display.toolOutputExpanded,
 				toolActivity: display.toolActivity,
 				followActiveActivity: display.followActiveActivity,
+				ircPreview: display.ircPreview,
 				hideThinking: display.hideThinkingBlock,
 				proseOnlyThinking: display.proseOnlyThinking,
 				expandThinkingBlocks: display.expandThinkingBlocks,
@@ -550,6 +551,7 @@ export interface ContextDisplay {
 	readonly toolOutputExpanded: Signal<boolean>;
 	readonly toolActivity: Signal<ToolActivityMode>;
 	readonly followActiveActivity: Signal<boolean>;
+	readonly ircPreview: Signal<boolean>;
 	readonly hideThinkingBlock: Signal<boolean>;
 	readonly proseOnlyThinking: Signal<boolean>;
 	readonly expandThinkingBlocks: Signal<boolean>;
@@ -562,6 +564,7 @@ function createDisplay(): ContextDisplay {
 		toolOutputExpanded: signal(false),
 		toolActivity: signal<ToolActivityMode>("detailed"),
 		followActiveActivity: signal(false),
+		ircPreview: signal(false),
 		hideThinkingBlock: signal(false),
 		proseOnlyThinking: signal(true),
 		expandThinkingBlocks: signal(false),
