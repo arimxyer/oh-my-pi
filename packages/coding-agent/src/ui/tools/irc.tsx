@@ -45,7 +45,7 @@ export function ircTitle(card: IrcMessage, theme: Theme): string {
 	const label = messageActivityLabel(card.kind);
 	switch (card.kind) {
 		case "incoming":
-			return messageTitle("receive", from, theme);
+			return `${messageTitle("receive", from, theme)}${card.to ? ` ${theme.symbols.symbol("nav.selected")} ${to}` : ""}`;
 		case "autoreply":
 			return messageTitle("send", to, theme);
 		case "workpool":

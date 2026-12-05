@@ -175,7 +175,10 @@ describe("concise tool activity", () => {
 		const messages: AgentMessage[] = [
 			assistant([listCall], at),
 			result(listCall, LIST_OUTPUT, at + 5),
-			assistant([readCall], at + 60_000),
+			assistant(
+				[{ ...readCall, arguments: { ...readCall.arguments, i: "Inspecting imports: resolve exports" } }],
+				at + 60_000,
+			),
 			result(readCall, FILE_CONTENT, at + 60_005),
 		];
 		const render = (mode: ToolActivityMode) => {
@@ -195,14 +198,17 @@ describe("concise tool activity", () => {
 		expect(rowsWith(concise, "Listing files")).toEqual([
 			expect.stringContaining(`${activityClock(at)} bash Listing files`),
 		]);
-		expect(rowsWith(concise, "src/a.ts")).toEqual([
-			expect.stringContaining(`${activityClock(at + 60_005)} read src/a.ts`),
+		expect(rowsWith(concise, "Inspecting imports")).toEqual([
+			expect.stringContaining(`${activityClock(at + 60_005)} read Inspecting imports`),
 		]);
 		expect(text(concise)).not.toContain(LIST_OUTPUT);
 
 		// Grouped stays separate from per-call concise when rebuilding the same tool-only replies.
 		const grouped = render("grouped");
 		expect(rowsWith(grouped, "tool calls")).toEqual([expect.stringContaining("▸ 2 tool calls")]);
+		expect(rowsWith(grouped, "tool calls")[0]).toContain("Inspecting imports");
+		expect(rowsWith(grouped, "tool calls")[0]).not.toContain("src/a.ts");
+		expect(rowsWith(grouped, "tool calls")[0]).not.toContain("resolve exports");
 		expect(text(grouped)).not.toContain(LIST_OUTPUT);
 		expect(text(grouped)).not.toContain(FILE_CONTENT);
 		expect(grouped.toggleNewestToolCard()).toBe(true);

@@ -79,6 +79,36 @@ test("a transcript IRC title toggles that card through its activity wrapper", as
 	}
 });
 
+test("explicit expansion restores an expired preview with the full body and its paragraph indentation", () => {
+	const theme = loadThemeSync("dark", { symbolPreset: "ascii" });
+	const env = staticEnvironment(theme);
+	setCurrentTheme(theme);
+	createRoot(dispose => {
+		try {
+			const expanded = signal(false);
+			const preview = signal(true);
+			const node = IrcMessageCard({
+				message: { kind: "relay", from: "Anna", to: "Ben", body: "FIRST\n\n  indented\nthird\nfourth\nLAST" },
+				expanded,
+				preview,
+			});
+			if (!isUiNode(node)) throw new Error("Expected an IRC message card");
+			const rows = () => paintNode(env, node, 80).rows.map(row => Bun.stripANSI(row));
+			expect(rows().join("\n")).toContain("FIRST");
+			expect(rows().join("\n")).not.toContain("LAST");
+			preview.set(false);
+			expect(rows().join("\n")).not.toContain("FIRST");
+			expanded.set(true);
+			const opened = rows();
+			expect(opened.join("\n")).toContain("LAST");
+			expect(opened.some(row => row.endsWith("  indented"))).toBe(true);
+			expect(opened).toContain(`  ${theme.symbols.symbol("md.quoteBorder")} `);
+		} finally {
+			dispose();
+		}
+	});
+});
+
 describe.skipIf(files.length === 0)(`${DIR} corpus`, () => {
 	for (const file of files) {
 		const corpusCase = loadScreenCase(DIR, file);

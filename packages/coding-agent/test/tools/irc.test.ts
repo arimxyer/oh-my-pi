@@ -136,14 +136,19 @@ describe("IRC", () => {
 		it("relays only subagent-to-subagent traffic to the main UI", async () => {
 			const main = registerFake("Main", "main");
 			registerFake("0-A");
-			registerFake("0-B");
+			const peer = registerFake("0-B");
 
 			await send("Main", "0-A", "outbound from main");
 			await send("0-A", "Main", "inbound to main");
 			await send("0-A", "0-B", "sibling note");
 
 			expect(main.relayed).toHaveLength(1);
-			expect(main.relayed[0]?.details).toEqual({ from: "0-A", to: "0-B", body: "sibling note" });
+			expect(main.relayed[0]?.details).toEqual({
+				id: peer.delivered[0]?.id,
+				from: "0-A",
+				to: "0-B",
+				body: "sibling note",
+			});
 		});
 
 		it("send to an unknown agent or a killed one without a transcript fails", async () => {
