@@ -1098,6 +1098,19 @@ export const cfgDisplayFollowActiveActivity = register({
 	},
 });
 
+export const cfgDisplayIrcPreview = register({
+	id: "display.ircPreview",
+	type: "boolean",
+	default: false,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Grouped IRC Previews",
+		description:
+			"Show collapsed message body previews in grouped activity; click a title or Ctrl+O for the full body",
+	},
+});
+
 export const cfgDisplayUsageEnabled = register({
 	id: "display.usage.enabled",
 	type: "boolean",
