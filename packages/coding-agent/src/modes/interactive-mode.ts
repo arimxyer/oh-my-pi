@@ -358,6 +358,7 @@ import {
 	cfgDisplayCacheMissMarker,
 	cfgDisplayCollapseCompacted,
 	cfgDisplayFollowActiveActivity,
+	cfgDisplayIrcPreview,
 	cfgDisplayPinnedAgents,
 	cfgDisplayRequestStatusDelaySeconds,
 	cfgDisplayShellVisualization,
@@ -609,6 +610,7 @@ const cfgLiveUiSettings = combine({
 	"compaction.modelThresholdsEnabled": cfgCompactionModelThresholdsEnabled,
 	"display.toolActivity": cfgDisplayToolActivity,
 	"display.followActiveActivity": cfgDisplayFollowActiveActivity,
+	"display.ircPreview": cfgDisplayIrcPreview,
 	"display.shellVisualization": cfgDisplayShellVisualization,
 	"terminal.showImages": cfgTerminalShowImages,
 	"terminal.programStatus": cfgTerminalProgramStatus,
@@ -866,6 +868,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		toolOutputExpanded: signal(false),
 		toolActivity: signal<ToolActivityMode>("detailed"),
 		followActiveActivity: signal(false),
+		ircPreview: signal(false),
 		hideThinking: signal(false),
 		proseOnlyThinking: signal(true),
 		expandThinkingBlocks: signal(false),
@@ -2050,6 +2053,7 @@ export class InteractiveMode implements InteractiveModeContext {
 
 		this.#display.toolActivity.set(cfgDisplayToolActivity.get(settings));
 		this.#display.followActiveActivity.set(cfgDisplayFollowActiveActivity.get(settings));
+		this.#display.ircPreview.set(cfgDisplayIrcPreview.get(settings));
 		this.#display.proseOnlyThinking.set(cfgProseOnlyThinking.get(settings));
 		this.#display.expandThinkingBlocks.set(cfgExpandThinkingBlocks.get(settings));
 		this.#syncTranscriptDisplaySettings();
@@ -4063,6 +4067,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		if (any("display.followActiveActivity")) {
 			this.#display.followActiveActivity.set(cfgDisplayFollowActiveActivity.get(this.settings));
+			resetDisplay = true;
+		}
+		if (any("display.ircPreview")) {
+			this.#display.ircPreview.set(cfgDisplayIrcPreview.get(this.settings));
 			resetDisplay = true;
 		}
 		if (

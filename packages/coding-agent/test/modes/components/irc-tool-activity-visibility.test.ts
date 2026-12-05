@@ -223,6 +223,7 @@ describe("IRC tool activity visibility", () => {
 		const { ctx, toolActivity } = context();
 		toolActivity.set("grouped");
 		contextDisplay(ctx).followActiveActivity.set(true);
+		contextDisplay(ctx).ircPreview.set(true);
 		const controller = new EventController(ctx);
 		// A live tool holds following records above terminal scrollback.
 		const running = ctx.presentToolCall({ id: "running", name: "bash", args: {}, tool: undefined, cwd: "/" });
@@ -367,6 +368,7 @@ describe("IRC tool activity visibility", () => {
 			const { ctx, toolActivity } = context();
 			toolActivity.set("grouped");
 			contextDisplay(ctx).followActiveActivity.set(true);
+			contextDisplay(ctx).ircPreview.set(true);
 			const controller = new EventController(ctx);
 			const running = ctx.presentToolCall({ id: "running", name: "bash", args: {}, tool: undefined, cwd: "/" });
 			ctx.noteActivity(running.block);
@@ -422,6 +424,7 @@ describe("IRC tool activity visibility", () => {
 		const { ctx, helpers, toolActivity } = context();
 		toolActivity.set("grouped");
 		contextDisplay(ctx).followActiveActivity.set(true);
+		contextDisplay(ctx).ircPreview.set(true);
 		const controller = new EventController(ctx);
 		const message: CustomMessage = {
 			...messages[0]!,
@@ -500,6 +503,8 @@ describe("IRC tool activity visibility", () => {
 			});
 			expect(screen()).toContain("send");
 			expect(screen()).toContain("receive");
+			expect(screen()).not.toContain("MATCH_FIRST");
+			contextDisplay(ctx).ircPreview.set(true);
 			expect(screen().split("MATCH_FIRST").length - 1).toBe(2);
 			expect(screen()).not.toContain("MATCH_LAST");
 			for (const status of ["delivered", "queued", "failed", "NOT_RUNNING"]) expect(screen()).toContain(status);
@@ -507,8 +512,13 @@ describe("IRC tool activity visibility", () => {
 			expect(screen()).not.toContain("2 tool calls");
 			outgoing.call!.toggle(false);
 			expect(screen().split("MATCH_LAST").length - 1).toBe(1);
+			contextDisplay(ctx).ircPreview.set(false);
+			expect(screen().split("MATCH_LAST").length - 1).toBe(1);
+			expect(screen().split("MATCH_FIRST").length - 1).toBe(1);
 			outgoing.call!.toggle(true);
 			expect(screen()).not.toContain("MATCH_LAST");
+			expect(screen()).not.toContain("MATCH_FIRST");
+			contextDisplay(ctx).ircPreview.set(true);
 			expect(screen().split("MATCH_FIRST").length - 1).toBe(2);
 			ctx.toolOutputExpanded = true;
 			expect(screen().split("MATCH_LAST").length - 1).toBe(2);
@@ -542,6 +552,18 @@ describe("IRC tool activity visibility", () => {
 			expect(native.get(sent.id).p.collapsed).toBe(false);
 			native.send({ ev: "toggle", sf: native.sf, id: sent.id, collapsed: true });
 			expect(native.get(sent.id).p).toMatchObject({ collapsed: true, preview: { lines: 3 } });
+			contextDisplay(ctx).ircPreview.set(false);
+			expect(native.get(sent.id).p).toMatchObject({ collapsed: true, preview: "none" });
+			const received = native
+				.surface()
+				.main.flatMap(nodes)
+				.find(node => node.p.role === "omp.irc.incoming")!;
+			expect(JSON.stringify(native.tree(received.id))).not.toContain("MATCH_FIRST");
+			native.send({ ev: "toggle", sf: native.sf, id: received.id, collapsed: false });
+			expect(JSON.stringify(native.tree(received.id))).toContain("MATCH_LAST");
+			native.send({ ev: "toggle", sf: native.sf, id: sent.id, collapsed: false });
+			expect(native.get(sent.id).p.collapsed).toBe(false);
+			expect(screen().split("MATCH_LAST").length - 1).toBe(2);
 		} finally {
 			outgoing.seal();
 			controller.dispose();
@@ -583,10 +605,66 @@ describe("IRC tool activity visibility", () => {
 		expect(text).toContain("1 tool call");
 		expect(text).toContain("queued");
 		expect(text).not.toContain("delivered");
+		expect(text).not.toContain("REPLAY_FIRST");
+		contextDisplay(ctx).ircPreview.set(true);
+		text = renderTranscript(ctx).join("\n");
 		expect(text.split("REPLAY_FIRST").length - 1).toBe(1);
 		expect(text).not.toContain("REPLAY_LAST");
 		ctx.toolOutputExpanded = true;
 		text = renderTranscript(ctx).join("\n");
 		expect(text.split("REPLAY_LAST").length - 1).toBe(1);
 	});
+
+	it.each(["incoming", "autoreply", "relay", "workpool", "parent"] as const)(
+		"keeps replayed %s bodies folded through group opening, preference changes and full expansion",
+		async kind => {
+			const { ctx, helpers, toolActivity } = context();
+			toolActivity.set("grouped");
+			const body = "REPLAY_FIRST\nsecond\nthird\nREPLAY_LAST";
+			const message =
+				kind === "parent"
+					? {
+							role: "user" as const,
+							content: body,
+							parentIrc: { from: "Main", body },
+							timestamp: 200,
+						}
+					: {
+							...messages.find(message => message.customType === `irc:${kind}`)!,
+							details: { from: "ReplayScout", to: "Reviewer", pool: "Review", message: body, body },
+						};
+			helpers.renderSessionContext({ messages: [message] } as SessionContext);
+			const block = ctx.shell.transcript.blocks()[0]!;
+			const screen = () => renderTranscript(ctx).join("\n");
+			expect(screen()).not.toContain("REPLAY_FIRST");
+			expect(ctx.toggleNewestToolCard()).toBe(true);
+			expect(screen()).not.toContain("REPLAY_FIRST");
+			contextDisplay(ctx).ircPreview.set(true);
+			expect(screen()).toContain("REPLAY_FIRST");
+			expect(screen()).not.toContain("REPLAY_LAST");
+			contextDisplay(ctx).ircPreview.set(false);
+			expect(screen()).not.toContain("REPLAY_FIRST");
+			ctx.toolOutputExpanded = true;
+			expect(screen()).toContain("REPLAY_LAST");
+			contextDisplay(ctx).ircPreview.set(true);
+			contextDisplay(ctx).ircPreview.set(false);
+			expect(screen()).toContain("REPLAY_LAST");
+			expect(ctx.shell.transcript.blocks()[0]).toBe(block);
+			ctx.toolOutputExpanded = false;
+			expect(screen()).not.toContain("REPLAY_FIRST");
+			await using native = await nativeShell(ctx.shell);
+			const nodes = (node: NativeNode): NativeNode[] => [node, ...native.children(node).flatMap(nodes)];
+			const card = native
+				.surface()
+				.main.flatMap(nodes)
+				.find(node => node.p.role === `omp.irc.${kind === "parent" ? "incoming" : kind}`)!;
+			expect(card.p.collapsed).toBe(true);
+			expect(JSON.stringify(native.tree(card.id))).not.toContain("REPLAY_FIRST");
+			contextDisplay(ctx).ircPreview.set(true);
+			expect(JSON.stringify(native.tree(card.id))).toContain("REPLAY_LAST");
+			contextDisplay(ctx).ircPreview.set(false);
+			native.send({ ev: "toggle", sf: native.sf, id: card.id, collapsed: false });
+			expect(JSON.stringify(native.tree(card.id))).toContain("REPLAY_LAST");
+		},
+	);
 });
