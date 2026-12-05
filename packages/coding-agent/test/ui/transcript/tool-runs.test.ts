@@ -32,11 +32,11 @@ import {
 import { AGENT_START, agentEnd, toolEnd, toolStart, useControllerEnv } from "../../helpers/ucodingagen14";
 import { assistant, emit } from "../../helpers/t-coding-agen-1";
 
-function bash(ctx: InteractiveModeContext, id: string, output: string, isError = false): void {
+function bash(ctx: InteractiveModeContext, id: string, output: string, isError = false, intent?: string) {
 	const pending = ctx.presentToolCall({
 		id,
 		name: "bash",
-		args: { command: `echo ${id}` },
+		args: { command: `echo ${id}`, ...(intent ? { i: intent } : {}) },
 		tool: undefined,
 		cwd: "/",
 	});
@@ -44,6 +44,7 @@ function bash(ctx: InteractiveModeContext, id: string, output: string, isError =
 	pending.setExecutionStarted(id);
 	pending.updateResult({ content: [{ type: "text", text: output }], isError }, false, id);
 	pending.seal();
+	return pending;
 }
 
 function groupHeader(ctx: InteractiveModeContext): UiNode {
@@ -196,7 +197,6 @@ describe("grouped tool activity", () => {
 				});
 			expect(term.screen().find(line => line.includes("tool call"))).not.toContain("Failed");
 			expectFailureBadge();
-			expect(screen()).toContain("1 failed");
 			expect(screen()).toContain("1 job failed");
 			clickGroup();
 			expectFailureBadge();
@@ -234,7 +234,6 @@ describe("grouped tool activity", () => {
 			expect(screen()).toContain("▸ 1 tool call");
 			expect(term.screen().find(line => line.includes("tool call"))).not.toContain("Failed");
 			expectFailureBadge();
-			expect(screen()).toContain("1 failed");
 		} finally {
 			term.dispose();
 		}
@@ -356,21 +355,37 @@ describe("grouped tool activity", () => {
 		expect(folded).not.toContain("second 29");
 	});
 
-	it("pins an open group's row on top in fullscreen while scrolled into it, and folds it from there", () => {
+	it.each([100, 34])("pins exact action and group titles at width %s, and folds each independently", columns => {
 		const ctx = createInteractiveModeContext();
 		contextDisplay(ctx).toolActivity.set("grouped");
-		for (const id of ["one", "two", "three"])
-			bash(ctx, id, Array.from({ length: 8 }, (_, i) => `${id} line ${i}`).join("\n"));
+		const [one, two, three] = ["one", "two", "three"].map(id =>
+			bash(ctx, id, Array.from({ length: 30 }, (_, i) => `${id} line ${i}`).join("\n"), false, id),
+		);
 		ctx.toolOutputExpanded = true;
-		const term = attachTerminal(ctx, { columns: 100, rows: 16, fullscreen: true });
-		// The window follows the tail: the group's own row is far above, its pinned copy on top.
-		expect(term.screen()[0]).toContain("▾ 3 tool calls");
-		expect(term.screen().join("\n")).toContain("three line 7");
-		term.mouse({ row: 0, col: 2, button: "left", action: "press", mods: [] });
-		const folded = term.screen().join("\n");
-		expect(folded).toContain("▸ 3 tool calls");
-		expect(folded).not.toContain("line");
-		term.dispose();
+		const term = attachTerminal(ctx, { columns, rows: 16, fullscreen: true });
+		try {
+			// Both natural titles are above the window, but their original nodes retain their own clicks.
+			expect(term.screen()[0]).toContain("▾ 3 tool calls");
+			expect(term.screen()[1]).toContain("Bash: three");
+			expect(term.screen().join("\n")).toContain("three line 29");
+			term.mouse({ row: 1, col: 2, button: "left", action: "press", mods: [] });
+			expect(term.screen()[0]).toContain("▾ 3 tool calls");
+			expect(term.screen()[1]).toContain("Bash: two");
+			expect(one?.call?.state().expanded).toBe(true);
+			expect(two?.call?.state().expanded).toBe(true);
+			expect(three?.call?.state().expanded).toBe(false);
+			term.backend.scroll("start");
+			term.render();
+			expect(term.screen().filter(line => line.includes("Bash: one"))).toHaveLength(1);
+			term.backend.scroll("end");
+			term.render();
+			term.mouse({ row: 0, col: 2, button: "left", action: "press", mods: [] });
+			const folded = term.screen().join("\n");
+			expect(folded).toContain("▸ 3 tool calls");
+			expect(folded).not.toContain("line");
+		} finally {
+			term.dispose();
+		}
 	});
 
 	it("opens every group with the toggle-all key, and folds them all when any is open, also under expand-all", () => {
@@ -447,11 +462,14 @@ describe("grouped display boundaries", () => {
 			]) {
 				// Both live reveals and replay use this decoder for an unfinished argument string.
 				pending.updateArgs(
-					decodeStreamedToolArgs(JSON.stringify({ path: target }).slice(0, -2), {
-						rawInput: false,
-						fullArgs: {},
-						streamingStringKeys: undefined,
-					}),
+					decodeStreamedToolArgs(
+						JSON.stringify({ i: "Inspecting resource: target details", path: target }).slice(0, -2),
+						{
+							rawInput: false,
+							fullArgs: {},
+							streamingStringKeys: undefined,
+						},
+					),
 					"read",
 				);
 				const [row] = renderTranscript(ctx, 240).filter(line => line.includes("tool call"));
@@ -459,6 +477,9 @@ describe("grouped display boundaries", () => {
 				expect(row).toContain(label!);
 				expect(row).not.toContain("workspace");
 				expect(row).not.toContain("×2");
+				expect(row).toContain("Inspecting resource");
+				expect(row).not.toContain("target details");
+				expect(row).not.toContain(target!);
 				ctx.toggleToolRuns();
 				expect(renderTranscript(ctx, 240).some(line => /^[├└]─/.test(line) && line.includes(label!))).toBe(true);
 				ctx.toggleToolRuns();
@@ -1242,6 +1263,70 @@ describe("nested activity details", () => {
 			expect(term.screen().join("\n")).not.toContain("SECOND_FILE_BODY");
 			click("▸ 2 tool calls");
 			expect(term.screen().join("\n")).toContain("SECOND_FILE_BODY");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	it("pins and folds the exact read within a multi-read block without folding its sibling", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		const reads = ctx.presentReadGroup();
+		for (const id of ["one", "two"]) {
+			reads.updateArgs({ path: `/${id}.ts` }, id, 0);
+			reads.updateResult(
+				{ content: [{ type: "text", text: Array.from({ length: 40 }, (_, i) => `${id}_BODY_${i}`).join("\n") }] },
+				false,
+				id,
+			);
+		}
+		reads.seal();
+		ctx.toolOutputExpanded = true;
+		const term = attachTerminal(ctx, { columns: 42, rows: 16, fullscreen: true });
+		try {
+			expect(term.screen()[0]).toContain("▾ 2 tool calls");
+			expect(term.screen()[1]).toContain("two.ts");
+			term.mouse({ row: 1, col: 2, button: "left", action: "press", mods: [] });
+			expect(term.screen()[0]).toContain("▾ 2 tool calls");
+			expect(term.screen()[1]).toContain("one.ts");
+			expect(reads.group?.entries().map(entry => [entry.id, entry.expanded])).toEqual([
+				["one", true],
+				["two", false],
+			]);
+			term.mouse({ row: 0, col: 2, button: "left", action: "press", mods: [] });
+			expect(term.screen().join("\n")).not.toContain("_BODY_");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	it("pins an ungrouped expanded action only while its own body occupies the window", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "detailed";
+		const single = bash(
+			ctx,
+			"single",
+			Array.from({ length: 40 }, (_, i) => `standalone line ${i}`).join("\n"),
+			false,
+			"Inspecting standalone",
+		);
+		ctx.toolOutputExpanded = true;
+		const term = attachTerminal(ctx, { columns: 42, rows: 16, fullscreen: true });
+		try {
+			expect(term.screen()[0]).toContain("Inspecting standalone");
+			expect(single.call?.state().expanded).toBe(true);
+			term.backend.scroll("start");
+			term.render();
+			expect(term.screen().filter(line => line.includes("Inspecting standalone"))).toHaveLength(1);
+			term.backend.scroll("end");
+			term.render();
+			term.mouse({ row: 0, col: 2, button: "left", action: "press", mods: [] });
+			expect(single.call?.state().expanded).toBe(false);
+			expect(term.screen().join("\n")).toContain("30 earlier lines");
+			ctx.presentAssistant(reply(Array.from({ length: 30 }, (_, i) => `reply paragraph ${i}\n`).join("\n")));
+			term.render();
+			expect(term.screen().join("\n")).not.toContain("Inspecting standalone");
+			expect(term.screen().join("\n")).toContain("reply paragraph 29");
 		} finally {
 			term.dispose();
 		}

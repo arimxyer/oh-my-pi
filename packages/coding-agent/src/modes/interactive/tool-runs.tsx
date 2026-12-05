@@ -32,6 +32,8 @@ export interface ToolRunMember {
 	readonly thinking?: Accessor<number>;
 	readonly completions?: number;
 	readonly messages?: number;
+	/** The direction's activity label; omitted legacy members are incoming messages. */
+	readonly messageLabel?: string;
 	/** A bounded automatic body preview; membership and manual card expansion are independent. */
 	readonly preview?: Accessor<boolean>;
 	readonly endsRun?: Accessor<boolean>;
@@ -218,9 +220,7 @@ export class ToolRuns {
 	}
 
 	folded(block: TranscriptBlock | undefined): boolean {
-		if (!block) return false;
-		const preview = this.#members().get(block)?.preview;
-		if (!this.#host.grouped()) return preview?.() === false && !this.#host.expandAll();
+		if (!block || !this.#host.grouped()) return false;
 		const run = this.#runs().get(block)?.blocks;
 		if (!run) return false;
 		return !this.#open(run[0]!);
@@ -355,6 +355,7 @@ export class ToolRuns {
 		let thoughts = 0;
 		let completions = 0;
 		let messages = 0;
+		const messageCounts = new Map<string, number>();
 		let failed = 0;
 		let failedJobs = 0;
 		let latest: string | undefined;
@@ -365,6 +366,10 @@ export class ToolRuns {
 			thoughts += info.thinking?.() ?? 0;
 			completions += info.completions ?? 0;
 			messages += info.messages ?? 0;
+			if (info.messages) {
+				const label = info.messageLabel ?? messageActivityLabel("incoming");
+				messageCounts.set(label, (messageCounts.get(label) ?? 0) + info.messages);
+			}
 			for (const name of info.names()) counts.set(name, (counts.get(name) ?? 0) + 1);
 			const live = info.running();
 			if (live) running = true;
@@ -382,7 +387,7 @@ export class ToolRuns {
 			thoughts > 0 ? `${thoughts} thinking block${thoughts === 1 ? "" : "s"}` : undefined,
 			calls > 0 ? `${calls} tool call${calls === 1 ? "" : "s"}` : undefined,
 			completions > 0 ? `${completions} completion${completions === 1 ? "" : "s"}` : undefined,
-			messages > 0 ? `${messageActivityLabel("incoming")}${messages === 1 ? "" : ` ×${messages}`}` : undefined,
+			...Array.from(messageCounts, ([label, count]) => `${label}${count === 1 ? "" : ` ×${count}`}`),
 		]
 			.filter(Boolean)
 			.join(" · ");
