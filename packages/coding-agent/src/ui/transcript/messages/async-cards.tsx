@@ -448,6 +448,8 @@ export function ParentIrcMessage(props: {
 	timestamp: number;
 	expanded: Reactive<boolean>;
 	readonly obfuscator?: () => SecretObfuscator | undefined;
+	onToggle?: (expanded: boolean) => void;
+	preview?: () => boolean;
 }): JSXNode {
 	const card: IrcMessage = {
 		kind: "incoming",
@@ -455,5 +457,13 @@ export function ParentIrcMessage(props: {
 		body: props.parentIrc.body,
 		timestamp: props.timestamp,
 	};
-	return <IrcMessageCard message={card} expanded={() => read(props.expanded)} obfuscator={props.obfuscator} />;
+	return (
+		<IrcMessageCard
+			message={card}
+			expanded={() => read(props.expanded)}
+			onToggle={props.onToggle}
+			preview={props.preview}
+			obfuscator={props.obfuscator}
+		/>
+	);
 }

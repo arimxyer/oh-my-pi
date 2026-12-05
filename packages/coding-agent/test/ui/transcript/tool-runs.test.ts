@@ -1596,6 +1596,7 @@ describe("synthetic file-change cards in groups", () => {
 							toolOutputExpanded: display.toolOutputExpanded,
 							toolActivity: display.toolActivity,
 							followActiveActivity: display.followActiveActivity,
+							ircPreview: display.ircPreview,
 							hideThinking: display.hideThinkingBlock,
 							proseOnlyThinking: display.proseOnlyThinking,
 							expandThinkingBlocks: display.expandThinkingBlocks,

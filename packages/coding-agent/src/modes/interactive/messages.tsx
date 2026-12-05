@@ -373,11 +373,11 @@ function promptFace(
 	if (message.parentIrc) {
 		const parentIrc = message.parentIrc;
 		return {
-			face: () => (
+			face: fold => (
 				<ParentIrcMessage
 					parentIrc={parentIrc}
 					timestamp={message.timestamp}
-					expanded={env.expanded}
+					{...(fold ?? { expanded: env.expanded })}
 					obfuscator={env.obfuscator}
 				/>
 			),

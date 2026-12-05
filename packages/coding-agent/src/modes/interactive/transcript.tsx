@@ -119,6 +119,8 @@ export interface DisplayFlags {
 	readonly toolActivity: Signal<ToolActivityMode>;
 	/** `display.followActiveActivity`: open the current live activity list until the next reply. */
 	readonly followActiveActivity: Signal<boolean>;
+	/** `display.ircPreview`: collapsed message bodies in grouped activity. */
+	readonly ircPreview: Signal<boolean>;
 	/** Thinking hidden (the effective state: the setting, or thinking off with nothing to reveal). */
 	readonly hideThinking: Signal<boolean>;
 	readonly proseOnlyThinking: Signal<boolean>;
@@ -713,6 +715,10 @@ export class TranscriptPresenter {
 			face.completions !== undefined || face.messages !== undefined
 				? signal<TranscriptBlock | undefined>(undefined)
 				: undefined;
+		const preview = () =>
+			display.toolActivity() === "grouped"
+				? display.ircPreview() && (nativeRendering() || this.#toolRuns.bodyPreview(self?.()))
+				: this.#toolRuns.bodyPreview(self?.());
 		const contentFactory = presented
 			? () => {
 					const fold = cardExpansion(display.toolOutputExpanded);
@@ -730,12 +736,19 @@ export class TranscriptPresenter {
 							{face.face({
 								expanded: fold.expanded,
 								onToggle: expanded => fold.toggle(!expanded),
-								preview: () => this.#toolRuns.bodyPreview(self?.()),
+								preview,
 							})}
 						</PresentedBlockNode>
 					);
 				}
-			: face.face;
+			: () => {
+					const fold = cardExpansion(display.toolOutputExpanded);
+					return face.face({
+						expanded: fold.expanded,
+						onToggle: expanded => fold.toggle(!expanded),
+						preview,
+					});
+				};
 		const factory = self
 			? () => {
 					this.#toolRuns.watch(self);
@@ -997,7 +1010,9 @@ export class TranscriptPresenter {
 			(spec.name === "task" || spec.name === "wait" || spec.name === "bash") && builtIn
 				? this.#host.fleet
 				: undefined;
-		if (editMode || fleet) call.setRenderContext({ ...(editMode ? { editMode } : {}), ...(fleet ? { fleet } : {}) });
+		const renderContext =
+			editMode || fleet ? { ...(editMode ? { editMode } : {}), ...(fleet ? { fleet } : {}) } : undefined;
+		if (renderContext) call.setRenderContext(renderContext);
 		const presentedId = signal(spec.id);
 		const self = signal<TranscriptBlock | undefined>(undefined);
 		// An inserted card is not the newest card.
@@ -1012,6 +1027,12 @@ export class TranscriptPresenter {
 			// The call is made outside the block's scope: it goes when the block does.
 			onCleanup(() => call.dispose());
 			this.#toolRuns.watch(self);
+			if (spec.name === "write") {
+				effect(() => {
+					const ircPreview = display.toolActivity() !== "grouped" || display.ircPreview();
+					untrack(() => call.setRenderContext({ ...renderContext, ircPreview }));
+				});
+			}
 			if (striking) {
 				const facts = call.facts;
 				holdSettle(() => striking() && facts.activityVisible() && facts.presentation() === "full");
