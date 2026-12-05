@@ -208,6 +208,8 @@ export type MentionPopupTerm = {
 	readonly maxLines: number;
 	/** Leading glyph of each row by picker item id, styled in the row's color. */
 	readonly glyphs?: Readonly<Record<string, TspSpan>>;
+	/** Read-only shortcut reference: show the full selected description below the list. */
+	readonly reference?: string;
 };
 
 function isPickerGroup(entry: string | TspPickerGroup): entry is TspPickerGroup {
@@ -258,14 +260,21 @@ function paintMentionScopes(
 	const room = cx.width - visibleWidth(indent);
 	const forms: readonly ((scope: TspPickerScope) => string)[] = [
 		scope => cell(scope, plain(scope.label)),
-		scope => cell(scope, ""),
+		scope => cell(scope, scope.id === active ? plain(scope.label) : ""),
 	];
 	let cells: string[] = [];
 	for (const form of forms) {
 		cells = scopes.map(form);
 		if (visibleWidth(cells.join("")) <= room) break;
 	}
-	while (cells.length > 0 && visibleWidth(cells.join("")) > room) cells.pop();
+	let last = scopes.length;
+	while (cells.length > 0 && visibleWidth(cells.join("")) > room) {
+		if (scopes[last - 1]?.id === active) cells.shift();
+		else {
+			cells.pop();
+			last--;
+		}
+	}
 	return `${indent}${cells.join("")}`;
 }
 
@@ -288,11 +297,26 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	const blank = " ".repeat(visibleWidth(marker));
 	// A cell pads its glyph by one: a column short of the marker, the first glyph sits over the rows'.
 	const strip = props.scopes?.length ? [paintMentionScopes(props.scopes, props.scope, cx, blank.slice(1))] : [];
+	const footer =
+		term.reference !== undefined
+			? [
+					...wrap(cx.theme.fg("muted", term.reference), Math.max(1, cx.width - visibleWidth(blank)))
+						.slice(0, 3)
+						.map(line => `${blank}${line}`),
+					truncate(`${blank}${cx.theme.fg("dim", "Read-only · Tab/Shift+Tab tabs · Esc close")}`, cx.width, ""),
+				]
+			: [];
 	if (items.length === 0) {
 		// A scope that lists nothing still shows where Tab is, and says so once its rows are in.
 		if (strip.length === 0) return EMPTY_BLOCK;
 		const empty = props.state === "loading" ? "" : plain(props.empty);
-		return { rows: empty ? [...strip, truncate(`${blank}${cx.theme.fg("dim", empty)}`, cx.width, "")] : strip };
+		return {
+			rows: [
+				...strip,
+				...(empty ? [truncate(`${blank}${cx.theme.fg("dim", empty)}`, cx.width, "")] : []),
+				...footer,
+			],
+		};
 	}
 	const order = props.order ?? items.map(item => item.id);
 	const selectedId = props.selected ?? undefined;
@@ -302,7 +326,7 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 	for (const item of items) byId.set(item.id, item);
 
 	const rows: string[] = [...strip];
-	const listBudget = Math.max(3, term.maxLines - strip.length - (level ? 1 : 0));
+	const listBudget = Math.max(3, term.maxLines - strip.length - footer.length - (level ? 1 : 0));
 
 	const colGap = 2;
 	const colIds = (props.columns ?? []).map(col => col.id);
@@ -423,7 +447,7 @@ function paintMentionPopup(node: UiNode, cx: PaintContext): Block {
 		rows.push(renderLevelFooter(cx, level, cx.width));
 	}
 
-	return { rows };
+	return { rows: [...rows, ...footer] };
 }
 
 defineRolePainter("picker", "omp.mention-picker", paintMentionPopup);

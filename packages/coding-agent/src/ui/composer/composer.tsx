@@ -134,6 +134,25 @@ import { MAIN_AGENT_ID } from "../../registry/agent-hub-types";
 import { compactionLabel } from "../../session/compaction/labels";
 import type { CompactionMethod, PendingIdleCompactionReason } from "../../session/compaction/types";
 import { actionKbd, actionKey, formatTooltipKey } from "../keys/hints";
+import { KEYS_SCOPE, keyReferences, matchingKeyReferences, type KeyReference } from "../keys/reference";
+import type { TspPickerItem } from "@oh-my-pi/pi-wire";
+
+/** Editing keys the search can hand to the field without falling through to global app actions. */
+const KEY_SEARCH_EDITS = [
+	"tui.editor.selectAll",
+	"tui.editor.cursorLeft",
+	"tui.editor.cursorRight",
+	"tui.editor.cursorWordLeft",
+	"tui.editor.cursorWordRight",
+	"tui.editor.cursorLineStart",
+	"tui.editor.cursorLineEnd",
+	"tui.editor.deleteCharBackward",
+	"tui.editor.deleteCharForward",
+	"tui.editor.deleteWordBackward",
+	"tui.editor.deleteWordForward",
+	"tui.editor.deleteToLineStart",
+	"tui.editor.deleteToLineEnd",
+] as const;
 
 /**
  * Action prefix of the viewing header's links: `focus:<agent id>` views that agent, the main
@@ -542,6 +561,15 @@ export class Composer {
 	#predictionPopup = false;
 
 	readonly #completion: Signal<Completion | null> = signal<Completion | null>(null);
+	/** Keys owns a separate search field; the mention, draft, caret and undo history stay untouched. */
+	readonly #keys = signal<{
+		query: string;
+		cursor: number;
+		selected: number;
+		catalog: readonly KeyReference[];
+		items: readonly TspPickerItem[];
+		anchor: number | null;
+	} | null>(null);
 	#completionRequest: AbortController | undefined;
 	#forceFiles = false;
 	/** Offset of the `@` scoped to Files, the scope without a token: that mention lists files until it ends. */
@@ -1606,6 +1634,7 @@ export class Composer {
 	 * one collapses into a text chip; anything else is left for the field to type.
 	 */
 	#onPaste(paste: PasteEvent): boolean {
+		if (this.#keys.peek()) return false; // The field pastes into the local key search, not the draft.
 		this.#jump = undefined;
 		for (const handler of this.#pasteHandlers) if (handler(paste, this)) return true;
 		const text = paste.text.replace(/\r\n?/g, "\n");
@@ -1836,6 +1865,11 @@ export class Composer {
 	// ─── Completion ─────────────────────────────────────────────────────────
 
 	#closeCompletion(): void {
+		const keys = this.#keys.peek();
+		if (keys) {
+			this.#keys.set(null);
+			this.field.fieldSelection!.anchor = keys.anchor;
+		}
 		this.#predictionPopup = false;
 		this.#replacing = undefined;
 		this.#completionRequest?.abort();
@@ -2066,6 +2100,7 @@ export class Composer {
 
 	/** Only Enter submits the draft; accepting an inline subcommand runs just the chosen row. */
 	#accept(open: Completion, via: "enter" | "complete", index = open.selected): void {
+		if (this.#keys.peek()) return;
 		const item = open.items[index];
 		if (this.#completion() !== open || !item) return;
 		const value = item.value;
@@ -2153,6 +2188,91 @@ export class Composer {
 		return true;
 	}
 
+	/** Keys is a UI-only scope: it never enters the mention engine or writes a namespace token. */
+	#setPickerScope(open: Completion, scope: string | undefined): boolean {
+		if (scope === KEYS_SCOPE.id) {
+			if (this.#keys.peek()) {
+				const keys = this.#keys.peek()!;
+				this.#keys.set(null);
+				this.field.fieldSelection!.anchor = keys.anchor;
+				void this.#complete();
+			} else if (open.mention) {
+				this.#completionRequest?.abort();
+				this.#completionRequest = undefined;
+				const query = this.#mentionQuery(open, open.mention);
+				const catalog = keyReferences(getKeybindings());
+				this.#keys.set({
+					query,
+					cursor: query.length,
+					selected: 0,
+					catalog,
+					items: matchingKeyReferences(catalog, query),
+					anchor: this.field.fieldSelection!.anchor,
+				});
+				this.field.fieldSelection!.anchor = null;
+			}
+			return true;
+		}
+		const keys = this.#keys.peek();
+		if (keys) {
+			this.#keys.set(null);
+			this.field.fieldSelection!.anchor = keys.anchor;
+		}
+		return this.#setMentionScope(open, scope as MentionScopeId | undefined);
+	}
+
+	#editKeySearch(event: TextEdit): boolean {
+		const keys = this.#keys.peek()!;
+		if (event.len !== keys.query.length) return false;
+		const query = keys.query.slice(0, event.from) + event.text.replace(/[\r\n]/g, " ") + keys.query.slice(event.to);
+		this.#keys.set({
+			...keys,
+			query,
+			cursor: Math.min(query.length, event.cursor),
+			selected: query === keys.query ? keys.selected : 0,
+			items: query === keys.query ? keys.items : matchingKeyReferences(keys.catalog, query),
+		});
+		return true;
+	}
+
+	#keySearchKey(key: KeyEvent): boolean {
+		const keys = this.#keys.peek()!;
+		const bindings = getKeybindings();
+		if (key.id === "escape" || bindings.matches(key, "tui.select.cancel")) {
+			this.#closeCompletion();
+			return true;
+		}
+		if (key.id === "tab" || key.id === "shift+tab") {
+			this.#cycleMentionScope(this.#completion.peek()!, key.id === "tab" ? 1 : -1);
+			return true;
+		}
+		// A shortcut reference cannot insert, execute an action, or submit, including when empty.
+		if (
+			key.id === "enter" ||
+			key.raw === "\n" ||
+			bindings.matches(key, "tui.input.submit") ||
+			bindings.matches(key, "tui.select.confirm") ||
+			bindings.matches(key, "tui.input.newLine")
+		)
+			return true;
+		const up = nativeRendering();
+		let selected = keys.selected;
+		if (bindings.matches(key, up ? "tui.select.down" : "tui.select.up")) selected--;
+		else if (bindings.matches(key, up ? "tui.select.up" : "tui.select.down")) selected++;
+		else if (bindings.matches(key, up ? "tui.select.pageDown" : "tui.select.pageUp"))
+			selected -= this.#autocompleteMaxVisible();
+		else if (bindings.matches(key, up ? "tui.select.pageUp" : "tui.select.pageDown"))
+			selected += this.#autocompleteMaxVisible();
+		else {
+			const plainText = key.text !== undefined && !/^(?:ctrl|alt|super|meta)\+/.test(key.id);
+			const edit = KEY_SEARCH_EDITS.some(action => bindings.matches(key, action));
+			const select = /^shift\+(left|right|home|end)$/.test(key.id);
+			return !(plainText || edit || select);
+		}
+		this.#keys.set({ ...keys, selected: Math.max(0, Math.min(keys.items.length - 1, selected)) });
+		return true;
+	}
+
 	/**
 	 * What is typed for the open mention (right after the trigger character up to the caret), read
 	 * from the draft as it is now (reactive) so the picker's search follows a keystroke without
@@ -2209,12 +2329,15 @@ export class Composer {
 	/** Tab (`step` 1) or Shift+Tab (-1) on a mention with nothing typed: the next scope, around the ends. */
 	#cycleMentionScope(open: Completion, step: 1 | -1): boolean {
 		const palette = open.mention;
-		if (!palette || !isScopeEntry(palette)) return false;
-		const count = palette.scopes.length;
-		const at = palette.scopes.findIndex(scope => scope.id === palette.scope);
+		if (!palette || (!this.#keys.peek() && !isScopeEntry(palette))) return false;
+		const scopes =
+			palette.trigger === "@" && palette.scopes.length ? [...palette.scopes, KEYS_SCOPE] : palette.scopes;
+		const count = scopes.length;
+		const active = this.#keys.peek() ? KEYS_SCOPE.id : palette.scope;
+		const at = scopes.findIndex(scope => scope.id === active);
 		// From no scope Tab enters the first and Shift+Tab the last.
 		const next = at === -1 ? (step === 1 ? 0 : count - 1) : (at + step + count) % count;
-		return this.#setMentionScope(open, palette.scopes[next]!.id);
+		return this.#setPickerScope(open, scopes[next]!.id);
 	}
 
 	/** After an edit from the field: open, refresh or leave the popup. */
@@ -2261,6 +2384,7 @@ export class Composer {
 
 	/** Apply an edit from the field; false when the draft did not take it. */
 	#onEdit(event: TextEdit): boolean {
+		if (this.#keys.peek()) return this.#editKeySearch(event);
 		this.#jump = undefined;
 		const text = this.#text();
 		if (event.len !== text.length) return false;
@@ -2355,6 +2479,7 @@ export class Composer {
 	#onKey(key: KeyEvent): boolean {
 		if (key.kind === "release") return false;
 		if (this.#options.dictating?.() && getKeybindings().matches(key, "tui.input.submit")) return true;
+		if (this.#keys.peek()) return this.#keySearchKey(key);
 		const hold = this.#spaceHold;
 		if (hold) {
 			const typed = holdText(key);
@@ -2381,6 +2506,7 @@ export class Composer {
 	/** Editor-local keys, without the app shortcuts that can replace a dialog owning the draft. */
 	handleDraftKey(key: KeyEvent): boolean {
 		if (key.kind === "release") return false;
+		if (this.#keys.peek()) return this.#keySearchKey(key);
 		if (this.#finishJump(key)) return true;
 		const vim = this.#vim;
 		if (vim) {
@@ -2586,7 +2712,7 @@ export class Composer {
 
 	/** Send the draft: atoms expanded, the submit transform applied, then the draft cleared into history. */
 	submit(): void {
-		if (this.#disableSubmit()) return;
+		if (this.#disableSubmit() || this.#keys.peek()) return;
 		// Sent with its attachments: one still loading holds the submission until it is in.
 		if (this.afterAttachments(() => this.submit())) return;
 		const raw = this.#text();
@@ -2622,6 +2748,7 @@ export class Composer {
 	#nativeSendable(): boolean {
 		return (
 			this.#options.sendable !== false &&
+			!this.#keys() &&
 			!this.#disableSubmit() &&
 			!this.#passthrough() &&
 			!this.#options.dictating?.()
@@ -2630,6 +2757,7 @@ export class Composer {
 
 	/** A Tern `send`: `text` goes through the submission path; the draft stays for local recall. */
 	#send(text: string): void {
+		if (this.#keys.peek()) return;
 		if (!this.#nativeSendable() || text.trim() === "") return;
 		if (text !== this.#text()) {
 			this.clearDraft();
@@ -2776,7 +2904,7 @@ export class Composer {
 		});
 		const shell = computed(() => this.#state().shell);
 		const shape = computed(() => composerShape(this.#shape()));
-		const mode = computed(() => this.#vim?.mode() ?? null);
+		const mode = computed(() => (this.#keys() ? null : (this.#vim?.mode() ?? null)));
 
 		const decorations = computed(() => {
 			const text = this.#text();
@@ -2784,6 +2912,7 @@ export class Composer {
 			return { atoms: this.#document().atoms, extra };
 		});
 		const nativeDecor = computed((): TspEditorDecoration[] | undefined => {
+			if (this.#keys()) return undefined;
 			const shellDraft = shell();
 			const { atoms, extra } = decorations();
 			const out = atoms.map(atom =>
@@ -2799,6 +2928,7 @@ export class Composer {
 			return out.length > 0 ? out.sort((a, b) => a.from - b.from) : undefined;
 		});
 		const termDecor = computed((): EditorTermRange[] => {
+			if (this.#keys()) return [];
 			// A shell draft is code; a btw draft is prose like any other.
 			const kind = shell()?.kind;
 			const text = this.#text();
@@ -2847,9 +2977,10 @@ export class Composer {
 						? "bar"
 						: "block",
 				// Its keys away under the terminal's own cursor, the field draws no hint; a notice still shows.
-				placeholder:
-					this.#notice() ??
-					(this.#shownPrediction() || (terminal && this.#faint()) ? null : (this.#placeholder() ?? null)),
+				placeholder: this.#keys()
+					? "Search keys by action or shortcut"
+					: (this.#notice() ??
+						(this.#shownPrediction() || (terminal && this.#faint()) ? null : (this.#placeholder() ?? null))),
 				...(sel ? { selection: { from: sel.from, to: sel.to } } : {}),
 				caretOverflow: caretOverflow(shape(), paddingX),
 				...(glyph !== undefined ? { caretGlyph: glyph } : {}),
@@ -3071,6 +3202,10 @@ export class Composer {
 
 			if (open.mention) {
 				const palette = open.mention;
+				const keys = this.#keys();
+				const scopes =
+					palette.trigger === "@" && palette.scopes.length ? [...palette.scopes, KEYS_SCOPE] : palette.scopes;
+				const keyItem = keys?.items[keys.selected];
 				const mentionItems = open.items as readonly MentionItem[];
 				const selectedItem = mentionItems[open.selected];
 				const activeEffort = open.effortOverride ?? selectedItem?.modelEffort?.selected;
@@ -3122,9 +3257,25 @@ export class Composer {
 					const tone = item.pickerItem.dot ?? item.pickerItem.tone;
 					glyphs[item.pickerItem.id] = { t: plainLine(item.icon), s: tone ?? MENTION_STYLES[item.category].color };
 				}
-				const mentionTerm: MentionPopupTerm = { maxLines: this.#autocompleteMaxVisible(), glyphs };
-				const scopeLabel = palette.scopes.find(scope => scope.id === palette.scope)?.label;
-				const typed = this.#mentionQuery(open, palette);
+				const mentionTerm: MentionPopupTerm = {
+					maxLines: this.#autocompleteMaxVisible(),
+					glyphs,
+					...(keys
+						? {
+								reference: keyItem?.detail
+									? plainLine(
+											typeof keyItem.detail === "string"
+												? keyItem.detail
+												: keyItem.detail.map(span => span.t).join(""),
+										)
+									: "",
+							}
+						: {}),
+				};
+				const scopeLabel = keys
+					? "Keys · read-only"
+					: palette.scopes.find(scope => scope.id === palette.scope)?.label;
+				const typed = keys?.query ?? this.#mentionQuery(open, palette);
 
 				const indexOfId = (id: string) => mentionItems.findIndex(item => item.pickerItem.id === id);
 
@@ -3139,21 +3290,28 @@ export class Composer {
 						search="bar"
 						flow={nativeRendering() ? "up" : undefined}
 						query={typed}
-						completion={this.#mentionCompletion(open, selectedItem)}
+						cursor={keys?.cursor}
+						completion={keys ? "" : this.#mentionCompletion(open, selectedItem)}
 						placeholder={scopeLabel ?? "Search"}
-						scopes={palette.scopes}
-						scope={palette.scope}
+						scopes={scopes}
+						scope={keys ? KEYS_SCOPE.id : palette.scope}
 						preview="none"
 						anchor={{ caret: "line/input" }}
-						columns={palette.columns}
-						items={renderedPickerItems}
-						order={palette.order}
-						selected={selectedItem?.pickerItem.id ?? null}
-						level={level}
-						state={mentionItems.length === 0 && palette.loading ? "loading" : undefined}
-						empty="No matching mentions"
+						columns={keys ? [] : palette.columns}
+						items={keys?.items ?? renderedPickerItems}
+						order={keys ? undefined : palette.order}
+						selected={keys ? (keyItem?.id ?? null) : (selectedItem?.pickerItem.id ?? null)}
+						level={keys ? null : level}
+						state={!keys && mentionItems.length === 0 && palette.loading ? "loading" : undefined}
+						empty={keys ? "No matching keys" : "No matching mentions"}
+						message={keys ? "Read-only · Tab / Shift+Tab switch tabs · Esc closes" : undefined}
 						term={mentionTerm}
 						onSelect={id => {
+							if (keys) {
+								const selected = keys.items.findIndex(item => item.id === id);
+								if (selected >= 0) this.#keys.set({ ...keys, selected });
+								return;
+							}
 							const idx = indexOfId(id);
 							if (idx === -1) return;
 							const target = mentionItems[idx]!;
@@ -3166,6 +3324,7 @@ export class Composer {
 							this.#accept(open, "complete", idx);
 						}}
 						onActivate={id => {
+							if (keys) return;
 							const idx = indexOfId(id);
 							if (idx !== -1) this.#accept(open, "complete", idx);
 						}}
@@ -3176,6 +3335,17 @@ export class Composer {
 							}
 							// The empty state's Clear search: the query goes, the mention and its scope stay.
 							if (act === "clear") {
+								if (keys) {
+									this.field.fieldSelection!.anchor = null;
+									this.#keys.set({
+										...keys,
+										query: "",
+										cursor: 0,
+										selected: 0,
+										items: matchingKeyReferences(keys.catalog, ""),
+									});
+									return;
+								}
 								this.#clearMentionQuery(open);
 								return;
 							}
@@ -3185,8 +3355,9 @@ export class Composer {
 								return;
 							}
 							// A click on a scope of the bar enters it; on the active one, leaves it.
-							const scope = act === "scope" ? palette.scopes.find(view => view.id === event.value) : undefined;
-							if (scope) this.#setMentionScope(open, scope.id === palette.scope ? undefined : scope.id);
+							const scope = act === "scope" ? scopes.find(view => view.id === event.value) : undefined;
+							if (scope)
+								this.#setPickerScope(open, keys ? scope.id : scope.id === palette.scope ? undefined : scope.id);
 						}}
 					/>
 				);
@@ -3266,9 +3437,10 @@ export class Composer {
 				ref={node => {
 					this.field = node;
 				}}
-				text={() => this.#text()}
-				cursor={() => this.#cursor()}
+				text={() => this.#keys()?.query ?? this.#text()}
+				cursor={() => this.#keys()?.cursor ?? this.#cursor()}
 				anchor={() => {
+					if (this.#keys()) return undefined;
 					const m = mode();
 					const anchor = m === "visual" || m === "visual-line" ? this.#vim?.anchorOffset() : null;
 					if (anchor === null || anchor === undefined) return undefined;
@@ -3282,7 +3454,7 @@ export class Composer {
 						? (this.#nativePlaceholder() ?? NATIVE_PLACEHOLDER)
 						: undefined
 				}
-				ghost={() => this.#ghost()}
+				ghost={() => (this.#keys() ? undefined : this.#ghost())}
 				maxLines={() => this.#maxLines()}
 				mode={() => {
 					if (this.#passthrough()) return "PTY";
@@ -3298,7 +3470,9 @@ export class Composer {
 				sendable={() => this.#nativeSendable()}
 				term={fieldTerm}
 				onEdit={event => this.#onEdit(event)}
-				onUndo={() => this.undo()}
+				onUndo={() => {
+					if (!this.#keys.peek()) this.undo();
+				}}
 				onKey={key => this.#onKey(key)}
 				onPaste={paste => this.#onPaste(paste)}
 				onSend={text => this.#send(text)}
