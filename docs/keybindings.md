@@ -2,6 +2,14 @@
 
 Run `/hotkeys` inside an `omp` session for the built-in shortcut reference. Application-action rows reflect remaps loaded from disk; navigation/editing examples use fixed chords. This is not an inventory of extension-registered shortcuts.
 
+The `@` picker also has a **Keys** tab. Type `@`, then press `Shift+Tab` or select **Keys**.
+Search by description or shortcut, such as `sidebar`, `fold`, or `Alt+E`.
+Application shortcuts show your effective custom bindings, just like `/hotkeys`.
+Arrow keys and Page Up/Down browse results. Tab and Shift+Tab switch tabs.
+Keys is read-only: Enter does not insert text, run an action, or send the prompt.
+Escape closes it with the original draft and caret unchanged.
+The search stays separate from your draft. Keys never appears in mixed mention results.
+
 Base editor, input, and selector actions use `tui.editor.*`, `tui.input.*`, and `tui.select.*`; application actions use `app.*`. Definitions live in `packages/coding-agent/src/config/keybindings/tui-keybindings.ts` and `packages/coding-agent/src/config/keybindings/app-keybindings.ts`; the keymap that loads `keybindings.yml` and matches keys is `packages/coding-agent/src/config/keybindings/keybindings.ts`.
 
 The `tui.select.*` actions (`up`, `down`, `pageUp`, `pageDown`, `confirm`, `cancel`) drive every list: pickers, menus, settings pages, dialogs and the setup wizard. Editor and newline bindings work in text fields, including the prompt. `tui.editor.redo` applies only to the prompt with Vim mode off. `tui.input.submit` submits single-purpose inputs (renames, labels, form fields). Home/End, Space, Tab and ←/→ in lists, and Alt+Enter as a new line in fields, stay fixed. Key hints and button tooltips show the keys you bound.
