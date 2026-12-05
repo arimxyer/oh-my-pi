@@ -174,6 +174,7 @@ function messageView(
 	body: string,
 	result: ToolResult<WriteDetails> | undefined,
 	partial = false,
+	preview = true,
 ): ToolView {
 	const details = result?.details?.message;
 	const recipient = cleanText(details?.toLabel || details?.to || target || "…");
@@ -201,7 +202,7 @@ function messageView(
 	const label = toolHead(messageTitle("send", recipient, currentTheme()), ...meta);
 	return {
 		presentation: "message",
-		preview: { lines: 3 },
+		preview: preview ? { lines: 3 } : "none",
 		label,
 		tone: error ? "error" : undefined,
 		body: [
@@ -224,7 +225,7 @@ function messageView(
 				</list>
 			) : undefined,
 		],
-		term,
+		term: { ...term, ircPreview: preview },
 	};
 }
 
@@ -400,12 +401,18 @@ function cardView(
 	raw: string,
 	args: WriteArgs | undefined,
 	result: ToolResult<WriteDetails> | undefined,
-	partial = false,
+	state: ToolViewState,
 ): ToolView {
 	const content = typeof args?.content === "string" ? args.content : undefined;
 	switch (card.kind) {
 		case "message":
-			return messageView(card.target, content ?? "", result, partial);
+			return messageView(
+				card.target,
+				content ?? "",
+				result,
+				state.isPartial,
+				state.renderContext?.ircPreview !== false,
+			);
 		case "proc":
 			return procView(card.target, content, result);
 		case "cfg":
@@ -501,7 +508,7 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 			return { label: [{ s: "toolTitle", t: toolActivityLabel("write", args) }] };
 		}
 		const card = urlCard(raw);
-		if (card) return cardView(card, raw, args, undefined);
+		if (card) return cardView(card, raw, args, undefined, state);
 		const content = contentOf(args);
 		const figure = writeFigure(args, undefined, state);
 		return {
@@ -522,7 +529,7 @@ export const writePresenter: ToolPresenter<WriteArgs, WriteDetails> = {
 	result(result, state, args) {
 		const raw = rawPathOf(args);
 		const card = urlCard(raw, result.details);
-		if (card) return cardView(card, raw, args, result, state.isPartial);
+		if (card) return cardView(card, raw, args, result, state);
 		const content = contentOf(args);
 		const partial = state.isPartial;
 		const diagnostics = partial ? undefined : result.details?.diagnostics;

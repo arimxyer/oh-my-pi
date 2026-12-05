@@ -564,6 +564,7 @@
 - Grouped activity summaries show assigned action titles instead of file paths when available.
 - Expanded tool actions keep clickable headers visible while scrolling through their output.
 - Activity groups retain sent, received, and relayed IRC messages for inspection, including after transcript rebuilds.
+- Grouped activity hides collapsed IRC message bodies by default. Enable **Grouped IRC Previews** in Appearance > Display to show previews; expand a title or use Ctrl+O for full messages.
 
 ### Fixed
 

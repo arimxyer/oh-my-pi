@@ -324,6 +324,7 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 			const receipts = receiptRows(theme, child, expanded);
 			rows.push(...(expanded ? receipts.flatMap(row => wrap(row, cx.width)) : receipts));
 		} else if (message && child.kind === "md") {
+			if (!expanded && props.term?.ircPreview === false) continue;
 			const body = child.props();
 			rows.push(
 				...messageBodyRows(cx, "text" in body && typeof body.text === "string" ? body.text : "", expanded, spine),
