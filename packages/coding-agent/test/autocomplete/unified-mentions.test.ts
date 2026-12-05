@@ -31,13 +31,13 @@ import { GithubMentionPart } from "../../src/autocomplete/mentions/sources/forge
 import type { SlashCommand } from "../../src/autocomplete/autocomplete";
 import { createPromptActionAutocompleteProvider } from "../../src/autocomplete/prompt-actions";
 import * as ghCommon from "../../src/tools/gh-common";
-import { KeybindingsManager } from "../../src/config/keybindings/keybindings";
+import { getKeybindings, KeybindingsManager, setKeybindings } from "../../src/config/keybindings/keybindings";
 import type { MeshPeer } from "../../src/irc/mesh-protocol";
 import * as sessionIndex from "../../src/session/session-index";
 import * as sessionPaths from "../../src/session/session-paths";
 import * as githubCache from "../../src/tools/github-cache";
 import { Composer } from "../../src/ui/composer/composer";
-import { key, sendKey } from "../ui/composer/harness";
+import { key, sendKey, sendPaste } from "../ui/composer/harness";
 
 type Category = MentionItem["category"];
 
@@ -618,7 +618,9 @@ describe("mention scope bar in Composer", () => {
 				[ui.tab, "@", "files"], // Files has no token: the `@` itself is pinned to it.
 				[ui.tab, "@m:", "models"],
 				[ui.tab, "@chat:", "chat"], // A scope that lists nothing stays open.
+				[ui.tab, "@chat:", "keys"],
 				[ui.tab, "@", "files"],
+				[ui.shiftTab, "@", "keys"],
 				[ui.shiftTab, "@chat:", "chat"],
 				[ui.shiftTab, "@m:", "models"],
 			];
@@ -632,7 +634,115 @@ describe("mention scope bar in Composer", () => {
 			// From no scope, Shift+Tab enters the last.
 			ui.retype("@");
 			ui.shiftTab();
-			expect(ui.state()).toEqual({ text: "@chat:", scope: "chat" });
+			expect(ui.state()).toEqual({ text: "@", scope: "keys" });
+		});
+	});
+
+	it.each([false, true])("keeps Keys read-only and draft-safe (native: %p)", native => {
+		createRoot(() => {
+			setNativeRenderingForTest(native);
+			const ui = mentionComposer();
+			const submitted = vi.fn();
+			const appKey = vi.fn(() => false);
+			ui.composer.onSubmit = submitted;
+			ui.composer.addKeyHandler(appKey);
+			ui.composer.setText(" keep this  tail ");
+			ui.composer.setCursor(11);
+			ui.type("@");
+			ui.shiftTab();
+			const draft = ui.composer.richText();
+			const cursor = ui.composer.cursor();
+			ui.type("sidebar");
+			expect(ui.picker()).toMatchObject({ scope: "keys", query: "sidebar", completion: "" });
+			expect(ui.picker()?.items?.map(item => item.detail)).toContain("Toggle the project status sidebar");
+			expect(ui.composer.richText()).toEqual(draft);
+			expect(ui.composer.cursor()).toBe(cursor);
+			const calls = appKey.mock.calls.length;
+			sendKey(ui.composer.node, ui.composer.field, key("\x1be"));
+			ui.press("enter", "\r");
+			ui.composer.submit();
+			expect(appKey.mock.calls.length).toBe(calls);
+			expect(submitted).not.toHaveBeenCalled();
+			expect(ui.composer.text()).toBe(" keep this @ tail ");
+			ui.press("escape", "\x1b");
+			expect(ui.state()).toEqual({ text: " keep this @ tail ", scope: "closed" });
+			expect(ui.composer.cursor()).toBe(cursor);
+		});
+	});
+
+	it("searches effective custom shortcuts, aliases, and empty results while preserving the draft", () => {
+		const previous = getKeybindings();
+		setKeybindings(
+			KeybindingsManager.inMemory({
+				"app.sidebar.toggle": "ctrl+shift+y",
+				"app.tools.toggleLatest": "alt+j",
+				"app.live.toggle": [],
+			}),
+		);
+		try {
+			createRoot(() => {
+				const ui = mentionComposer();
+				ui.type("@");
+				ui.shiftTab();
+				ui.type("sidebar");
+				const items = ui.picker()?.items ?? [];
+				expect(items.find(item => item.detail === "Toggle the project status sidebar")?.label).toContain("Y");
+				ui.clear();
+				ui.type("Ctrl+Shift+Y");
+				expect(ui.picker()?.query).toBe("Ctrl+Shift+Y");
+				expect(ui.picker()?.items?.map(item => item.detail)).toContain("Toggle the project status sidebar");
+				ui.clear();
+				ui.type("Option+J");
+				expect(ui.picker()?.items?.some(item => String(item.detail).startsWith("Fold or unfold the newest"))).toBe(
+					true,
+				);
+				ui.clear();
+				sendPaste(ui.composer.node, ui.composer.field, "not-a-shortcut-zzq");
+				expect(ui.picker()).toMatchObject({ items: [], empty: "No matching keys", query: "not-a-shortcut-zzq" });
+				ui.press("enter", "\r");
+				expect(ui.state()).toEqual({ text: "@", scope: "keys" });
+				for (const width of [40, 120]) {
+					expect(ui.popup(width).join("\n")).toContain("No matching keys");
+					expect(ui.popup(width).join("\n")).toContain("Read-only");
+				}
+				ui.clear();
+				ui.type("live voice");
+				expect(ui.picker()?.items?.find(item => String(item.detail).includes("live voice"))?.label).toBe(
+					"Disabled",
+				);
+				ui.press("escape", "\x1b");
+				expect(ui.composer.text()).toBe("@");
+			});
+		} finally {
+			setKeybindings(previous);
+		}
+	});
+
+	it("navigates Keys and switches tabs without putting key rows in mixed mention results", () => {
+		createRoot(() => {
+			const ui = mentionComposer();
+			ui.type("@");
+			expect(ui.picker()?.items?.some(item => item.id.startsWith("key:"))).toBe(false);
+			ui.shiftTab();
+			const first = ui.picker()?.selected;
+			ui.press("down");
+			expect(ui.picker()?.selected).not.toBe(first);
+			ui.press("pageDown");
+			expect(ui.picker()?.selected).not.toBe(first);
+			ui.tab();
+			expect(ui.state()).toEqual({ text: "@", scope: "files" });
+			expect(ui.picker()?.items?.some(item => item.id.startsWith("key:"))).toBe(false);
+			ui.click("keys");
+			ui.type("fold");
+			expect(ui.picker()?.items?.some(item => String(item.detail).includes("Fold or unfold"))).toBe(true);
+			const selected = ui.picker()?.items?.[0]?.id;
+			bubbleEvent([findPicker(ui.composer.node)!], { type: "select", key: "", item: selected! });
+			expect(ui.composer.text()).toBe("@");
+			ui.click("models");
+			expect(ui.state()).toEqual({ text: "@m:", scope: "models" });
+			ui.click("keys");
+			ui.press("escape", "\x1b");
+			expect(ui.composer.text()).toBe("@m:");
 		});
 	});
 
@@ -777,6 +887,7 @@ describe("mention scope bar in Composer", () => {
 				{ id: "files", label: "Files", icon: "file", count: 1 },
 				{ id: "models", label: "Models", icon: "cpu", count: 1 },
 				{ id: "chat", label: "Chat", icon: "message" },
+				{ id: "keys", label: "Keys", icon: "keyboard" },
 			]);
 			ui.type("i");
 			expect(bar()).toMatchObject({ scope: undefined, query: "i", placeholder: "Search" });

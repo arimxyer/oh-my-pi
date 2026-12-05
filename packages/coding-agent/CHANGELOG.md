@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added a read-only **Keys** tab to the `@` picker. Search shortcut descriptions and current bindings without changing or sending the draft.
+
 ## [19.4.5] - 2026-12-05
 
 ### Added
