@@ -1,5 +1,5 @@
 import type { Agent, AgentMessage } from "@oh-my-pi/pi-agent-core";
-import { isRecord, prompt } from "@oh-my-pi/pi-utils";
+import { isRecord, prompt, Snowflake } from "@oh-my-pi/pi-utils";
 import { type IrcMessage } from "../irc/irc-types";
 import parentIrcSteerTemplate from "../prompts/steering/parent-irc.md" with { type: "text" };
 import ircIncomingTemplate from "../prompts/system/irc-incoming.md" with { type: "text" };
@@ -54,6 +54,9 @@ export class IrcBridge {
 	#idleWakes: AgentMessage[] = [];
 	/** In-flight wake-turn relays owed to peers. */
 	readonly #pendingReplies = new Set<Promise<void>>();
+	/** Display-only observations already retained in the current session, independent of message bodies. */
+	#relaySessionId: string | undefined;
+	readonly #relayIds = new Set<string>();
 
 	constructor(host: IrcBridgeHost) {
 		this.#host = host;
@@ -289,6 +292,7 @@ export class IrcBridge {
 			details: {
 				id: msg.id,
 				from: msg.from,
+				to: msg.to,
 				...(msg.fromLabel ? { fromLabel: msg.fromLabel } : {}),
 				message: msg.body,
 				...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
@@ -335,9 +339,40 @@ export class IrcBridge {
 		return "woken";
 	}
 
-	/** Emits an IRC relay observation for rendering without persisting it. */
+	/** Retain an observation only in this session's display history, never in the agent's context. */
 	emitRelayObservation(record: CustomMessage): void {
-		void this.#host.emitSessionEvent({ type: "irc_message", message: record });
+		if (this.#host.isDisposed()) return;
+		const manager = this.#host.sessionManager;
+		const sessionId = manager.getSessionId();
+		if (this.#relaySessionId !== sessionId) {
+			this.#relaySessionId = sessionId;
+			this.#relayIds.clear();
+			for (const entry of manager.getBranch()) {
+				if (entry.type !== "custom_message" || !isRecord(entry.details) || typeof entry.details.id !== "string")
+					continue;
+				this.#relayIds.add(`${entry.customType}:${entry.details.id}`);
+			}
+		}
+		const details = isRecord(record.details) ? record.details : {};
+		const id = typeof details.id === "string" ? details.id : Snowflake.next();
+		const key = `${record.customType}:${id}`;
+		if (this.#relayIds.has(key)) return;
+		const retained: CustomMessage = {
+			...record,
+			details: { ...details, id },
+			excludeFromContext: true,
+		};
+		manager.appendCustomMessageEntry(
+			retained.customType,
+			retained.content,
+			retained.display,
+			retained.details,
+			retained.attribution,
+			retained.timestamp,
+			true,
+		);
+		this.#relayIds.add(key);
+		void this.#host.emitSessionEvent({ type: "irc_message", message: retained });
 	}
 
 	/** Persists queued IRC records that missed their step-boundary injection, idle wakes included. */

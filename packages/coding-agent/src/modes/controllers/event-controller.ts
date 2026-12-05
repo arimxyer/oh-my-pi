@@ -54,6 +54,7 @@ import { SpeechEnhancer } from "../../tts/speech-enhancer";
 import { vocalizer } from "../../tts/vocalizer";
 import type { TranscriptBlock } from "../../ui/shell";
 import { toolEditMode } from "../../ui/tools/edit";
+import { isIrcMessageType } from "../../ui/transcript/messages/async-cards";
 import { PREVIEW_LIMITS, previewLine, TRUNCATE_LENGTHS } from "../../utils/render-utils";
 import { type RunFlowStatus, setRunStatus } from "../../utils/run-status";
 import { reportProgramResume } from "../../utils/program-resume";
@@ -92,7 +93,7 @@ const MAX_LIVE_IRC_CARDS = 4;
 
 /** IRC ids survive persistence even when an entry's timestamp is assigned later. */
 function customMessageSignature(message: Extract<AgentMessage, { role: "custom" | "hookMessage" }>): string {
-	const id = message.customType === "irc:incoming" && isRecord(message.details) ? message.details.id : undefined;
+	const id = isIrcMessageType(message.customType) && isRecord(message.details) ? message.details.id : undefined;
 	return `${message.role}:${message.customType}:${typeof id === "string" ? `id:${id}` : message.timestamp}`;
 }
 
@@ -1649,7 +1650,7 @@ export class EventController {
 		// A replay can replace objects and clear the controller's anchors. Match the
 		// retained record too, so its later live notification never paints twice.
 		return (
-			message.customType === "irc:incoming" &&
+			isIrcMessageType(message.customType) &&
 			this.ctx.shell.transcript.blocks().some(block => {
 				const entry = this.ctx.transcriptEntry(block);
 				return (
@@ -1665,26 +1666,15 @@ export class EventController {
 		if (!event.message.display) return;
 		// The later canonical message_start or the startup replay owns arrivals
 		// before initial rendering, rather than preserving a second live copy.
-		if (
-			event.message.customType === "irc:incoming" &&
-			!this.ctx.initialChatRendered &&
-			!this.ctx.viewSession.isStreaming
-		)
-			return;
+		if (!this.ctx.initialChatRendered && !this.ctx.viewSession.isStreaming) return;
 		if (this.#customMessageRendered(event.message)) return;
 		const signature = customMessageSignature(event.message);
 		this.#resetReadGroup();
-		const preview = event.message.customType === "irc:incoming" ? signal(true) : undefined;
-		const blocks = this.ctx.addMessageToChat(event.message, preview ? { activityPreview: preview } : undefined);
+		const preview = signal(true);
+		const blocks = this.ctx.addMessageToChat(event.message, { activityPreview: preview });
 		if (blocks.length === 0) return;
-		if (preview) for (const block of blocks) this.ctx.noteActivity(block);
-		this.#liveIrcCards.set(signature, () => {
-			if (preview) preview.set(false);
-			else {
-				const transcript = this.ctx.shell.transcript;
-				for (const block of blocks) if (!transcript.retired(block)) transcript.remove(block);
-			}
-		});
+		for (const block of blocks) this.ctx.noteActivity(block);
+		this.#liveIrcCards.set(signature, () => preview.set(false));
 		const timer = setTimeout(() => {
 			this.#ircExpiryTimers.delete(signature);
 			this.#retireIrcCard(signature);
@@ -1694,7 +1684,7 @@ export class EventController {
 		this.#enforceIrcCardCap(signature);
 	}
 
-	/** Expiry/eviction ends a preview, never the incoming record's activity membership. */
+	/** Expiry/eviction ends a preview, never the record's activity membership. */
 	#retireIrcCard(signature: string): void {
 		const retire = this.#liveIrcCards.get(signature);
 		this.#liveIrcCards.delete(signature);

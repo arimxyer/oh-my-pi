@@ -18,7 +18,7 @@
  *   placeholders out.
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
-import { anchoredRise } from "@oh-my-pi/pi-tui/driver/images/anchor";
+import { anchoredRise, holdsImage } from "@oh-my-pi/pi-tui/driver/images/anchor";
 import { coveredCells, hasGraphics } from "@oh-my-pi/pi-tui/driver/output/ansi";
 import { type Block, defineRolePainter, EMPTY_BLOCK, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { defineRoleWidget } from "@oh-my-pi/pi-tui/term/widgets";
@@ -33,7 +33,7 @@ import { tint, tintRow } from "./default";
 import { imageLink, resultPictures } from "./file-common";
 import { bodySpans, paintPresenterRows } from "../figures/presented";
 import { type HubRecentLine, recentActivityRow } from "../pickers/agent-hub";
-import { lookFor, type ToolProps, toolProps } from "./look";
+import { isExpanded, lookFor, type ToolProps, toolProps } from "./look";
 
 /** `cx` with some fields replaced (its getters keep reading the paint environment). */
 function withContext(
@@ -233,15 +233,34 @@ function paintToolBlock(node: UiNode, cx: PaintContext): Block {
 	const props = toolProps(node);
 	if (props.term?.compact) return paintCompact(node, cx);
 	if (cx.height !== undefined) return paintAllocated(node, cx, cx.height);
-	const block = paintLook(node, cx);
+	const own = paintLook(node, cx);
 	// A view may override its look's margins (`term.margin`).
-	if (!(props.term?.margin ?? lookFor(node).margin) || block.rows.length === 0) return block;
-	return {
-		...block,
-		rows: ["", ...block.rows, ""],
-		...(block.hits ? { hits: block.hits.map(hit => ({ ...hit, row: hit.row + 1 })) } : {}),
-		...(block.cursor ? { cursor: { row: block.cursor.row + 1, col: block.cursor.col } } : {}),
+	const block =
+		(props.term?.margin ?? lookFor(node).margin) && own.rows.length > 0
+			? {
+					...own,
+					rows: ["", ...own.rows, ""],
+					...(own.hits ? { hits: own.hits.map(hit => ({ ...hit, row: hit.row + 1 })) } : {}),
+					...(own.cursor ? { cursor: { row: own.cursor.row + 1, col: own.cursor.col } } : {}),
+				}
+			: own;
+	if (!props.collapsible || !isExpanded(props)) return block;
+	const row = block.rows.findIndex(text => Bun.stripANSI(text).trim() !== "");
+	if (row < 0) return block;
+	let end = block.rows.length;
+	while (end > row + 1 && !holdsImage(block.rows[end - 1]!) && Bun.stripANSI(block.rows[end - 1]!).trim() === "")
+		end--;
+	if (row + 1 >= end) return block;
+	const fold: Hit = {
+		row,
+		col: 0,
+		width: cx.width,
+		height: 1,
+		node,
+		toggle: true,
+		sticky: end - row,
 	};
+	return { ...block, hits: block.hits ? [fold, ...block.hits] : [fold] };
 }
 
 /**

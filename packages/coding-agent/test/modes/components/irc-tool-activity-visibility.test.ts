@@ -227,11 +227,18 @@ describe("IRC tool activity visibility", () => {
 		// A live tool holds following records above terminal scrollback.
 		const running = ctx.presentToolCall({ id: "running", name: "bash", args: {}, tool: undefined, cwd: "/" });
 		ctx.noteActivity(running.block);
-		const incoming = Array.from({ length: 6 }, (_, index): CustomMessage => ({
-			...messages[0]!,
+		const incoming = Array.from({ length: 8 }, (_, index): CustomMessage => ({
+			...messages[index % messages.length]!,
 			timestamp: 100,
 			content: `RETAINED_BODY_${index}`,
-			details: { id: `message-${index}`, from: `Scout${index}`, message: `RETAINED_BODY_${index}` },
+			details: {
+				...(messages[index % messages.length]!.details as Record<string, unknown>),
+				id: `message-${index}`,
+				from: `Scout${index}`,
+				to: index % messages.length === 1 || index % messages.length === 3 ? `Scout${index}` : "Reviewer",
+				message: `RETAINED_BODY_${index}`,
+				body: `RETAINED_BODY_${index}`,
+			},
 		}));
 		const render = () => renderTranscript(ctx).join("\n");
 		try {
@@ -239,28 +246,35 @@ describe("IRC tool activity visibility", () => {
 				await controller.handleEvent({ type: "irc_message", message });
 				await controller.handleEvent({ type: "message_start", message: { ...message, timestamp: 101 } });
 			}
-			expect(render()).toContain("receive ×6");
-			for (let index = 0; index < 6; index++) expect(render().split(`Scout${index}`).length - 1).toBe(1);
-			for (let index = 0; index < 6; index++) {
-				expect(render().split(`RETAINED_BODY_${index}`).length - 1).toBe(index < 2 ? 0 : 1);
+			expect(render()).toContain("receive ×4");
+			expect(render()).toContain("send ×4");
+			for (let index = 0; index < 8; index++) expect(render().split(`Scout${index}`).length - 1).toBe(1);
+			for (let index = 0; index < 8; index++) {
+				expect(render().split(`RETAINED_BODY_${index}`).length - 1).toBe(index < 4 ? 0 : 1);
 			}
 			vi.advanceTimersByTime(10_000);
 			expect(render()).not.toContain("RETAINED_BODY_");
-			expect(render()).toContain("receive ×6");
-			for (let index = 0; index < 6; index++) expect(render().split(`Scout${index}`).length - 1).toBe(1);
+			expect(render()).toContain("receive ×4");
+			expect(render()).toContain("send ×4");
+			for (let index = 0; index < 8; index++) expect(render().split(`Scout${index}`).length - 1).toBe(1);
 
 			const term = attachTerminal(ctx, { columns: 120, rows: 60, fullscreen: true });
 			try {
-				const row = term.screen().findIndex(line => line.includes("receive ×6"));
+				const row = term.screen().findIndex(line => line.includes("receive ×4"));
 				expect(row).toBeGreaterThanOrEqual(0);
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 				// Following opened the live list; fold it, then explicitly open its full history.
 				term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 				const opened = term.screen().join("\n");
-				expect(opened.split("receive").length - 1).toBe(7);
-				for (let index = 0; index < 6; index++) {
+				expect(opened.split("receive").length - 1).toBe(5);
+				expect(opened.split("send").length - 1).toBe(5);
+				for (let index = 0; index < 8; index++) {
 					expect(opened.split(`RETAINED_BODY_${index}`).length - 1).toBe(1);
 				}
+				for (let index = 1; index < 8; index++)
+					expect(opened.indexOf(`RETAINED_BODY_${index}`)).toBeGreaterThan(
+						opened.indexOf(`RETAINED_BODY_${index - 1}`),
+					);
 				expect(ctx.toggleNewestToolCard()).toBe(true);
 				expect(render()).not.toContain("RETAINED_BODY_");
 				expect(ctx.toggleNewestToolCard()).toBe(true);
@@ -273,7 +287,7 @@ describe("IRC tool activity visibility", () => {
 				toolActivity.set(mode);
 				expect(render()).not.toContain("RETAINED_BODY_");
 				ctx.toolOutputExpanded = true;
-				for (let index = 0; index < 6; index++) expect(render()).toContain(`RETAINED_BODY_${index}`);
+				for (let index = 0; index < 8; index++) expect(render()).toContain(`RETAINED_BODY_${index}`);
 				ctx.toolOutputExpanded = false;
 			}
 			toolActivity.set("hidden");
@@ -411,7 +425,8 @@ describe("IRC tool activity visibility", () => {
 		const controller = new EventController(ctx);
 		const message: CustomMessage = {
 			...messages[0]!,
-			details: { id: "stable-id", from: "Scout", message: "REBUILT_BODY" },
+			customType: "irc:relay",
+			details: { id: "stable-id", from: "Scout", to: "Reviewer", body: "REBUILT_BODY" },
 		};
 		try {
 			await controller.handleEvent({ type: "irc_message", message });
@@ -425,7 +440,7 @@ describe("IRC tool activity visibility", () => {
 			}
 			const next: CustomMessage = {
 				...message,
-				details: { id: "next-id", from: "Builder", message: "NEW_LIVE_BODY" },
+				details: { id: "next-id", from: "Builder", to: "Reviewer", body: "NEW_LIVE_BODY" },
 			};
 			await controller.handleEvent({ type: "irc_message", message: next });
 			let text = renderTranscript(ctx).join("\n");

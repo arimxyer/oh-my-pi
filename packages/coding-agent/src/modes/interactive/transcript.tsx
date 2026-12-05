@@ -38,6 +38,7 @@ import type {
 	TranscriptPresentation,
 	TranscriptPresenter as PresenterFn,
 } from "../../extensibility/extensions/render-types";
+import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
 import { buildWireReferenceResolver, type WireReferenceResolver } from "../../atoms";
 import { type AgentViewSession, isLocalAgentSession } from "../../session/agent-session-handle";
 import type { BashExecutionMessage, PythonExecutionMessage } from "../../session/transcript/messages";
@@ -56,14 +57,13 @@ import "../../ui/styles/messages";
 import "../../ui/styles/tools";
 import "../../ui/styles/transcript/exec-run";
 import "../../ui/styles/transcript/read-group";
-import { plainText as flatText } from "../../ui/styles/panels/common";
-import { shortenPath } from "../../utils/render-utils";
 import { defaultPresenter } from "../../ui/tools/default";
 import { toolEditMode } from "../../ui/tools/edit";
 import { legacyPresenter, type LegacyToolRenderer } from "../../ui/tools/legacy";
 import { toolPresenter } from "../../ui/tools/registry";
 import type { ToolCommandMounted } from "../../ui/tools/tool-command";
 import type { UsageRowProps } from "../../ui/overlays/panels/usage-row";
+import { activitySummary } from "../../ui/overlays/pickers/agent-hub-model";
 import type { BlockOptions, Shell, TranscriptBlock, ViewList } from "../../ui/shell";
 import { holdSettle, mountNode } from "../../ui/shell";
 import { type ExecRun, ExecRunBlock } from "../../ui/transcript/exec-run";
@@ -96,6 +96,7 @@ import type {
 	ToolCallSpec,
 	TranscriptEntry,
 } from "../types";
+import { toolCallSummary } from "../view-model/overlays/agent-activity";
 import { ToolRuns } from "./tool-runs";
 
 /** The view's display flags, as signals every block reads. */
@@ -595,6 +596,7 @@ export class TranscriptPresenter {
 				latest: () => undefined,
 				completions: face.completions,
 				messages: face.messages,
+				messageLabel: face.messageLabel,
 				preview: face.preview,
 			});
 		}
@@ -796,22 +798,8 @@ export class TranscriptPresenter {
 			running: () => call.facts.running(),
 			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
 			failedJobs: () => call.activity().failedJobs ?? 0,
-			latest: () => {
-				const view = call.view();
-				const title =
-					call.name === "read" || call.name === "write" || call.name === "edit"
-						? toolActivityLabel(call.name, call.facts.args())
-						: flatText(view?.head?.title ?? view?.label ?? call.label);
-				const head = view?.head;
-				const target =
-					flatText(head?.target) ||
-					head?.command ||
-					(call.name === "read" || call.name === "write" || call.name === "edit"
-						? call.activity().detail
-						: undefined);
-				const shown = target && head?.targetKind === "path" ? shortenPath(target) : target;
-				return [title, shown].filter(Boolean).join(" ") || undefined;
-			},
+			latest: () =>
+				sanitizeDisplaySingleLine(activitySummary(toolCallSummary(call.name, call.facts.args()))) || undefined,
 		});
 		const settleIfFinal = (result: ToolCallResult, partial: boolean): void => {
 			if (partial) return;
@@ -989,8 +977,10 @@ export class TranscriptPresenter {
 			latest: () => {
 				const entries = group.entries();
 				const entry = entries.findLast(entry => entry.status === "pending") ?? entries.at(-1);
-				return entry?.path
-					? `${toolActivityLabel("read", entry.args ?? { path: entry.path })} ${shortenPath(entry.path)}`
+				return entry
+					? sanitizeDisplaySingleLine(
+							activitySummary(toolCallSummary("read", entry.args ?? { path: entry.path })),
+						) || undefined
 					: undefined;
 			},
 		});

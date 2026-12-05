@@ -510,8 +510,8 @@ export class IrcBus implements IrcBusApi {
 	}
 
 	/**
-	 * Surface agent↔agent traffic as a display-only card on the main session
-	 * UI. Skipped when the main agent is either endpoint: as recipient its
+	 * Surface agent↔agent traffic as a display-only record in the main session.
+	 * Skipped when the main agent is either endpoint: as recipient its
 	 * own `deliverIrcMessage` already shows the message, and as sender the
 	 * irc send tool call already rendered the outbound body — relaying it
 	 * again would duplicate it in the transcript.
@@ -526,10 +526,12 @@ export class IrcBus implements IrcBusApi {
 			content: `[IRC \`${message.from}\` → \`${message.to}\`]\n\n${message.body}`,
 			display: true,
 			details: {
+				id: message.id,
 				from: message.from,
 				...(message.fromLabel ? { fromLabel: message.fromLabel } : {}),
 				to: message.to,
 				body: message.body,
+				...(message.replyTo ? { replyTo: message.replyTo } : {}),
 			},
 			attribution: "agent",
 			timestamp: message.ts,
