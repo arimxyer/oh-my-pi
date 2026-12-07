@@ -104,12 +104,13 @@ export function Sidebar(props: SidebarProps): JSXNode {
 	const line = (
 		spans: readonly TspSpan[],
 		action?: string,
-		look?: { title?: string; accent?: string; lead?: number; hang?: readonly TspSpan[] },
+		look?: { title?: string; accent?: string; lead?: number; hang?: readonly TspSpan[]; singleLine?: boolean },
 	): JSXNode => (
 		<text
 			role="omp.sidebar.line"
 			spans={spans}
-			wrap="word"
+			wrap={look?.singleLine ? "none" : "word"}
+			truncate={look?.singleLine ? "end" : undefined}
 			actions={action ? { click: action } : undefined}
 			title={look?.title}
 			term={
@@ -475,11 +476,12 @@ export function Sidebar(props: SidebarProps): JSXNode {
 									return line(
 										[
 											...(actionKey("app.agents.hub")
-												? actionHintSpans("app.agents.hub", "open agent hub")
-												: [{ t: "Open agent hub", s: "muted" }]),
+												? actionHintSpans("app.agents.hub", "hub")
+												: [{ t: "Agent hub", s: "muted" }]),
 											...earlier,
 										],
 										"agents",
+										{ singleLine: true },
 									);
 								}}
 							</col>
@@ -596,7 +598,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 										)}
 									{model.servicesError() &&
 										line([{ t: `Services unavailable: ${sidebarText(model.servicesError()!)}`, s: "muted" }])}
-									{line([{ t: "View details ", s: "muted" }, ...keyHintSpans("v", "open")], "jobs")}
+									{line(keyHintSpans("v", "details"), "jobs", { singleLine: true })}
 								</col>
 							);
 						},
@@ -639,10 +641,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 											{ t: "No saved drafts. ", s: "muted" },
 											...actionHintSpans("app.message.stash", "save input"),
 										])}
-									{line(
-										[{ t: "View all ", s: "muted" }, ...keyHintSpans("v", "open")],
-										`stash:${current.sessionId}/`,
-									)}
+									{line(keyHintSpans("v", "view all"), `stash:${current.sessionId}/`, { singleLine: true })}
 								</col>
 							);
 						},
@@ -680,8 +679,9 @@ export function Sidebar(props: SidebarProps): JSXNode {
 												},
 											),
 										)}
-									{line([{ t: "View details ", s: "muted" }, ...keyHintSpans("v", "open")], "ports", {
+									{line(keyHintSpans("v", "details"), "ports", {
 										title: "Project TCP listeners and scan limits. Read-only; never sends.",
+										singleLine: true,
 									})}
 								</col>
 							);
