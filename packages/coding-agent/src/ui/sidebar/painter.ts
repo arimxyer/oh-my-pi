@@ -135,7 +135,7 @@ defineRolePainter("row", "omp.sidebar.controls", (node, cx): Block => {
  * `term.hang` spans (a tree's continuing rails) start each wrapped row in place of blank cells.
  */
 defineRolePainter("text", "omp.sidebar.line", (node, cx): Block => {
-	const props = node.props() as { spans?: readonly TspSpan[]; actions?: { click?: string } };
+	const props = node.props() as { spans?: readonly TspSpan[]; wrap?: string; actions?: { click?: string } };
 	const spans = props.spans ?? [];
 	const term = termOf<{ lead?: number; hang?: readonly TspSpan[]; accent?: string }>(node);
 	const accent = sessionAccentHex(cx.theme, term.accent);
@@ -155,9 +155,11 @@ defineRolePainter("text", "omp.sidebar.line", (node, cx): Block => {
 	const indent = Math.max(visibleWidth(lead), hang ? visibleWidth(hang) : 0);
 	// An indent wider than half the column would starve its text; then everything wraps flush instead.
 	const rows =
-		(lead || hang) && indent * 2 <= cx.width
-			? wrapBeside(lead, styled(spans.slice(leadSpans)), cx.width, hang)
-			: wrap(styled(spans), cx.width);
+		props.wrap === "none"
+			? [truncate(styled(spans), cx.width)]
+			: (lead || hang) && indent * 2 <= cx.width
+				? wrapBeside(lead, styled(spans.slice(leadSpans)), cx.width, hang)
+				: wrap(styled(spans), cx.width);
 	return {
 		rows,
 		...(props.actions?.click && rows.length > 0
