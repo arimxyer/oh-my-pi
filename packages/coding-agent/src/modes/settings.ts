@@ -1115,6 +1115,18 @@ export const cfgDisplayIrcPreview = register({
 	},
 });
 
+export const cfgDisplaySentMessageTimestamps = register({
+	id: "display.sentMessageTimestamps",
+	type: "boolean",
+	default: true,
+	ui: {
+		tab: "appearance",
+		group: "Display",
+		label: "Sent Message Timestamps",
+		description: "Show the local date and time on sent messages, including restored sessions",
+	},
+});
+
 export const cfgDisplayUsageEnabled = register({
 	id: "display.usage.enabled",
 	type: "boolean",
