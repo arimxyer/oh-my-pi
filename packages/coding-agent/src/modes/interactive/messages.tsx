@@ -99,6 +99,8 @@ export interface MessageFaceEnv {
 	readonly actions: Accessor<boolean>;
 	/** The terminal's clock (`hour12`) prompt times follow; the locale default when undefined. */
 	readonly hour12: Accessor<boolean | undefined>;
+	/** Whether sent message dates and times show; shown when absent. */
+	readonly showTimestamps?: Accessor<boolean>;
 	/** Mark prompts as shell prompt zones (OSC 133). */
 	readonly promptZones: Accessor<boolean>;
 	/** The enabled magic keywords a sent prompt glows. */
@@ -404,6 +406,7 @@ function promptFace(
 					liveSteered,
 					timestamp: message.timestamp,
 					hour12: env.hour12,
+					showTimestamps: env.showTimestamps,
 					reaction,
 					actions: env.actions,
 					promptZones: env.promptZones,

@@ -8,10 +8,11 @@
  * rules around the header and the footer, the transcript scrolled between
  * them (j/k, g/G, PgUp/PgDn, the wheel) and following its end.
  */
-import { For, type JSXNode, untrack } from "@oh-my-pi/pi-tui";
+import { type Accessor, For, type JSXNode, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
 import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
+import { cfgDisplaySentMessageTimestamps } from "../../../modes/settings";
 import { sanitizeErrorLine } from "../../../modes/view-model/chrome/error-block";
 import { usageItems } from "../../../modes/settings";
 import { formatContextUsage } from "../../status/format";
@@ -38,7 +39,11 @@ export const STATUS_TONE: Readonly<Record<ViewerAgentStatus, TspTone>> = {
 	aborted: "error",
 };
 
-function Block(props: { readonly model: AgentTranscriptViewerModel; readonly block: ViewerBlock }): JSXNode {
+function Block(props: {
+	readonly model: AgentTranscriptViewerModel;
+	readonly block: ViewerBlock;
+	readonly showTimestamps: Accessor<boolean>;
+}): JSXNode {
 	const { model, block } = props;
 	// The session's transcript controls: shown (and run) as on the session's own blocks.
 	const actions = model.deps.actions;
@@ -54,6 +59,7 @@ function Block(props: { readonly model: AgentTranscriptViewerModel; readonly blo
 						liveSteered: block.liveSteered,
 						timestamp: block.timestamp,
 						hour12: model.deps.hour12,
+						showTimestamps: props.showTimestamps,
 						actions: actions !== undefined,
 						onAction: act => actions?.prompt(act, block),
 					}}
@@ -127,10 +133,15 @@ function Stats(props: { readonly model: AgentTranscriptViewerModel }): JSXNode {
 export function AgentTranscriptViewer(props: { readonly model: AgentTranscriptViewerModel }): JSXNode {
 	const { model } = props;
 	const id = model.deps.agentId;
+	const settings = model.deps.settings;
+	const showTimestamps = signal(settings ? cfgDisplaySentMessageTimestamps.get(settings) : true);
+	if (settings) onCleanup(cfgDisplaySentMessageTimestamps.listen(settings, showTimestamps.set));
 	const transcript = (
 		<col key="transcript" grow={1}>
 			<TranscriptBlocks>
-				<For each={model.blocks}>{block => <Block model={model} block={block} />}</For>
+				<For each={model.blocks}>
+					{block => <Block model={model} block={block} showTimestamps={showTimestamps} />}
+				</For>
 			</TranscriptBlocks>
 		</col>
 	);
