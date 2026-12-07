@@ -636,12 +636,16 @@ export function Sidebar(props: SidebarProps): JSXNode {
 											},
 										);
 									})}
-									{!current.total &&
-										line([
-											{ t: "No saved drafts. ", s: "muted" },
+									{!current.total && line([{ t: "No saved drafts.", s: "muted" }])}
+									{line(
+										[
+											...keyHintSpans("v", "view all"),
+											{ t: currentTheme().symbols.symbol("sep.dot"), s: "dim" },
 											...actionHintSpans("app.message.stash", "save input"),
-										])}
-									{line(keyHintSpans("v", "view all"), `stash:${current.sessionId}/`, { singleLine: true })}
+										],
+										`stash:${current.sessionId}/`,
+										{ singleLine: true },
+									)}
 								</col>
 							);
 						},
