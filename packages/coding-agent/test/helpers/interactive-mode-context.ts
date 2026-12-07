@@ -56,6 +56,7 @@ import { TranscriptPresenter } from "../../src/modes/interactive/transcript";
 import { OAuthManualInputManager } from "@oh-my-pi/pi-coding-agent/modes/oauth-manual-input";
 import {
 	cfgDisplayRequestStatusDelaySeconds,
+	cfgDisplaySentMessageTimestamps,
 	cfgTerminalShowImages,
 	type ToolActivityMode,
 	usageItems,
@@ -554,6 +555,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 				skillPath: () => undefined,
 				actions: () => false,
 				hour12: () => undefined,
+				showTimestamps: () => cfgDisplaySentMessageTimestamps.get(contextSettings),
 				promptZones: () => false,
 				magicKeywords: () => [],
 				onUserAction: () => {},

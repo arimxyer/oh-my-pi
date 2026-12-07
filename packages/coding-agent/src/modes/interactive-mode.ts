@@ -350,6 +350,7 @@ import {
 	cfgDisplayPinnedAgents,
 	cfgDisplayRequestStatusDelaySeconds,
 	cfgDisplayShellVisualization,
+	cfgDisplaySentMessageTimestamps,
 	cfgDisplayStepSummaries,
 	cfgDisplayUsageEnabled,
 	cfgDisplayUsageItems,
@@ -612,6 +613,7 @@ const cfgLiveUiSettings = combine({
 	"display.usage.enabled": cfgDisplayUsageEnabled,
 	"display.usage.items": cfgDisplayUsageItems,
 	"display.requestStatusDelaySeconds": cfgDisplayRequestStatusDelaySeconds,
+	"display.sentMessageTimestamps": cfgDisplaySentMessageTimestamps,
 	"tui.colorfulMarkdown": cfgTuiColorfulMarkdown,
 	"tui.showLinkUrl": cfgTuiShowLinkUrl,
 	"tui.renderMermaid": cfgTuiRenderMermaid,
@@ -848,6 +850,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	readonly statusLine: SessionStatusLine;
 	readonly #presenter: TranscriptPresenter;
 	readonly #messageEnv: MessageFaceEnv;
+	readonly #sentMessageTimestamps = signal(true);
 	readonly #working: WorkingRows;
 	/** The view's display flags as signals the blocks read. */
 	readonly #display: DisplayFlags = {
@@ -1927,6 +1930,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			skillPath: name => this.skillCommands.get(`skill:${name}`)?.filePath,
 			actions: () => true,
 			hour12: this.shell.hour12,
+			showTimestamps: this.#sentMessageTimestamps,
 			promptZones: promptZonesEnabled,
 			magicKeywords: () => enabledMagicKeywords(this.settings),
 			onUserAction: (act, prompt) => this.#onPromptAction(act, prompt),
@@ -2022,6 +2026,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#display.toolActivity.set(cfgDisplayToolActivity.get(settings));
 		this.#display.followActiveActivity.set(cfgDisplayFollowActiveActivity.get(settings));
 		this.#display.ircPreview.set(cfgDisplayIrcPreview.get(settings));
+		this.#sentMessageTimestamps.set(cfgDisplaySentMessageTimestamps.get(settings));
 		this.#display.proseOnlyThinking.set(cfgProseOnlyThinking.get(settings));
 		this.#display.expandThinkingBlocks.set(cfgExpandThinkingBlocks.get(settings));
 		this.#syncTranscriptDisplaySettings();
@@ -4037,6 +4042,10 @@ export class InteractiveMode implements InteractiveModeContext {
 		}
 		if (any("display.ircPreview")) {
 			this.#display.ircPreview.set(cfgDisplayIrcPreview.get(this.settings));
+			resetDisplay = true;
+		}
+		if (any("display.sentMessageTimestamps")) {
+			this.#sentMessageTimestamps.set(cfgDisplaySentMessageTimestamps.get(this.settings));
 			resetDisplay = true;
 		}
 		if (

@@ -12,6 +12,7 @@ import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-ag
 import { cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
 import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
 import { type AgentKind, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import { cfgDisplaySentMessageTimestamps } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -96,6 +97,40 @@ it("types into the draft of an agent that takes messages; Esc clears the draft b
 	term.press("escape");
 	expect(model.draft.text).toBe("");
 	expect(onClose).not.toHaveBeenCalled();
+});
+
+it("keeps replayed sent message times stored while their visibility changes live", async () => {
+	const timestamp = new Date(2024, 11, 6, 17, 31).getTime();
+	const label = new Date(timestamp).toLocaleString([], {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+	const sessionFile = tempDir.join("timestamp-session.jsonl");
+	const saved = `${JSON.stringify({
+		type: "message",
+		id: "sent",
+		parentId: null,
+		timestamp: new Date(timestamp).toISOString(),
+		message: { role: "user", content: "stored prompt with hidden time", timestamp },
+	})}\n`;
+	await Bun.write(sessionFile, saved);
+	cfgDisplaySentMessageTimestamps.set(settings, false);
+	const { model } = viewerModel("sub", 24, sessionFile);
+	const viewer = mountLayer(() => AgentTranscriptViewer({ model }), { columns: 80, rows: 24 });
+	teardown.push(() => viewer.dispose());
+	expect(viewer.text()).toContain("stored prompt with hidden time");
+	expect(viewer.text()).not.toContain(label);
+	cfgDisplaySentMessageTimestamps.set(settings, true);
+	await Promise.resolve();
+	expect(viewer.text()).toContain(label);
+	cfgDisplaySentMessageTimestamps.set(settings, false);
+	await Promise.resolve();
+	expect(viewer.text()).not.toContain(label);
+	expect(viewer.text()).toContain("stored prompt with hidden time");
+	expect(await Bun.file(sessionFile).text()).toBe(saved);
 });
 
 it("names each reply's edit target in the mode its model selects", async () => {
