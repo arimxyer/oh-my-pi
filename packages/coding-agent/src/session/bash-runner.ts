@@ -166,9 +166,11 @@ export class BashRunner {
 						// pattern) would otherwise poison that cache for every later command.
 						const shellEnv =
 							options?.useUserShell === true && !abortController.signal.aborted
-								? extensionRunner
-										?.getRegisteredTool("bash")
-										?.definition.shellEnv?.({ command, cwd, env: { ...this.#host.settings.getShellConfig().env } })
+								? extensionRunner?.getRegisteredTool("bash")?.definition.shellEnv?.({
+										command,
+										cwd,
+										env: { ...this.#host.settings.getShellConfig().env },
+									})
 								: undefined;
 						const streams = this.#host.asyncJobManager() ? new PipeStreams() : undefined;
 						result = await executeBashCommand(command, {

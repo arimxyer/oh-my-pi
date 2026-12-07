@@ -185,6 +185,7 @@ describe("AgentSession bash session ownership", () => {
 		const oldSessionFile = session.sessionFile!;
 		const completion = Promise.withResolvers<typeof bashResult>();
 		vi.spyOn(bashExecutor, "executeBash").mockImplementation((_command, options) => {
+			options?.onStart?.(() => []);
 			options?.signal?.addEventListener("abort", () => completion.resolve({ ...bashResult, cancelled: true }), {
 				once: true,
 			});
@@ -226,6 +227,7 @@ describe("AgentSession bash session ownership", () => {
 			});
 			const completion = Promise.withResolvers<typeof bashResult>();
 			vi.spyOn(bashExecutor, "executeBash").mockImplementation((_command, options) => {
+				options?.onStart?.(() => []);
 				options?.signal?.addEventListener("abort", () => completion.resolve({ ...bashResult, cancelled: true }), {
 					once: true,
 				});
