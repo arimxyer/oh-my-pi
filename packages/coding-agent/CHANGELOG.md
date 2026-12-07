@@ -384,7 +384,7 @@
 
 - Shortened the sidebar’s Subagents, Jobs, Stash, and Ports hints to key-first actions matching its footer. Stash keeps View all and Save input on one helper line.
 - Cost amounts now use a literal `$` in the sidebar and status line, including subscription usage.
-- Sent user messages now show their local date and time in terminal transcripts, including restored sessions, using the configured 12- or 24-hour clock.
+- Sent user messages now show their local date and time in terminal transcripts, including restored sessions, using the configured 12- or 24-hour clock. Toggle **Sent Message Timestamps** in Settings → Appearance → Display (`display.sentMessageTimestamps`, on by default); changes apply immediately without removing stored timestamps.
 
 ## [19.4.8] - 2026-12-07
 

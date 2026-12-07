@@ -54,7 +54,11 @@ import type { MCPServerConnection } from "@oh-my-pi/pi-coding-agent/mcp/types";
 import { AppFrame } from "../../src/modes/interactive/frame";
 import { TranscriptPresenter } from "../../src/modes/interactive/transcript";
 import { OAuthManualInputManager } from "@oh-my-pi/pi-coding-agent/modes/oauth-manual-input";
-import { cfgTerminalShowImages, type ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import {
+	cfgDisplaySentMessageTimestamps,
+	cfgTerminalShowImages,
+	type ToolActivityMode,
+} from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type {
 	InteractiveModeContext,
 	PresentOptions,
@@ -544,6 +548,7 @@ export function createInteractiveModeContext(overrides: ContextOverrides = {}): 
 				skillPath: () => undefined,
 				actions: () => false,
 				hour12: () => undefined,
+				showTimestamps: () => cfgDisplaySentMessageTimestamps.get(contextSettings),
 				promptZones: () => false,
 				magicKeywords: () => [],
 				onUserAction: () => {},

@@ -1,6 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 import { expect, test } from "bun:test";
-import { signal } from "@oh-my-pi/pi-tui";
+import { signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { replaysPromptMarks } from "@oh-my-pi/pi-tui/driver/caps/identity";
 import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
 import { createSurface, settle } from "@oh-my-pi/pi-tui/surface";
@@ -267,6 +267,41 @@ test("a sent prompt shows its stored local date and configured clock beside its 
 		expect(Bun.stripANSI(rows[1]!)).toContain("stored prompt");
 		expect(historyMark?.row).toBe(1);
 		expect(rows[historyMark!.row]).toContain("stored prompt");
+	}
+});
+
+test("toggling sent times updates a painted prompt without changing its time, markers, content or actions", () => {
+	const showTimestamps = signal(true);
+	const model = {
+		richText: ["stored prompt"],
+		timestamp: SENT_AT,
+		showTimestamps,
+		liveSteered: true,
+		reaction: "👍",
+		actions: true,
+	};
+	const surface = createSurface(() => ({ main: <UserMessage model={model} /> }));
+	const card = surface.main()[0]!;
+	const paint = () => paintNode(staticEnvironment(PLAIN_THEME), card, 80).rows.map(Bun.stripANSI);
+	const descendants = (node: UiNode): UiNode[] => [node, ...node.children().flatMap(descendants)];
+	try {
+		expect(paint()[0]).toContain(sentLabel());
+		showTimestamps.set(false);
+		expect(paint()[0]).toBe(" *".padEnd(77) + "👍 ");
+		expect(paint()[1]).toContain("stored prompt");
+		expect(card.props().actions).toMatchObject({ hold: expect.any(Array) });
+		const nodes = descendants(card);
+		expect(nodes.some(node => node.props().aria === "Copy message")).toBe(true);
+		expect(nodes.some(node => node.props().aria === "Edit & resend")).toBe(true);
+		expect(nodes.some(node => node.props().role === "omp.user.time")).toBe(false);
+		expect(model.timestamp).toBe(SENT_AT);
+		showTimestamps.set(true);
+		expect(paint()[0]).toContain(sentLabel());
+		const time = descendants(card).find(node => node.props().role === "omp.user.time")!;
+		expect(time.props().title).toBe(new Date(SENT_AT).toLocaleString([], { hour12: undefined }));
+		expect(model.timestamp).toBe(SENT_AT);
+	} finally {
+		surface.dispose();
 	}
 });
 

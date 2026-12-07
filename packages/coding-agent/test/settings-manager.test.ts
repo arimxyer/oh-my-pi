@@ -29,6 +29,7 @@ import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } f
 import {
 	cfgSymbolPreset,
 	cfgDisplayShowTokenUsage,
+	cfgDisplaySentMessageTimestamps,
 	cfgDisplayToolActivity,
 	cfgTuiScreen,
 	cfgTuiExitTranscript,
@@ -372,6 +373,20 @@ describe("Settings", () => {
 		return { finalPath, midPath };
 	};
 	const silenceWarnings = () => vi.spyOn(logger, "warn").mockImplementation(() => {});
+
+	it("persists sent-message timestamp visibility across reloads without changing the default", async () => {
+		const settings = await init();
+		expect(cfgDisplaySentMessageTimestamps.get(settings)).toBe(true);
+		cfgDisplaySentMessageTimestamps.set(settings, false);
+		await settings.flush();
+		expect((await readSettings()).display).toMatchObject({ sentMessageTimestamps: false });
+		await writeSettings({ display: { sentMessageTimestamps: true } });
+		await settings.reloadFromDisk();
+		expect(cfgDisplaySentMessageTimestamps.get(settings)).toBe(true);
+		await writeSettings({ display: { sentMessageTimestamps: false } });
+		await settings.reloadFromDisk();
+		expect(cfgDisplaySentMessageTimestamps.get(settings)).toBe(false);
+	});
 
 	describe("main config file selection", () => {
 		it("loads, updates, and clones onto an existing config.yaml without creating config.yml", async () => {

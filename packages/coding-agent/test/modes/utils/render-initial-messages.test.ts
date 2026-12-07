@@ -12,7 +12,7 @@ import { legacyTextToRichText } from "@oh-my-pi/pi-coding-agent/atoms/legacy";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import type { ExtensionActions, ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions";
 import { ExtensionUiController } from "@oh-my-pi/pi-coding-agent/modes/controllers/extension-ui-controller";
-import type { ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { cfgDisplaySentMessageTimestamps, type ToolActivityMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import type { SessionContext, StrippedToolCallsMarker } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
@@ -171,6 +171,15 @@ describe("UiHelpers.renderInitialMessages", () => {
 			expect(replay).toContain(label);
 			expect(count(replay, label)).toBe(1);
 			expect(replay).toContain("stored-time prompt");
+			cfgDisplaySentMessageTimestamps.set(harness.ctx.settings, false);
+			await harness.helpers.renderInitialMessages();
+			expect(harness.text()).not.toContain(label);
+			expect(harness.text()).toContain("stored-time prompt");
+			expect(message.timestamp).toBe(timestamp);
+			cfgDisplaySentMessageTimestamps.set(harness.ctx.settings, true);
+			await harness.helpers.renderInitialMessages();
+			expect(harness.text()).toContain(label);
+			expect(message.timestamp).toBe(timestamp);
 		} finally {
 			await harness.ctx.shell.stop();
 		}

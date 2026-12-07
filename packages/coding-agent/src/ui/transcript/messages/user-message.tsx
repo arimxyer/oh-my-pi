@@ -60,6 +60,8 @@ export interface UserMessageModel {
 	readonly magicKeywords?: Reactive<readonly GlowingKeyword[]>;
 	/** When the message was sent (ms). */
 	readonly timestamp?: number;
+	/** Whether sent times show; shown when absent. Stored timestamps and prompt actions are unaffected. */
+	readonly showTimestamps?: Reactive<boolean>;
 	/** The terminal's clock (`hour12`); the locale default when undefined. */
 	readonly hour12?: Reactive<boolean | undefined>;
 	/** The agent's emoji reaction to this prompt. */
@@ -106,8 +108,8 @@ function UserTools(props: { model: UserMessageModel }): JSXNode {
 				aria="Edit & resend"
 				actions={{ click: "edit-turn" }}
 			/>
-			{model.timestamp !== undefined && [
-				<text key="dot" text="·" />,
+			<Show when={() => model.timestamp !== undefined && read(model.showTimestamps) !== false}>
+				<text key="dot" text="·" />
 				<text
 					role="omp.user.time"
 					spans={() => [
@@ -117,8 +119,8 @@ function UserTools(props: { model: UserMessageModel }): JSXNode {
 						},
 					]}
 					title={() => timeOf(model.timestamp!, read(model.hour12), "full")}
-				/>,
-			]}
+				/>
+			</Show>
 		</row>
 	);
 }
@@ -251,7 +253,7 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 				steered: model.liveSteered === true,
 				reaction: read(model.reaction),
 				time:
-					!synthetic && model.timestamp !== undefined
+					!synthetic && model.timestamp !== undefined && read(model.showTimestamps) !== false
 						? timeOf(model.timestamp, read(model.hour12), "compact")
 						: undefined,
 			})}
