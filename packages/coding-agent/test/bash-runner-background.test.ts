@@ -130,7 +130,11 @@ describe("manual bash background ownership", () => {
 				env: { PATH: Bun.env.PATH ?? "", HOME: dir.path() },
 				prefix: undefined,
 			});
-			vi.spyOn(PtySession.prototype, "startArgv").mockImplementation(start);
+			vi.spyOn(PtySession.prototype, "startArgv").mockImplementation((options, _onChunk, onStart) => {
+				const running = start(options);
+				onStart?.(null, 123);
+				return running;
+			});
 		} else {
 			vi.spyOn(Shell.prototype, "run").mockImplementation(start);
 			vi.spyOn(Shell.prototype, "abort").mockResolvedValue(undefined);

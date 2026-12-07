@@ -27,6 +27,7 @@ import { type TrackSegment } from "./view-model/chrome/segment-track";
 import { actionKey } from "../ui/keys/hints";
 import type { UsageRowProps } from "../ui/overlays/panels/usage-row";
 import { MIN_REPORT_ROWS } from "../ui/overlays/panels/report-panel";
+import { AnsiText } from "../ui/transcript/ansi-text";
 
 import { flattenRichText, type RichText, type RichTextPart, type TspText } from "@oh-my-pi/pi-wire";
 import { legacyTextToRichText, obfuscateRichText, richTextToPlainCopy, shiftImageAtoms } from "../atoms";
