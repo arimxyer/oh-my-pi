@@ -382,8 +382,9 @@
 - The `workflowz` notice no longer tells the model to capture work in `todo` when the session has no `todo` tool ([#21969](https://github.com/can1357/oh-my-pi/pull/21969) by [@abilliontokens](https://github.com/abilliontokens))
 ### Fixed
 
-- Shortened the sidebar’s Subagents, Jobs, Stash, and Ports hints to key-first actions matching its footer.
+- Shortened the sidebar’s Subagents, Jobs, Stash, and Ports hints to key-first actions matching its footer. Stash keeps View all and Save input on one helper line.
 - Cost amounts now use a literal `$` in the sidebar and status line, including subscription usage.
+- Sent user messages now show their local date and time in terminal transcripts, including restored sessions, using the configured 12- or 24-hour clock.
 
 ## [19.4.8] - 2026-12-07
 

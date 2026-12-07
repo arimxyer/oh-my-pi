@@ -76,16 +76,13 @@ export interface UserMessageModel {
 	readonly fleet?: FleetView;
 }
 
-function timeOf(at: number, hour12: boolean | undefined): { short: string; full: string } {
+function timeOf(at: number, hour12: boolean | undefined, format: "short" | "full" | "compact"): string {
 	const date = new Date(at);
-	return {
-		short: date.toLocaleTimeString([], {
-			hour: "2-digit",
-			minute: "2-digit",
-			hour12,
-		}),
-		full: date.toLocaleString([], { hour12 }),
-	};
+	if (format === "full") return date.toLocaleString([], { hour12 });
+	const clock = { hour: "2-digit", minute: "2-digit", hour12 } as const;
+	return format === "short"
+		? date.toLocaleTimeString([], clock)
+		: date.toLocaleString([], { year: "numeric", month: "short", day: "numeric", ...clock });
 }
 
 /** The tools row: Copy, Edit & resend (rewinds to before the prompt and puts it in the composer) and the time sent. */
@@ -115,11 +112,11 @@ function UserTools(props: { model: UserMessageModel }): JSXNode {
 					role="omp.user.time"
 					spans={() => [
 						{
-							t: timeOf(model.timestamp!, read(model.hour12)).short,
+							t: timeOf(model.timestamp!, read(model.hour12), "short"),
 							s: "dim mono",
 						},
 					]}
-					title={() => timeOf(model.timestamp!, read(model.hour12)).full}
+					title={() => timeOf(model.timestamp!, read(model.hour12), "full")}
 				/>,
 			]}
 		</row>
@@ -253,6 +250,10 @@ export function UserMessage(props: { model: UserMessageModel }): JSXNode {
 				zoneKey: model.promptZoneKey,
 				steered: model.liveSteered === true,
 				reaction: read(model.reaction),
+				time:
+					!synthetic && model.timestamp !== undefined
+						? timeOf(model.timestamp, read(model.hour12), "compact")
+						: undefined,
 			})}
 			onAction={(act, event) => {
 				// An agent chip in the prompt: open that item.

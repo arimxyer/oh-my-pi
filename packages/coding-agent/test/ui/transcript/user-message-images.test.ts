@@ -62,7 +62,12 @@ function paint(model: UserMessageModel, options: { images?: boolean } = {}): () 
 
 test("a sent prompt's attached images draw under the bubble, after its prompt mark's row", async () => {
 	const image = await picture();
-	const { rows, historyMark } = paint({ richText: ["see shot"], images: [image, image], promptZones: true })();
+	const { rows, historyMark } = paint({
+		richText: ["see shot"],
+		images: [image, image],
+		timestamp: 1_733_579_460_000,
+		promptZones: true,
+	})();
 	const drawn = rows.findIndex(row => row.includes(INLINE));
 	expect(historyMark).toBeDefined();
 	expect(rows[historyMark!.row]).toContain("see shot");

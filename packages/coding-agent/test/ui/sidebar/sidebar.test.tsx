@@ -388,7 +388,9 @@ describe("session sidebar", () => {
 		expect(snapshot.recent).toEqual(commands);
 	});
 
-	test("bounds safe stash previews, opens menus rather than restoring, and keeps all drafts keyboard-accessible", () => {
+	test.each([36, 24])("bounds stash previews and keeps draft actions accessible at %i columns", columns => {
+		const original = getKeybindings();
+		setKeybindings(KeybindingsManager.inMemory({ "app.message.stash": ["f7"] }));
 		const model = new SidebarModel();
 		const current = signal<SidebarStash | undefined>({
 			sessionId: "owner",
@@ -416,7 +418,7 @@ describe("session sidebar", () => {
 					/>
 				),
 			}),
-			{ columns: 36, rows: 28, theme: loadThemeSync("dark") },
+			{ columns, rows: 28, theme: loadThemeSync("dark") },
 		);
 		try {
 			term.focus(term.surface.main()[0]!);
@@ -432,6 +434,10 @@ describe("session sidebar", () => {
 			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
 			expect(opened).toEqual([["owner", "newest"]]);
 			const allRow = term.screen().findIndex(line => line.includes("v view all"));
+			const helper = term.screen()[allRow]!;
+			expect(helper).toContain(`v view all · ${actionKey("app.message.stash")}`);
+			if (columns === 36) expect(helper).toContain("save input");
+			expect(term.screen().filter(line => line.includes(actionKey("app.message.stash")))).toHaveLength(1);
 			term.mouse({ row: allRow, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row: allRow, col: 4, button: "left", action: "release", mods: [] });
 			expect(opened.at(-1)).toEqual(["owner", undefined]);
@@ -445,7 +451,7 @@ describe("session sidebar", () => {
 			term.press("enter");
 			current.set(undefined);
 			term.render();
-			expect(term.screen().join("\n")).toContain("Local main session only");
+			expect(term.screen().join(" ").replace(/\s+/g, " ")).toContain("Local main session only");
 			expect(term.screen().join("\n")).not.toContain("second draft");
 			const calls = opened.length;
 			term.press("v");
@@ -453,9 +459,12 @@ describe("session sidebar", () => {
 			current.set({ sessionId: "next", total: 0, previews: [] });
 			term.render();
 			expect(term.screen().join("\n")).toContain("No saved drafts.");
-			expect(term.screen().join("\n")).toContain("v view all");
+			expect(term.screen().find(line => line.includes("v view all"))).toBe(helper);
+			const empty = term.screen().find(line => line.includes("No saved drafts."));
+			expect(empty?.trim()).toBe("No saved drafts.");
 		} finally {
 			term.dispose();
+			setKeybindings(original);
 		}
 	});
 

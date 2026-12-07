@@ -149,6 +149,33 @@ describe("UiHelpers.renderInitialMessages", () => {
 		expect(harness.commits()).toEqual([false]);
 	});
 
+	it("keeps the stored user-message date and time on live paint and session replay", async () => {
+		const timestamp = new Date(2021, 2, 14, 9, 26).getTime();
+		const message: AgentMessage = { role: "user", content: "stored-time prompt", timestamp, liveSteered: true };
+		const harness = makeRenderCtx(transcriptWith([message]));
+		const label = new Date(timestamp).toLocaleString([], {
+			year: "numeric",
+			month: "short",
+			day: "numeric",
+			hour: "2-digit",
+			minute: "2-digit",
+		});
+		try {
+			harness.helpers.addMessageToChat(message, { live: true });
+			const live = harness.text();
+			expect(live).toContain(label);
+			expect(live).toContain("stored-time prompt");
+			harness.ctx.shell.transcript.clear();
+			await harness.helpers.renderInitialMessages();
+			const replay = harness.text();
+			expect(replay).toContain(label);
+			expect(count(replay, label)).toBe(1);
+			expect(replay).toContain("stored-time prompt");
+		} finally {
+			await harness.ctx.shell.stop();
+		}
+	});
+
 	it("shows only the brief intent on a settled shell card restored from raw arguments", async () => {
 		const args = { command: "ls -la", i: "Listing files: Which files have changed?" };
 		const text = (await rendered([toolCall("ls", "bash", args), toolResult("ls", "bash", "index.ts")])).text();

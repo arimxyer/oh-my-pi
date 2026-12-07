@@ -5,6 +5,8 @@ import { replaysPromptMarks } from "@oh-my-pi/pi-tui/driver/caps/identity";
 import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
 import { createSurface, settle } from "@oh-my-pi/pi-tui/surface";
 import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
+import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { type MemoryTerminalInit, memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";
 import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
 import { legacyTextToRichText } from "../../../../src/atoms";
@@ -78,7 +80,7 @@ async function zoneSession(init: MemoryTerminalInit) {
 	const driver = createTerminalDriver(term.options);
 	const rebuilt = signal(false);
 	const dock = signal<readonly string[]>([]);
-	const first = { richText: ["first prompt"], promptZoneKey: {} };
+	const first = { richText: ["first prompt"], promptZoneKey: {}, timestamp: 1_733_579_460_000 };
 	const surface = createSurface(() => ({
 		main: () =>
 			rebuilt() ? (
@@ -226,5 +228,65 @@ test("UserMessage expands temporary unwrapped pastes inline while keeping wrappe
 		expect(marks[0]?.hovercard).toMatchObject({ k: "col", c: [{ k: "text" }, { k: "text" }] });
 	} finally {
 		surface.dispose();
+	}
+});
+
+/** Paint the real bubble, without a host that enables its native action controls. */
+function paintedUser(model: UserMessageModel, width = 80, height?: number) {
+	const surface = createSurface(() => ({ main: <UserMessage model={model} /> }));
+	try {
+		return paintNode(staticEnvironment(PLAIN_THEME), surface.main()[0]!, width, height);
+	} finally {
+		surface.dispose();
+	}
+}
+
+const SENT_AT = new Date(2024, 11, 6, 17, 31).getTime();
+const sentLabel = (hour12?: boolean) =>
+	new Date(SENT_AT).toLocaleString([], {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+		hour12,
+	});
+
+test("a sent prompt shows its stored local date and configured clock beside its steered marker and reaction", () => {
+	for (const hour12 of [true, false]) {
+		const { rows, historyMark } = paintedUser({
+			richText: ["stored prompt"],
+			timestamp: SENT_AT,
+			hour12,
+			liveSteered: true,
+			reaction: "👍",
+			promptZones: true,
+		});
+		expect(Bun.stripANSI(rows[0]!)).toBe(` * ${sentLabel(hour12)}`.padEnd(77) + "👍 ");
+		expect(rows).toHaveLength(3);
+		expect(Bun.stripANSI(rows[1]!)).toContain("stored prompt");
+		expect(historyMark?.row).toBe(1);
+		expect(rows[historyMark!.row]).toContain("stored prompt");
+	}
+});
+
+test("missing and synthetic prompt times stay absent, and a single-row preview stays prompt-only", () => {
+	const missing = paintedUser({ richText: ["no stored time"] });
+	expect(Bun.stripANSI(missing.rows[0]!).trim()).toBe("");
+	const synthetic = paintedUser({ richText: ["synthetic"], synthetic: true, timestamp: SENT_AT });
+	expect(Bun.stripANSI(synthetic.rows[0]!).trim()).toBe("");
+	const preview = paintedUser({ richText: ["preview"], timestamp: SENT_AT, liveSteered: true, reaction: "👍" }, 80, 1);
+	expect(preview.rows.map(Bun.stripANSI)).toEqual([" preview".padEnd(80)]);
+	expect(preview.historyMark).toBeUndefined();
+});
+
+test("narrow prompt headers clip the time without displacing the steered marker or reaction", () => {
+	const model = { richText: ["x"], timestamp: SENT_AT, liveSteered: true, reaction: "👍" };
+	for (const width of [1, 2, 3, 4, 5, 8, 12, 24]) {
+		const header = Bun.stripANSI(paintedUser(model, width).rows[0]!);
+		expect(visibleWidth(header)).toBeLessThanOrEqual(width);
+		if (width >= 3) expect(header[1]).toBe("*");
+		if (width >= 5) expect(header.trimEnd().endsWith("👍")).toBe(true);
+		if (width >= 8) expect(header).toContain("…");
 	}
 });
