@@ -75,6 +75,7 @@ describe("session sidebar", () => {
 			usage: { ...base.facts().usage, cost: 3, subagentCost: 1, premiumRequests: 2 },
 			subagentTreeCost: 4,
 			advisorCost: { cost: 0.5, usingSubscription: false },
+			usingSubscription: true,
 		});
 		const settings = signal({ sessionAccent: true, segmentOptions: { path: { abbreviate: false } } });
 		model.source.set({ ...base, facts: status, statusSettings: settings });
@@ -254,7 +255,7 @@ describe("session sidebar", () => {
 				expect(text()).not.toContain("Completed command");
 				expect(text()).not.toContain("Cancelled command");
 				expect(text()).not.toContain("exited");
-				expect(text()).toContain("View details");
+				expect(text()).toContain("v details");
 				const summaryRow = term.screen().findIndex(row => row.includes("12 finished"));
 				term.mouse({ row: summaryRow, col: 8, button: "left", action: "press", mods: [] });
 				term.mouse({ row: summaryRow, col: 8, button: "left", action: "release", mods: [] });
@@ -323,7 +324,7 @@ describe("session sidebar", () => {
 				term.render();
 				expect(text()).toContain("Jobs · none");
 				expect(text()).not.toContain("finished");
-				expect(text()).toContain("View details");
+				expect(text()).toContain("v details");
 			} finally {
 				term.dispose();
 			}
@@ -387,7 +388,7 @@ describe("session sidebar", () => {
 		expect(snapshot.recent).toEqual(commands);
 	});
 
-	test("bounds safe stash previews, opens menus rather than restoring, and keeps View all keyboard-accessible", () => {
+	test("bounds safe stash previews, opens menus rather than restoring, and keeps all drafts keyboard-accessible", () => {
 		const model = new SidebarModel();
 		const current = signal<SidebarStash | undefined>({
 			sessionId: "owner",
@@ -430,6 +431,10 @@ describe("session sidebar", () => {
 			term.mouse({ row, col: 4, button: "left", action: "press", mods: [] });
 			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
 			expect(opened).toEqual([["owner", "newest"]]);
+			const allRow = term.screen().findIndex(line => line.includes("v view all"));
+			term.mouse({ row: allRow, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: allRow, col: 4, button: "left", action: "release", mods: [] });
+			expect(opened.at(-1)).toEqual(["owner", undefined]);
 			term.press("v");
 			expect(opened.at(-1)).toEqual(["owner", undefined]);
 			term.press("enter");
@@ -448,7 +453,7 @@ describe("session sidebar", () => {
 			current.set({ sessionId: "next", total: 0, previews: [] });
 			term.render();
 			expect(term.screen().join("\n")).toContain("No saved drafts.");
-			expect(term.screen().join("\n")).toContain("View all");
+			expect(term.screen().join("\n")).toContain("v view all");
 		} finally {
 			term.dispose();
 		}
@@ -567,13 +572,17 @@ describe("session sidebar", () => {
 			term.mouse({ row, col: 4, button: "left", action: "release", mods: [] });
 			expect(openPort).toHaveBeenCalledWith(expect.objectContaining({ port: 3000, address: "::1" }));
 			expect(openPorts).not.toHaveBeenCalled();
+			const detailsRow = screen.findIndex(line => line.includes("v details"));
+			term.mouse({ row: detailsRow, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: detailsRow, col: 4, button: "left", action: "release", mods: [] });
+			expect(openPorts).toHaveBeenCalledTimes(1);
 			term.press("1");
 			expect(openPort).toHaveBeenCalledTimes(2);
 			term.press("v");
-			expect(openPorts).toHaveBeenCalledTimes(1);
+			expect(openPorts).toHaveBeenCalledTimes(2);
 			term.press("enter");
 			term.press("v");
-			expect(openPorts).toHaveBeenCalledTimes(2);
+			expect(openPorts).toHaveBeenCalledTimes(3);
 		} finally {
 			term.dispose();
 			expect(model.ports.peek()).toMatchObject({ observedAt: 935_000 });
@@ -774,9 +783,14 @@ describe("session sidebar", () => {
 			expect(footer).toContain(actionKey("app.sidebar.focus"));
 			expect(footer).toContain(actionKey("tui.select.cancel"));
 			expect(footer).toContain(actionKey("tui.select.confirm"));
-			expect(term.screen().slice(0, model.geometry.rows).join("\n")).toContain(actionKey("app.agents.hub"));
-			term.press("f7");
+			const hubRow = term.screen().findIndex(text => text.includes(`${actionKey("app.agents.hub")} hub`));
+			expect(hubRow).toBeGreaterThanOrEqual(0);
+			expect(hubRow).toBeLessThan(model.geometry.rows);
+			term.mouse({ row: hubRow, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: hubRow, col: 4, button: "left", action: "release", mods: [] });
 			expect(hub).toBe(1);
+			term.press("f7");
+			expect(hub).toBe(2);
 			expect(toggled).toBe(0);
 			const continuation = term.screen().findIndex(text => text.includes("return"));
 			expect(continuation).toBeGreaterThan(model.geometry.rows);
@@ -925,7 +939,7 @@ describe("session sidebar", () => {
 				"├─ ● Done · idle",
 				"├─ ✘ Broken · failed",
 				"└─ ○ Restored",
-				`${actionKey("app.agents.hub")} open agent hub`,
+				`${actionKey("app.agents.hub")} hub`,
 			]);
 			expect(screen.join("\n")).not.toContain("Keep this requirement");
 			expect(term.rows().every(row => visibleWidth(row) <= 36)).toBe(true);

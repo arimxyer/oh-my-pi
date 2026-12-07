@@ -80,7 +80,7 @@ export interface Billing {
 }
 
 /**
- * `$0.42`, `$1.234 ★ 3`, `S1.20 (+0.30) 4.56+ cr`, `(sub)`…: the session's spend with
+ * `$0.42`, `$1.234 ★ 3`, `$1.20 (+0.30) 4.56+ cr`, `(sub)`…: the session's spend with
  * its unit printed once, subagent spend, the pricing period, premium requests,
  * AI credits and advisor spend. Undefined when there is nothing to bill.
  */
@@ -102,11 +102,9 @@ export function billingSummary(billing: Billing, symbols: SymbolSet): string | u
 	}
 	const parts: string[] = [];
 	const subscription = symbols.icon("subscription");
-	const subscriptionUnit = symbols.preset === "nerd" && subscription ? `${subscription} ` : "S";
 	let shown: boolean | undefined;
-	const unit = billing.usingSubscription ? subscriptionUnit : "$";
 	if (billing.cost || billing.pricingPeriod || subagentCost || billing.forkBaseline) {
-		parts.push(`${unit}${billing.cost.toFixed(billing.digits)}`);
+		parts.push(`$${billing.cost.toFixed(billing.digits)}`);
 		shown = billing.usingSubscription;
 	} else if (billing.usingSubscription) {
 		parts.push(subscription || "(sub)");
@@ -120,14 +118,14 @@ export function billingSummary(billing: Billing, symbols: SymbolSet): string | u
 	if (before) {
 		const held = before.own + before.subagents;
 		const inner = [
-			held ? `${unit}${held.toFixed(billing.digits)}` : "",
+			held ? `$${held.toFixed(billing.digits)}` : "",
 			before.aiu ? `${formatAiuCredits(before.aiu, billing.digits)} cr` : "",
 		].filter(Boolean);
 		if (inner.length > 0) parts.push(`[${inner.join(" ")}]`);
 	}
 	if (advisorCost && billing.advisor) {
 		const usingSubscription = billing.advisor.usingSubscription;
-		const unit = shown === usingSubscription ? "" : usingSubscription ? subscriptionUnit : "$";
+		const unit = shown === usingSubscription ? "" : "$";
 		const amount = `${unit}${advisorCost.toFixed(billing.digits)}`;
 		const advisor = symbols.icon("advisor") || "(adv)";
 		const labelled = advisor === "(adv)" ? `${amount} ${advisor}` : `${advisor} ${amount}`;

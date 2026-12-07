@@ -63,10 +63,9 @@ describe("status segment gallery", () => {
 			const advisor = symbols.icon("advisor");
 			const advisorCost = preset === "ascii" ? `0.08 ${advisor}` : `${advisor} 0.08`;
 			const subscription = symbols.icon("subscription");
-			const subscriptionUnit = preset === "nerd" ? `${subscription} ` : "S";
 			expect(await rows("cost", 0, preset)).toEqual([`$0.42 ★ 2 + ${advisorCost}`]);
 			expect(await rows("cost", 1, preset)).toEqual([subscription]);
-			expect(await rows("cost", 2, preset)).toEqual([`${subscriptionUnit}0.38 (+1.27)`]);
+			expect(await rows("cost", 2, preset)).toEqual(["$0.38 (+1.27)"]);
 			expect(await rows("tree", 0, preset)).toEqual([`${symbols.icon("worktree")} 3 ahead /tree`]);
 		},
 	);
