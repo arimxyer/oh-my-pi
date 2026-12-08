@@ -2,8 +2,8 @@
 /**
  * `/session` info: the session report as structured groups (identity fields
  * with copy buttons, the context-window meter, message/token/cost columns,
- * provider and MCP lists) and a Close button. The terminal shows the report
- * text as written, in a scrolling box.
+ * provider and MCP lists) and a Close button. The terminal presents the same
+ * data in themed groups, with a context meter and a scrolling body.
  *
  * The report arrives as styled text (`Key: value` lines with a dim key, bold
  * section heads); {@link parseSessionReport} reads it back into groups.
@@ -17,6 +17,7 @@ import "../../styles/panels/session-info";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { actionKeyId, cancelKbd } from "../../keys/hints";
 import { keyTitle } from "../../styles/panels/common";
+import type { ReportGeometry } from "../../styles/panels/report-panel";
 import { ActionButton } from "./common";
 import { rowsRole, type SheetAttributes } from "../sheet";
 
@@ -364,17 +365,24 @@ export interface SessionInfoProps {
 export function SessionInfo(props: SessionInfoProps): JSXNode {
 	const report = parseSessionReport(props.report, props.theme);
 	const offset = signal(0);
+	const geometry: ReportGeometry = { maxOffset: 0 };
 	const viewport = () => Math.max(1, untrack(props.rows) - 4);
 	const page = () => Math.max(1, viewport() - 1);
-	// Clamped to the report's lines as written (rows wrapped narrower scroll a little short).
-	const lineCount = props.report.split("\n").length;
-	const move = (delta: number) => offset.set(Math.max(0, Math.min(untrack(offset) + delta, lineCount - viewport())));
+	const move = (delta: number) =>
+		offset.set(Math.max(0, Math.min(Math.min(untrack(offset), geometry.maxOffset) + delta, geometry.maxOffset)));
 	return (
 		<col
 			role={rowsRole("omp.info")}
 			gap="md"
 			// The terminal's box sits on the bottom rows, under what the transcript shows.
-			term={() => ({ report: props.report, rows: props.rows(), offset: offset(), anchor: "bottom" })}
+			term={() => ({
+				report,
+				context: props.context,
+				rows: props.rows(),
+				offset: offset(),
+				geometry,
+				anchor: "bottom",
+			})}
 			onKey={key => {
 				// Escape always closes the info box, whatever the cancel binding is.
 				if (matchesSelectCancel(key) || key.id === "escape") {
@@ -393,6 +401,12 @@ export function SessionInfo(props: SessionInfoProps): JSXNode {
 						return true;
 					case "pageUp":
 						move(-page());
+						return true;
+					case "home":
+						move(-Number.MAX_SAFE_INTEGER);
+						return true;
+					case "end":
+						move(Number.MAX_SAFE_INTEGER);
 						return true;
 				}
 				return false;

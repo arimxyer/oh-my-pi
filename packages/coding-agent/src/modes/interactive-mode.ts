@@ -2092,7 +2092,10 @@ export class InteractiveMode implements InteractiveModeContext {
 			toggleSidebar: () => this.toggleSidebar(),
 			focusSidebar: () => this.focusSidebar(),
 		});
-		this.statusLine.setModes({ sessionDetailsInSidebar: this.#frame.sidebar.sessionDetailsVisible });
+		this.statusLine.setModes({
+			sessionDetailsInSidebar: this.#frame.sidebar.sessionDetailsVisible,
+			usageDetailsInSidebar: this.#frame.sidebar.usageDetailsVisible,
+		});
 		this.#eventBusUnsubscribers.push(followSidebar(this.#frame.sidebar));
 		let portsOwner = this.statusLine.identity();
 		this.#effect(() => {

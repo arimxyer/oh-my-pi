@@ -119,6 +119,8 @@ export interface StatusModes {
 	vibeWorkerTokenRate?: () => number | null;
 	/** Read the actual lane visibility and Session disclosure state, not the sidebar preference. */
 	sessionDetailsInSidebar?: () => boolean;
+	/** Read the Usage disclosure independently so folded billing remains in the status bar. */
+	usageDetailsInSidebar?: () => boolean;
 }
 
 interface VcsSnapshot {
@@ -752,7 +754,10 @@ export class SessionStatusLine implements StatusLineModel {
 		const subagents = this.#subagents();
 		const turnStartedAt = this.#meter().since;
 		const activeMs = this.activeMs(now);
-		this.#syncPricingTimer(segments.includes("cost") ? model?.cost : undefined, now);
+		this.#syncPricingTimer(
+			segments.includes("cost") || modes.usageDetailsInSidebar?.() ? model?.cost : undefined,
+			now,
+		);
 		const fastTier =
 			model && session.isFastModeActive()
 				? session.effectiveServiceTier(model) === "ultrafast"
@@ -784,6 +789,7 @@ export class SessionStatusLine implements StatusLineModel {
 				: {}),
 			...this.identity(),
 			...(modes.sessionDetailsInSidebar?.() ? { sessionDetailsInSidebar: true } : {}),
+			...(modes.usageDetailsInSidebar?.() ? { usageDetailsInSidebar: true } : {}),
 			...(modes.pinned ? { pinned: true } : {}),
 			...(this.#focusedAgentId ? { focusedAgentId: this.#focusedAgentId } : {}),
 			...(getActiveProfile() ? { profile: getActiveProfile() } : {}),

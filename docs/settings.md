@@ -1075,16 +1075,19 @@ tui:
 
 #### Status sidebar
 
-Use `/sidebar on` to show todos, agents, background jobs, saved drafts, project ports, and session information beside the conversation.
+Use `/sidebar on` to show work, saved drafts, project ports, session details, and usage beside the conversation.
 The side lane appears in fullscreen terminals with at least 110 columns.
 Todos and subagents move out of the bottom dock while the side lane is visible.
 Use `/sidebar off` to restore the compact dock.
 Commands and the shortcut change the current session. In Settings → Appearance → Display, use **Status Sidebar at Startup** (`tui.sidebar`) for startup visibility. The input keeps initial keyboard focus.
 Sidebar text wraps to the available width.
-The Session section shows the title, preset, working directory, and the status line's session cost breakdown.
+The Session section shows the title, preset, model, and working directory with theme-colored labels and values.
 The title uses the normal session accent, unless `statusLine.sessionAccent` is off.
-The status line hides its path, cost, and session title only while the side lane is visible and Session is expanded.
-It keeps them when Session is collapsed, the lane is hidden, or a temporary panel is open.
+The separate Usage section shows session cost, context occupancy, token counts, cache use, and available account limits.
+Usage uses the same billing and quota rules as the status line.
+The status line hides its path and session title only while the side lane is visible and Session is expanded.
+It hides cost only while Usage is expanded in that lane.
+Folding either section restores its status-line fields. Hiding the lane or using a temporary panel restores both.
 The Subagents section lists running agents, the viewed agent, and the three latest finished agents; the agent hub keeps the rest.
 It draws the agents under Main, by which agent spawned which. Listed agents keep their ancestors.
 Running entries show elapsed time for the current run and current intent as a child row.
@@ -1100,6 +1103,9 @@ The bottom row shows the configured focus and hide bindings while content scroll
 After `Alt+S`, click the conversation or input to return keyboard focus. Click the sidebar to give it keyboard focus.
 Use `Tab` for the next visible section and `Shift+Tab` for the previous section. Both wrap at the edges.
 Section headings collapse or expand their contents.
+With TODO selected, press `x` or click its helper to show all stages and tasks.
+Use the same control to restore the compact task window.
+This uses the same state as `/todo expand` and `/todo collapse`. The TODO heading folds the whole section separately.
 Selecting an agent or job opens its existing detail view.
 Stash shows the saved-draft count and up to three newest masked previews. Select a preview for **Restore once**, **Restore and keep**, **Remove**, or **Back**.
 Select **View all** for the `/stash` picker. With Stash selected by Tab, press `v` to open it.
