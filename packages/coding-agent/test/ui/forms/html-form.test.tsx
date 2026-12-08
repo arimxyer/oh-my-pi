@@ -687,7 +687,7 @@ test("textarea soft wrapping preserves explicit newlines and shows the last type
 	expect(term.screen().filter(row => row.includes("bbbb")).length).toBeGreaterThan(1);
 	expect(term.rows().every(row => visibleWidth(row) <= 40)).toBe(true);
 	term.press("enter");
-	expect(f.onSubmit).toHaveBeenCalledWith({ notes }, []);
+	expect(f.onSubmit).toHaveBeenCalledWith({ data: { notes } });
 });
 
 test("places the masked password caret after one bullet for an emoji", () => {

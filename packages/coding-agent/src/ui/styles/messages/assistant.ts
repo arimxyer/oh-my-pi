@@ -25,8 +25,8 @@
  */
 import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, defineRolePainter, type Hit, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
-import { spinnerFrame } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import { routedLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
+import { spinnerFrame } from "@oh-my-pi/pi-tui/term/painters/spinner";
 import {
 	type MarkdownLook,
 	markdownLook,
@@ -37,15 +37,15 @@ import { replaceTabs, truncate, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { formatNumber } from "@oh-my-pi/pi-utils";
 import type { RichTextTermChip } from "../../../atoms";
-import { providerDisplayText } from "../../transcript/provider-text";
-import { terminalPaddingX } from "../terminal-padding";
 import { expandKeyLabel } from "../../keys/hints";
+import type { RequestRow, RequestTerm } from "../../transcript/messages/request-line";
+import { providerDisplayText } from "../../transcript/provider-text";
+import { activityMarker } from "../activity-marker";
+import { paintTranscriptImage } from "../image";
+import { terminalPaddingX } from "../terminal-padding";
+import { imageLink } from "../tools/file-common";
 import { hexFg, paddedText, propsOf, termOf } from "./fill";
 import { paintRichTextChips } from "./user";
-import { paintTranscriptImage } from "../image";
-import { imageLink } from "../tools/file-common";
-import type { RequestRow, RequestTerm } from "../../transcript/messages/request-line";
-import { activityMarker } from "../activity-marker";
 
 /** Speed (tok/s) at which the speed badge reaches the full accent. */
 const SPEED_MAX = 200;

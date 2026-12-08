@@ -51,14 +51,16 @@ import { holdPartialTableRow, speculativeStreamingSource } from "@oh-my-pi/pi-tu
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatDuration, formatNumber, logger } from "@oh-my-pi/pi-utils";
 import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
-import type { RichTextTermChip } from "../../../atoms";
-import type { SecretObfuscator } from "../../../secrets/obfuscator";
+import type { RichTextTermChip, WireReferenceResolver } from "../../../atoms";
+import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
 import type { TurnUsageSummary } from "../../../modes/view-model/overlays/usage-row";
+import type { SecretObfuscator } from "../../../secrets/obfuscator";
+import type { RequestTrace } from "../../../session/request-trace";
 import type { CacheInvalidation } from "../../../session/transcript/cache-invalidation-marker";
-import { chartFence, hasChartTable, lookupTableChart, splitTableCharts } from "../../../session/transcript/table-chart";
 import { isSilentAbort } from "../../../session/transcript/messages";
 import { splitReaction } from "../../../session/transcript/reaction";
 import type { ServedModelMismatch } from "../../../session/transcript/served-model-marker";
+import { chartFence, hasChartTable, lookupTableChart, splitTableCharts } from "../../../session/transcript/table-chart";
 import {
 	canonicalizeMessage,
 	formatThinkingForDisplay,
@@ -69,26 +71,23 @@ import {
 	assistantShowsError,
 	resolveAssistantErrorPresentation,
 } from "../../../session/transcript/transcript-render-helpers";
-import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
 import { extensionTheme, renderExtension } from "../../extensions/render-output";
-import type { WireReferenceResolver } from "../../../atoms";
-import { type EmbedHost, EmbedFigure, parseEmbed } from "../figures/embed";
+import type { FleetView } from "../../fleet/types";
+import { settledRevision } from "../../shell/transcript";
+import "../../styles/figures/figure";
+import { ActivityBranch, type ActivityEdge } from "../activity-tree";
+import { cardExpansion } from "../expansion";
+import { EmbedFigure, type EmbedHost, parseEmbed } from "../figures/embed";
 import { figureSegments, holdPartialEmbed, mightHaveFigures, SvgFence } from "../figures/figure-markdown";
 import type { FigureCell } from "../figures/svg";
 import { ChartFigure } from "../figures/table-chart";
-import "../../styles/figures/figure";
-import { settledRevision } from "../../shell/transcript";
 import { providerDisplayText, providerTextView } from "../provider-text";
 import { ImageNode } from "./image";
-import { ReadGallery } from "./read-gallery";
 import { rewriteLinkDestinations } from "./links";
 import { CacheMissMarker, ServedModelMarker } from "./markers";
-import { RequestLine, RequestNote, requestDiagnostics, requestFacts, requestNote } from "./request-line";
-import type { RequestTrace } from "../../../session/request-trace";
-import { cardExpansion } from "../expansion";
+import { ReadGallery } from "./read-gallery";
+import { requestDiagnostics, requestFacts, RequestLine, RequestNote, requestNote } from "./request-line";
 import { turnHoldEntries } from "./turn-actions";
-import type { FleetView } from "../../fleet/types";
-import { ActivityBranch, type ActivityEdge } from "../activity-tree";
 
 /** Wrapped rows an error keeps while collapsed. */
 export const ERROR_PREVIEW_ROWS = 8;

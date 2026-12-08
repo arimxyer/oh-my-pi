@@ -398,11 +398,16 @@ describe("fullscreen sidebar integration", () => {
 				await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
 				if (sidebarSheet) expect(h.mode.shell.overlays.top()).toBe(sidebarSheet);
 				h.term.press("enter");
-				await h.term.waitFor(screen => shows(screen, "View details"));
-				// The visible details row uses the same fresh scanner, not a submitted slash command.
+				const detailsLabel = "v details";
+				await h.term.waitFor(screen => shows(screen, detailsLabel));
+				// Match the sidebar helper, not the closing report's "/ports details" footer.
 				const summary = h.term.screen();
-				const row = summary.findIndex(line => line.includes("View details"));
-				h.term.mouse({ x: summary[row]!.indexOf("View details") + 1, y: row });
+				const row = summary.findIndex(line => line.includes(detailsLabel));
+				const clickedScan = Promise.withResolvers<projectPorts.ProjectPortsResult>();
+				scan.mockReturnValueOnce(clickedScan.promise);
+				h.term.mouse({ x: summary[row]!.indexOf(detailsLabel) + 1, y: row });
+				await h.term.waitFor(screen => shows(screen, "Scanning project listeners"));
+				clickedScan.resolve(partial);
 				await h.term.waitFor(screen => shows(screen, "Snapshot: 2m ago"));
 				h.term.press("end");
 				await h.term.waitFor(screen => shows(screen, "/ports details") && shows(screen, "Partial scan"));

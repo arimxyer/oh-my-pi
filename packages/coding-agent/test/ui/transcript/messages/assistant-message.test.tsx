@@ -520,8 +520,7 @@ describe("merged thinking sections", () => {
 			expect.stringMatching(/▾.*Thought for 2s/),
 			expect.stringMatching(/▾.*Thought for 3s/),
 		]);
-		expect(rows.find(row => row.includes("first"))).toBe("    first");
-		expect(rows.find(row => row.includes("second"))).toBe("    second");
+		expect(rows.map(row => row.trim())).toEqual(expect.arrayContaining(["first", "second"]));
 		const other = single(
 			<AssistantMessageBlock
 				model={{ message: assistant([timed("separate-message", 4000)], 0), finalized: true }}

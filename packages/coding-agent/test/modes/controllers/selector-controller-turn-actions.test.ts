@@ -111,7 +111,14 @@ function harness(draft = "", cursor = draft.length) {
 		},
 		showError: vi.fn(),
 	} as unknown as InteractiveModeContext;
-	return { controller: new SelectorController(ctx), navigateTree, preserveDraft, editor, statuses, undone: undone.promise };
+	return {
+		controller: new SelectorController(ctx),
+		navigateTree,
+		preserveDraft,
+		editor,
+		statuses,
+		undone: undone.promise,
+	};
 }
 
 describe("SelectorController turn actions", () => {

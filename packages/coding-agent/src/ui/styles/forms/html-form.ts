@@ -19,24 +19,24 @@ import { paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
 import { mermaidRows } from "@oh-my-pi/pi-tui/text/markdown/mermaid";
 import { fitColumns, longestWord } from "@oh-my-pi/pi-tui/text/markdown/table";
 import { flattenLine } from "@oh-my-pi/pi-tui/text/sanitize";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import { activityLead } from "../activity-marker";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { padTo, sliceCells, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
+import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
+import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { segmentGraphemes } from "@oh-my-pi/pi-utils/graphemes";
 import { chipColor } from "../../../atoms/format";
-import type { AtomDocument } from "../../composer/atom-doc";
+import { getKeybindings } from "../../../config/keybindings/keybindings";
 import type { ChoiceField, FormBlock, FormField, FormSpan } from "../../../tools/html-form/parse";
 import { spansText } from "../../../tools/html-form/parse";
+import type { AtomDocument } from "../../composer/atom-doc";
 import { type FormPart, isFoldCaption } from "../../forms/html-form/layout";
 import { type MediaState, pictureRowLimit } from "../../forms/html-form/media";
-import { rasterLabel } from "../../transcript/figures/svg";
 import { type Active, CANCEL_ENTRY, type HtmlFormModel, isDropdown, OTHER_ROW } from "../../forms/html-form/model";
+import { actionKey, formatKeyHint, formatKeyHints } from "../../keys/hints";
 import type { LineState } from "../../overlays/settings/line-edit";
+import { rasterLabel } from "../../transcript/figures/svg";
+import { activityLead } from "../activity-marker";
 import { defineAskCardLook, pillChipsLine } from "../panels/ask-dialog";
 import { bindingGlyph, boxRows } from "../panels/common";
-import { getKeybindings } from "../../../config/keybindings/keybindings";
-import { actionKey, formatKeyHint, formatKeyHints } from "../../keys/hints";
 
 /** Terminal facts of the dialog card. */
 export type HtmlFormLook = {
