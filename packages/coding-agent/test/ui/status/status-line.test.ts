@@ -18,7 +18,7 @@ import { ensureTheme } from "../../../src/ui/theme/service";
 import type { StatusLineSettings } from "../../../src/modes/view-model/status-line/types";
 import { corpusStatusFacts } from "./fixture";
 
-test("moves path, cost, and title to the expanded persistent sidebar and restores their fallback", () => {
+test("restores billing independently when Usage folds, while Session controls title and path", () => {
 	const facts = corpusStatusFacts();
 	const settings: StatusLineSettings = {
 		preset: "custom",
@@ -26,13 +26,25 @@ test("moves path, cost, and title to the expanded persistent sidebar and restore
 		rightSegments: ["cost", "session_name"],
 	};
 	expect(statusSegs(settings, facts).map(seg => seg.key)).toEqual(["path", "model", "cost", "session_name"]);
-	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual(["model"]);
-	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: false }).map(seg => seg.key)).toEqual([
-		"path",
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
 		"model",
 		"cost",
+	]);
+	expect(statusSegs(settings, { ...facts, usageDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
+		"path",
+		"model",
 		"session_name",
 	]);
+	expect(
+		statusSegs(settings, { ...facts, sessionDetailsInSidebar: true, usageDetailsInSidebar: true }).map(
+			seg => seg.key,
+		),
+	).toEqual(["model"]);
+	expect(
+		statusSegs(settings, { ...facts, sessionDetailsInSidebar: false, usageDetailsInSidebar: false }).map(
+			seg => seg.key,
+		),
+	).toEqual(["path", "model", "cost", "session_name"]);
 });
 
 describe("status segment gallery", () => {

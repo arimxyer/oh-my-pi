@@ -3,7 +3,7 @@ import { type Accessor, computed, type JSXNode, nativeRendering, type ScrollRequ
 import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { formatDuration } from "@oh-my-pi/pi-utils";
+import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
 import { matchesSelectCancel, selectKeyId } from "../../config/keybindings/matchers";
 import { getKeybindings } from "../../config/keybindings/keybindings";
 import { collapseCommand, TERMINAL_STATES } from "../../cli/ps-model";
@@ -345,6 +345,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					return true;
 				}
 				const id = selectKeyId(key);
+				if (selectedSection() === "todo" && id === "x") {
+					props.todo.expanded.set(!props.todo.expanded.peek());
+					return true;
+				}
 				if (selectedSection() === "stash" && id === "v") {
 					openStash();
 					return true;
@@ -386,6 +390,9 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					const section = act.slice(8) as SidebarSection;
 					model.selectedSection.set(section);
 					toggleSection(section);
+				} else if (act === "todo-window") {
+					model.selectedSection.set("todo");
+					props.todo.expanded.set(!props.todo.expanded.peek());
 				} else if (act === "agents") source?.openAgents();
 				else if (act === "jobs") openJobs();
 				else if (act.startsWith("job:")) source?.openJobs(act.slice(4));
@@ -417,7 +424,18 @@ export function Sidebar(props: SidebarProps): JSXNode {
 								const view = props.todo.window();
 								return view && `${view.closed}/${view.total}`;
 							},
-							() => <TodoHud model={props.todo} presentation="sidebar" />,
+							() => (
+								<col>
+									{line(
+										keyHintSpans("x", props.todo.expanded() ? "collapse all" : "expand all"),
+										"todo-window",
+										{
+											singleLine: true,
+										},
+									)}
+									<TodoHud model={props.todo} presentation="sidebar" />
+								</col>
+							),
 						)
 					}
 					{section(
@@ -702,18 +720,67 @@ export function Sidebar(props: SidebarProps): JSXNode {
 							const settings = effectiveStatusSettings(source.statusSettings());
 							const title = facts.sessionName;
 							const accent = settings.sessionAccent !== false ? title : undefined;
-							// Reuse status projections: path preferences and every billing rule stay in one place.
+							// Reuse status path preferences; identity and usage have independent disclosures.
 							const path = segmentView("path", facts, settings);
-							const cost = segmentView("cost", facts, settings);
+							const activeModel = segmentView("model", facts, settings);
 							return (
 								<col>
 									{title &&
-										line([{ t: sidebarText(title), s: accent ? "accent" : undefined }], "session", {
+										line([{ t: sidebarText(title), s: accent ? "accent" : "strong" }], "session", {
 											accent,
 										})}
-									{line([{ t: "Preset: ", s: "muted" }, { t: sidebarText(source.preset()) }], "session")}
-									{path && line([{ t: "Cwd: ", s: "muted" }, ...path.spans], "session")}
-									{cost && line([{ t: "Cost: ", s: "muted" }, ...cost.spans], "session")}
+									{line(
+										[
+											{ t: "Preset: ", s: "dim" },
+											{ t: sidebarText(source.preset()), s: "strong" },
+										],
+										"session",
+									)}
+									{activeModel && line([{ t: "Model: ", s: "dim" }, ...activeModel.spans], "session")}
+									{path && line([{ t: "Cwd: ", s: "dim" }, ...path.spans], "session")}
+								</col>
+							);
+						},
+					)}
+					{section(
+						"usage",
+						"Usage",
+						() => undefined,
+						() => {
+							const source = model.source();
+							if (!source) return line([{ t: "Usage is starting", s: "muted" }]);
+							const facts = source.facts();
+							const settings = effectiveStatusSettings(source.statusSettings());
+							const cost = segmentView("cost", facts, settings);
+							const context = segmentView("context_pct", facts, settings);
+							const quota = segmentView("usage", facts, settings);
+							const { usage } = facts;
+							const contextKnown =
+								facts.context.window > 0 || facts.context.tokens > 0 || facts.context.percent !== null;
+							const sep = currentTheme().symbols.symbol("sep.dot");
+							return (
+								<col>
+									{line([
+										{ t: "Cost: ", s: "dim" },
+										...(cost?.spans ?? [{ t: "No billed usage", s: "muted" }]),
+									])}
+									{line([
+										{ t: "Context: ", s: "dim" },
+										...(contextKnown && context ? context.spans : [{ t: "unavailable", s: "muted" }]),
+									])}
+									{line([
+										{ t: "In: ", s: "dim" },
+										{ t: formatNumber(usage.input), s: "statusLineSpend" },
+										{ t: `${sep}Out: `, s: "dim" },
+										{ t: formatNumber(usage.output), s: "statusLineOutput" },
+									])}
+									{line([
+										{ t: "Cache read: ", s: "dim" },
+										{ t: formatNumber(usage.cacheRead), s: "statusLineSpend" },
+										{ t: `${sep}write: `, s: "dim" },
+										{ t: formatNumber(usage.cacheWrite), s: "statusLineOutput" },
+									])}
+									{line([{ t: "Quota: ", s: "dim" }, ...(quota?.spans ?? [{ t: "unavailable", s: "muted" }])])}
 								</col>
 							);
 						},

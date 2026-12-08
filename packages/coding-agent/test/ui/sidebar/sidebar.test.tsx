@@ -21,7 +21,7 @@ import { followSidebar } from "../../../src/ui/sidebar/controller";
 import type { SessionIdentity, StatusFacts } from "../../../src/ui/status/facts";
 import type { ProjectPortsResult } from "../../../src/exec/project-ports";
 import { sessionAccentHex } from "../../../src/ui/status/accent";
-import { FG_DEFAULT, fgSgr } from "@oh-my-pi/pi-tui/theme/color";
+import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 import type { UnitSnapshot } from "../../../src/daemon/protocol";
 import type { JobsPanelSnapshot } from "../../../src/ui/overlays/pickers/jobs-panel";
 
@@ -77,6 +77,12 @@ describe("session sidebar", () => {
 			advisorCost: { cost: 0.5, usingSubscription: false },
 			usingSubscription: true,
 		});
+		status.set({
+			...status(),
+			context: { tokens: 20_000, window: 200_000, percent: 10 },
+			usage: { ...status().usage, input: 1_000, output: 200, cacheRead: 8_000, cacheWrite: 2_000 },
+			quota: { fiveHour: { percent: 25, resetMinutes: 90 } },
+		});
 		const settings = signal({ sessionAccent: true, segmentOptions: { path: { abbreviate: false } } });
 		model.source.set({ ...base, facts: status, statusSettings: settings });
 		model.collapsed.set(new Set(["jobs", "stash", "ports"]));
@@ -102,12 +108,21 @@ describe("session sidebar", () => {
 			expect(term.screen().join("\n")).toContain("Cwd: /workspace/one");
 			expect(term.screen().join("\n")).toContain("Cost: $2.00 (+4.00) ★ 2");
 			expect(term.screen().join("\n")).toContain("0.50");
+			expect(term.screen().join("\n")).toContain("10.0%/200K");
+			expect(term.screen().join("\n")).toContain("In: 1K");
+			expect(term.screen().join("\n")).toContain("Out: 200");
+			expect(term.screen().join("\n")).toContain("Cache read: 8K");
+			expect(term.screen().join("\n")).toContain("write: 2K");
+			expect(term.screen().join("\n")).toContain("5h 25% (1h 30m)");
 			const titleColor = sessionAccentHex(theme, status().sessionName)!;
-			const accented = `${fgSgr(titleColor, theme.depth)}A named session${FG_DEFAULT}`;
-			expect(term.rows().join("\n")).toContain(accented);
+			expect(term.rows().find(row => Bun.stripANSI(row).includes("A named session"))).toContain(
+				fgSgr(titleColor, theme.depth),
+			);
 			settings.set({ ...settings(), sessionAccent: false });
 			term.render();
-			expect(term.rows().join("\n")).not.toContain(accented);
+			expect(term.rows().find(row => Bun.stripANSI(row).includes("A named session"))).not.toContain(
+				fgSgr(titleColor, theme.depth),
+			);
 			status.set({
 				...status(),
 				sessionName: "Other session",
@@ -116,11 +131,36 @@ describe("session sidebar", () => {
 				subagentTreeCost: 0,
 				advisorCost: undefined,
 			});
+			const switched = source(signal(facts("/workspace/two", "two", "Other session")));
+			model.source.set({
+				...switched,
+				facts: () => ({
+					...status(),
+					sessionId: "two",
+					context: { tokens: 0, window: 0, percent: null },
+					quota: undefined,
+				}),
+			});
 			term.render();
 			expect(term.screen().join("\n")).toContain("Cwd: /workspace/two");
 			expect(term.screen().join("\n")).toContain("Cost: $0.25");
 			expect(term.screen().join("\n")).not.toContain("/workspace/one");
 			expect(term.screen().join("\n")).not.toContain("(+4.00)");
+			expect(term.screen().join("\n")).not.toContain("5h 25%");
+			expect(term.screen().join("\n")).not.toContain("10.0%");
+			expect(term.screen().join("\n")).toContain("Context: unavailable");
+			expect(term.screen().join("\n")).toContain("Quota: unavailable");
+			term.focus(term.surface.main()[0]!);
+			model.selectedSection.set("usage");
+			term.press("enter");
+			term.render();
+			expect(model.collapsed().has("usage")).toBe(true);
+			expect(term.screen().join("\n")).not.toContain("Cost:");
+			const usageRow = term.screen().findIndex(row => row.includes("Usage"));
+			term.mouse({ row: usageRow, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: usageRow, col: 4, button: "left", action: "release", mods: [] });
+			expect(model.collapsed().has("usage")).toBe(false);
+			expect(term.screen().join("\n")).toContain("$0.25");
 		} finally {
 			term.dispose();
 		}
@@ -354,8 +394,8 @@ describe("session sidebar", () => {
 			for (const hasTodo of [false, true]) {
 				todo.phases.set(hasTodo ? [{ name: "Plan", tasks: [{ content: "Work", status: "pending" }] }] : []);
 				const sections = hasTodo
-					? (["todo", "agents", "jobs", "stash", "ports", "session"] as const)
-					: (["agents", "jobs", "stash", "ports", "session"] as const);
+					? (["todo", "agents", "jobs", "stash", "ports", "session", "usage"] as const)
+					: (["agents", "jobs", "stash", "ports", "session", "usage"] as const);
 				model.selectedSection.set(sections[0]);
 				for (let index = 0; index < sections.length; index++) {
 					const selected = model.selectedSection();
@@ -467,6 +507,76 @@ describe("session sidebar", () => {
 			setKeybindings(original);
 		}
 	});
+
+	test.each([36, 24])(
+		"expands every TODO task with mouse and keyboard without changing header folding at %i columns",
+		columns => {
+			const model = new SidebarModel();
+			model.collapsed.set(new Set(["jobs", "stash", "ports", "session", "usage"]));
+			const todo = new TodoHudModel();
+			todo.phases.set([
+				{
+					name: "Plan",
+					tasks: Array.from({ length: 7 }, (_, index) => ({
+						content: `Task ${index}`,
+						status: "pending" as const,
+					})),
+				},
+				{ name: "Ship", tasks: [{ content: "Later task", status: "pending" }] },
+			]);
+			const subagents = new SubagentHudModel();
+			subagents.collapsed.set(true);
+			const term = createTestTerminal(
+				() => ({
+					main: (
+						<Sidebar
+							model={model}
+							todo={todo}
+							subagents={subagents}
+							rows={() => 36}
+							focused={() => true}
+							onEscape={() => {}}
+						/>
+					),
+				}),
+				{ columns, rows: 36, theme: loadThemeSync("dark") },
+			);
+			const text = () => term.screen().join("\n");
+			try {
+				expect(text()).not.toContain("Task 6");
+				expect(text()).not.toContain("Later task");
+				const helper = term.screen().findIndex(row => row.includes("expand all"));
+				term.mouse({ row: helper, col: 4, button: "left", action: "press", mods: [] });
+				term.mouse({ row: helper, col: 4, button: "left", action: "release", mods: [] });
+				expect(todo.expanded()).toBe(true);
+				expect(todo.collapsed()).toBe(false);
+				expect(text()).toContain("Task 6");
+				expect(text()).toContain("Later task");
+				expect(term.screen().filter(row => row.includes("collapse all"))).toHaveLength(1);
+				term.focus(term.surface.main()[0]!);
+				term.press("enter");
+				expect(todo.collapsed()).toBe(true);
+				expect(todo.expanded()).toBe(true);
+				expect(text()).not.toContain("Task 6");
+				term.press("enter");
+				expect(text()).toContain("Task 6");
+				term.press("x");
+				expect(todo.expanded()).toBe(false);
+				expect(todo.collapsed()).toBe(false);
+				expect(text()).not.toContain("Task 6");
+				todo.expanded.set(true);
+				term.render();
+				expect(text()).toContain("Task 6");
+				expect(text()).toContain("Later task");
+				model.selectedSection.set("usage");
+				term.press("x");
+				expect(todo.expanded()).toBe(true);
+				expect(term.rows().every(row => visibleWidth(row) <= columns)).toBe(true);
+			} finally {
+				term.dispose();
+			}
+		},
+	);
 
 	test("reuses the compact todo in one clipped lane without changing its visibility state", () => {
 		const model = new SidebarModel();
