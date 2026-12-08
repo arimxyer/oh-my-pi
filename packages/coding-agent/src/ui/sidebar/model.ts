@@ -5,9 +5,17 @@ import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
 import type { SessionIdentity, StatusFacts, StatusLineSettings } from "../status/facts";
 
-export type SidebarSection = "todo" | "agents" | "jobs" | "stash" | "ports" | "session";
-/** Display and Tab order: live work first, the static session preset last. */
-export const SIDEBAR_SECTIONS: readonly SidebarSection[] = ["todo", "agents", "jobs", "stash", "ports", "session"];
+export type SidebarSection = "todo" | "agents" | "jobs" | "stash" | "ports" | "session" | "usage";
+/** Display and Tab order: live work, session identity, then usage. */
+export const SIDEBAR_SECTIONS: readonly SidebarSection[] = [
+	"todo",
+	"agents",
+	"jobs",
+	"stash",
+	"ports",
+	"session",
+	"usage",
+];
 export const SIDEBAR_WIDTH = 36;
 
 /** Text-only projection: attachment bytes and secret values never enter the sidebar model. */
@@ -56,9 +64,13 @@ export class SidebarModel {
 	readonly active = computed(() => this.visible() || this.overlay());
 	readonly revision = signal(0);
 	readonly collapsed = signal<ReadonlySet<SidebarSection>>(new Set());
-	/** Only the persistent lane replaces path and cost in the status bar, never its temporary sheet. */
+	/** Only the persistent lane replaces title and path in the status bar, never its temporary sheet. */
 	readonly sessionDetailsVisible = computed(
 		() => this.visible() && this.source() !== undefined && !this.collapsed().has("session"),
+	);
+	/** Billing falls back to the status bar independently when Usage folds. */
+	readonly usageDetailsVisible = computed(
+		() => this.visible() && this.source() !== undefined && !this.collapsed().has("usage"),
 	);
 	readonly ports = signal<ProjectPortsResult | undefined>(undefined);
 	readonly portsPending = signal(false);

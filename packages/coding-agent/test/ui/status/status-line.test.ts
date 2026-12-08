@@ -22,7 +22,7 @@ import { corpusStatusFacts } from "./fixture";
 const HOOK_A = "hook \x1b[31mred\x1b[0m\twith tab and a long long long long long long text";
 const HOOK_B = "second 日本語";
 
-test("moves path, cost, and title to the expanded persistent sidebar and restores their fallback", () => {
+test("restores billing independently when Usage folds, while Session controls title and path", () => {
 	const facts = corpusStatusFacts();
 	const settings: StatusLineSettings = {
 		preset: "custom",
@@ -30,13 +30,25 @@ test("moves path, cost, and title to the expanded persistent sidebar and restore
 		rightSegments: ["cost", "session_name"],
 	};
 	expect(statusSegs(settings, facts).map(seg => seg.key)).toEqual(["path", "model", "cost", "session_name"]);
-	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual(["model"]);
-	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: false }).map(seg => seg.key)).toEqual([
-		"path",
+	expect(statusSegs(settings, { ...facts, sessionDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
 		"model",
 		"cost",
+	]);
+	expect(statusSegs(settings, { ...facts, usageDetailsInSidebar: true }).map(seg => seg.key)).toEqual([
+		"path",
+		"model",
 		"session_name",
 	]);
+	expect(
+		statusSegs(settings, { ...facts, sessionDetailsInSidebar: true, usageDetailsInSidebar: true }).map(
+			seg => seg.key,
+		),
+	).toEqual(["model"]);
+	expect(
+		statusSegs(settings, { ...facts, sessionDetailsInSidebar: false, usageDetailsInSidebar: false }).map(
+			seg => seg.key,
+		),
+	).toEqual(["path", "model", "cost", "session_name"]);
 });
 
 describe("status segment gallery", () => {
