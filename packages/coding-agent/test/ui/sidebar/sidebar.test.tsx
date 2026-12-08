@@ -60,6 +60,7 @@ function source(value = signal(facts())): SidebarSource {
 		openAgents() {},
 		focusAgent() {},
 		openSession() {},
+		openUsage() {},
 		toggleSidebar() {},
 		focusSidebar() {},
 	};
@@ -96,13 +97,13 @@ describe("session sidebar", () => {
 						model={model}
 						todo={new TodoHudModel()}
 						subagents={subagents}
-						rows={() => 28}
+						rows={() => 40}
 						focused={() => false}
 						onEscape={() => {}}
 					/>
 				),
 			}),
-			{ columns: 36, rows: 28, theme },
+			{ columns: 36, rows: 40, theme },
 		);
 		try {
 			expect(term.screen().join("\n")).toContain("Cwd: /workspace/one");
@@ -149,7 +150,7 @@ describe("session sidebar", () => {
 			expect(term.screen().join("\n")).not.toContain("5h 25%");
 			expect(term.screen().join("\n")).not.toContain("10.0%");
 			expect(term.screen().join("\n")).toContain("Context: unavailable");
-			expect(term.screen().join("\n")).toContain("Quota: unavailable");
+			expect(term.screen().join("\n")).toContain("Usage unavailable");
 			term.focus(term.surface.main()[0]!);
 			model.selectedSection.set("usage");
 			term.press("enter");
@@ -161,6 +162,101 @@ describe("session sidebar", () => {
 			term.mouse({ row: usageRow, col: 4, button: "left", action: "release", mods: [] });
 			expect(model.collapsed().has("usage")).toBe(false);
 			expect(term.screen().join("\n")).toContain("$0.25");
+		} finally {
+			term.dispose();
+		}
+	});
+
+	test.each([36, 24])("separates provider rows, folds, and Details actions at %i columns", columns => {
+		const model = new SidebarModel();
+		const base = source();
+		const status = signal<StatusFacts>({
+			...base.facts(),
+			model: { id: "test", name: "Test", provider: "provider-one", thinking: false },
+			activeAccount: { label: "person@example.com (workspace-team)", apiKey: false },
+			quota: {
+				tier: "Team",
+				fiveHour: { percent: 25, resetMinutes: 90 },
+				sevenDay: { percent: 70, resetHours: 80 },
+				resetCredits: { bankedCount: 2, redeemableCount: 1, expiryHours: 48 },
+				limitedAccounts: { count: 1, total: 3, resetMinutes: 30 },
+				balances: [{ label: "Prepaid", amount: "100 credits left" }],
+			},
+		});
+		let opened = 0;
+		model.source.set({ ...base, facts: status, openUsage: () => opened++ });
+		model.visible.set(true);
+		model.collapsed.set(new Set(["jobs", "stash", "ports", "session"]));
+		const subagents = new SubagentHudModel();
+		subagents.collapsed.set(true);
+		const term = createTestTerminal(
+			() => ({
+				main: (
+					<Sidebar
+						model={model}
+						todo={new TodoHudModel()}
+						subagents={subagents}
+						rows={() => 48}
+						focused={() => true}
+						onEscape={() => {}}
+					/>
+				),
+			}),
+			{ columns, rows: 48, theme: loadThemeSync("dark") },
+		);
+		const screen = () => term.screen().join("\n");
+		try {
+			term.focus(term.surface.main()[0]!);
+			const before = screen();
+			const session = before.indexOf("Session Usage");
+			const provider = before.indexOf("Provider Usage");
+			expect(provider).toBeGreaterThan(session);
+			expect(before.slice(session, provider)).toContain("Context:");
+			expect(before.slice(session, provider)).not.toContain("25%");
+			for (const text of [
+				"Provider: provider-one",
+				"25%",
+				"1h 30m",
+				"70%",
+				"3d 8h",
+				"1/3",
+				"100 credits",
+				"Resets:",
+			])
+				expect(before.replace(/\s+/g, " ")).toContain(text);
+			expect(before.replace(/\s+/g, " ")).toContain("person@example.com");
+			expect(term.rows().every(row => visibleWidth(row) <= columns)).toBe(true);
+			model.selectedSection.set("provider-usage");
+			term.press("v");
+			expect(opened).toBe(1);
+			const helper = term.screen().findIndex(row => row.includes("v details"));
+			term.mouse({ row: helper, col: 4, button: "left", action: "press", mods: [] });
+			term.mouse({ row: helper, col: 4, button: "left", action: "release", mods: [] });
+			expect(opened).toBe(2);
+			term.press("enter");
+			expect(model.collapsed().has("provider-usage")).toBe(true);
+			expect(model.usageDetailsVisible()).toBe(true);
+			expect(screen()).toContain("Cost:");
+			expect(screen()).not.toContain("25%");
+			term.press("shift+tab");
+			expect(model.selectedSection()).toBe("usage");
+			term.press("enter");
+			expect(model.usageDetailsVisible()).toBe(false);
+			expect(model.collapsed().has("provider-usage")).toBe(true);
+			term.press("tab");
+			term.press("enter");
+			expect(screen()).toContain("25%");
+			expect(screen()).not.toContain("Cost:");
+			status.set({ ...status(), quota: undefined, activeAccount: { apiKey: true } });
+			term.render();
+			expect(screen()).toContain("API key");
+			expect(screen()).toContain("Usage unavailable");
+			expect(screen()).not.toContain("person@example.com");
+			expect(screen()).not.toContain("25%");
+			status.set({ ...status(), activeAccount: undefined });
+			term.render();
+			expect(screen()).toContain("Account: unavailable");
+			expect(screen()).not.toContain("API key");
 		} finally {
 			term.dispose();
 		}
@@ -394,8 +490,8 @@ describe("session sidebar", () => {
 			for (const hasTodo of [false, true]) {
 				todo.phases.set(hasTodo ? [{ name: "Plan", tasks: [{ content: "Work", status: "pending" }] }] : []);
 				const sections = hasTodo
-					? (["todo", "agents", "jobs", "stash", "ports", "session", "usage"] as const)
-					: (["agents", "jobs", "stash", "ports", "session", "usage"] as const);
+					? (["todo", "agents", "jobs", "stash", "ports", "session", "usage", "provider-usage"] as const)
+					: (["agents", "jobs", "stash", "ports", "session", "usage", "provider-usage"] as const);
 				model.selectedSection.set(sections[0]);
 				for (let index = 0; index < sections.length; index++) {
 					const selected = model.selectedSection();

@@ -31,6 +31,7 @@ import { getActiveProfile, getProjectDir } from "@oh-my-pi/pi-utils";
 import type { AgentViewSession } from "../../session/agent-session-handle";
 import { type AiuTotals, sessionAiu } from "../../session/aiu-billing";
 import { latestJobWidget } from "../../tools/details/job-widget";
+import { formatActiveAccountLabel } from "../../slash-commands/helpers/active-oauth-account";
 import {
 	BRAND_FADE_MS,
 	type StatusContext,
@@ -150,7 +151,7 @@ export class SessionStatusLine implements StatusLineModel {
 	readonly #modes = signal<StatusModes>({});
 	readonly #autoCompact = signal(true);
 	readonly #vcs = signal<VcsSnapshot | undefined>(undefined);
-	readonly #quota = signal<StatusFacts["quota"]>(undefined);
+	readonly #quota = signal<{ readonly key: string; readonly value: StatusFacts["quota"] } | undefined>(undefined);
 
 	#session: StatusSession;
 	#focusedAgentId: string | undefined;
@@ -241,6 +242,23 @@ export class SessionStatusLine implements StatusLineModel {
 	});
 
 	readonly #sessionFacts = computed(() => this.#buildSessionFacts());
+	/** One account snapshot owns both its safe display and the quota attribution key. */
+	readonly #usageContext = computed(() => {
+		this.#revision();
+		this.#toolRevision();
+		const session = this.#session;
+		const model = session.state.model ?? session.model;
+		const provider = model?.provider;
+		const modelId = model?.id;
+		const identity = provider ? statusLineHost.activeAccount(session, provider) : undefined;
+		const key = [
+			session.sessionManager.getSessionId(),
+			provider ?? "",
+			modelId ?? "",
+			JSON.stringify(identity ?? {}),
+		].join("\0");
+		return { provider, modelId, identity, key };
+	});
 	readonly #context = computed((previous: StatusFacts["context"] | undefined) => this.#readContext(previous));
 	readonly #jobs = computed((previous: Pick<StatusFacts, "jobs" | "jobGlance"> | undefined) => {
 		this.#revision();
@@ -261,10 +279,9 @@ export class SessionStatusLine implements StatusLineModel {
 		this.#toolRevision();
 		this.#usagePoll();
 		const session = this.#session;
-		const model = session.state.model ?? session.model;
 		const last = session.state.messages.at(-1);
 		const failedAt = last?.role === "assistant" && last.stopReason === "error" ? last.timestamp : undefined;
-		if (this.#live()) this.#syncUsage(model?.provider, model?.id, failedAt);
+		if (this.#live()) this.#syncUsage(this.#usageContext(), failedAt);
 		return session.getAnthropicSlowModeLabel();
 	});
 	readonly #speculation = computed(() => {
@@ -772,9 +789,21 @@ export class SessionStatusLine implements StatusLineModel {
 					? "ultrafast"
 					: "priority"
 				: undefined;
+		const account = this.#usageContext();
+		const accountLabel = formatActiveAccountLabel(account.identity);
+		const storedQuota = this.#quota();
+		const quota = storedQuota?.key === account.key ? storedQuota.value : undefined;
 
 		return {
 			...(model ? { model: statusModel(model) } : {}),
+			...(model
+				? {
+						activeAccount: {
+							...(accountLabel ? { label: accountLabel } : {}),
+							apiKey: account.identity?.credentialId !== undefined,
+						},
+					}
+				: {}),
 			...(thinkingLevel ? { thinkingLevel } : {}),
 			...(session.isAutoThinking ? { autoThinking: true } : {}),
 			...(session.isAutoThinking && session.autoResolvedThinkingLevel()
@@ -855,7 +884,7 @@ export class SessionStatusLine implements StatusLineModel {
 			...(this.#focusedAgentId === undefined && segments.includes("tree")
 				? { treePosition: this.#treePosition() }
 				: {}),
-			...(this.#quota() ? { quota: this.#quota() } : {}),
+			...(quota ? { quota } : {}),
 			hooks: [...this.#hooks()].sort(([a], [b]) => a.localeCompare(b)).map(([, text]) => text),
 		};
 	}
@@ -1026,16 +1055,17 @@ export class SessionStatusLine implements StatusLineModel {
 		if (event) this.#onCodexResetFireworks?.(event);
 	}
 
-	#syncUsage(provider: string | undefined, modelId: string | undefined, failedAt: number | undefined): void {
+	#syncUsage(
+		context: Parameters<typeof quotaFromReports>[1] & { readonly key: string },
+		failedAt: number | undefined,
+	): void {
 		const session = this.#session;
-		if (this.#disposed || !provider || !statusLineHost.canFetchUsageReports(session)) return;
-		const identity = statusLineHost.activeAccount(session, provider);
-		const key = [provider, modelId ?? "", JSON.stringify(identity ?? {})].join("\0");
+		const { key, provider } = context;
 		if (key !== this.#usageKey) {
 			this.#usageKey = key;
 			this.#usageFetchedAt = 0;
-			if (this.#quota.peek() !== undefined) queueMicrotask(() => this.#quota.set(undefined));
 		}
+		if (this.#disposed || !provider || !statusLineHost.canFetchUsageReports(session)) return;
 		// A failed turn may have just recorded a usage limit (a retry-after block): refresh now, not at the TTL.
 		if (failedAt !== undefined && failedAt !== this.#usageFailedAt) {
 			this.#usageFailedAt = failedAt;
@@ -1045,10 +1075,7 @@ export class SessionStatusLine implements StatusLineModel {
 		if (this.#usageInFlight) return;
 		if (!this.#usageAfterTurn && this.#usageFetchedAt > 0 && Date.now() - this.#usageFetchedAt < ttl) return;
 		this.#usageInFlight = true;
-		this.#usageTimer = setTimeout(
-			() => void this.#fetchUsage(session, key, { provider, modelId, identity }),
-			USAGE_START_DELAY_MS,
-		);
+		this.#usageTimer = setTimeout(() => void this.#fetchUsage(session, key, context), USAGE_START_DELAY_MS);
 		this.#usageTimer.unref?.();
 	}
 
@@ -1086,7 +1113,7 @@ export class SessionStatusLine implements StatusLineModel {
 			if (this.#disposed || this.#session !== session || this.#usageKey !== key) return;
 			if (sequence < this.#usageApplied) return;
 			this.#usageApplied = sequence;
-			this.#quota.set(quotaFromReports(reports, context, statusLineHost, Date.now()));
+			this.#quota.set({ key, value: quotaFromReports(reports, context, statusLineHost, Date.now()) });
 			if (this.#focusedAgentId === undefined && Array.isArray(reports) && this.#onResetExpiryNotice) {
 				const notice = statusLineHost.resetExpiryNotice?.(session, reports, Date.now());
 				if (notice) this.#onResetExpiryNotice(notice);
