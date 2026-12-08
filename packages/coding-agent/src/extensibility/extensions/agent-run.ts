@@ -145,8 +145,7 @@ export async function startExtensionAgent(
 			// Storage cannot cross threads: only a custom backend's owner is pinned to the registry's thread.
 			sessionStorage: sessionFile ? customSessionStorage(storage) : undefined,
 			status: "running",
-			activity: description,
-			history: { agent, resolvedModel: model },
+			history: { task: spec.task ?? description, agent, resolvedModel: model },
 			runsElsewhere: true,
 		},
 		null,
