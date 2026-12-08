@@ -8,7 +8,8 @@
  * and untiered groups outrank tiered ones.
  */
 import { RETRY_AFTER_WINDOW_ID, type UsageReport, usageSubscriptionPlan } from "@oh-my-pi/pi-ai";
-import { summarizeUsageResetCredits } from "../../session/usage-display";
+import { formatLimitTitle, summarizeUsageResetCredits } from "../../session/usage-display";
+import { formatRemainingOnlyTotal } from "../../slash-commands/helpers/usage-amounts";
 import type { StatusQuota } from "../../ui/status/facts";
 import type { CodexResetUsageSnapshot } from "../view-model/overlays/codex-reset-fireworks";
 import type { StatusAccountIdentity, StatusLineHost } from "../view-model/status-line/host";
@@ -107,29 +108,36 @@ export function quotaFromReports(
 	const groups = new Map<string, ScopeGroup>();
 	const resetReports: UsageReport[] = [];
 	const providerReports: UsageReport[] = [];
+	const balances: NonNullable<StatusQuota["balances"]>[number][] = [];
+	let planTier: string | undefined;
 	for (const report of reports) {
-		if (!isUsageReport(report)) continue;
-		if (context.provider && report.provider !== context.provider) continue;
-		providerReports.push(report);
+		if (isUsageReport(report) && (!context.provider || report.provider === context.provider))
+			providerReports.push(report);
+	}
+	// Without an active identity, several reports cannot identify the account whose figures to show.
+	for (const report of context.identity || providerReports.length === 1 ? providerReports : []) {
+		const planType = usageSubscriptionPlan(report) ?? report.metadata?.planType;
+		const reportPlan = typeof planType === "string" && planType.trim() ? planType.trim() : undefined;
+		if (!context.identity || reportMatchesExactIdentity(report, context.identity)) planTier ??= reportPlan;
 		if (report.resetCredits && (!context.identity || reportMatchesExactIdentity(report, context.identity))) {
 			resetReports.push(report);
 		}
 		for (const limit of report.limits) {
 			if (!limit?.scope || !limit.amount) continue;
 			if (context.identity && !host.limitMatchesActiveAccount(report, limit, context.identity)) continue;
+			const modelId = normalizeScopeValue(limit.scope.modelId);
+			if (modelId && modelId !== activeModelId) continue;
+			planTier ??= reportPlan;
+			const balance = formatRemainingOnlyTotal([limit]);
+			if (balance !== undefined) balances.push({ label: formatLimitTitle(limit), amount: balance });
 			const fraction = limit.amount.usedFraction;
 			if (typeof fraction !== "number") continue;
 			const durationMs = typeof limit.window?.durationMs === "number" ? limit.window.durationMs : undefined;
 			const windowClass = windowClassOf(limit.scope.windowId, durationMs, monthlyProvider);
 			if (!windowClass) continue;
-			const modelId = normalizeScopeValue(limit.scope.modelId);
-			if (modelId && modelId !== activeModelId) continue;
 			const rawTier = limit.scope.tier;
-			const planType = usageSubscriptionPlan(report) ?? report.metadata?.planType;
 			// Scoped tiers win; plan-wide tiers label otherwise-untiered windows.
-			const tier =
-				(typeof rawTier === "string" && rawTier.trim() ? rawTier.trim() : undefined) ??
-				(typeof planType === "string" && planType.trim() ? planType.trim() : undefined);
+			const tier = (typeof rawTier === "string" && rawTier.trim() ? rawTier.trim() : undefined) ?? reportPlan;
 			const normalizedTier = normalizeScopeValue(tier);
 			const key = `${modelId ?? ""}\0${normalizedTier ?? ""}`;
 			const priority = modelId ? (normalizedTier ? 1 : 0) : normalizedTier ? 3 : 2;
@@ -198,15 +206,18 @@ export function quotaFromReports(
 		}
 	}
 	const limitedAccounts = limitedAccountsOf(providerReports, activeModelId, now);
-	if (!fiveHour && !daily && !sevenDay && !monthly && !resetCredits && !limitedAccounts) return undefined;
+	const tier = selected?.tier ?? planTier;
+	if (!tier && !fiveHour && !daily && !sevenDay && !monthly && !resetCredits && !limitedAccounts && !balances.length)
+		return undefined;
 	return {
-		...(selected?.tier ? { tier: selected.tier } : {}),
+		...(tier ? { tier } : {}),
 		...(fiveHour ? { fiveHour } : {}),
 		...(daily ? { daily } : {}),
 		...(sevenDay ? { sevenDay } : {}),
 		...(monthly ? { monthly } : {}),
 		...(resetCredits ? { resetCredits } : {}),
 		...(limitedAccounts ? { limitedAccounts } : {}),
+		...(balances.length ? { balances } : {}),
 	};
 }
 

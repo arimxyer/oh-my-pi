@@ -266,7 +266,7 @@
 - `edit.autoRepair` no longer overwrites concurrent saves. Auto-repair and magic edits also omit prompt and reply contents from `model_usage.completion` entries ([#22270](https://github.com/can1357/oh-my-pi/pull/22270) by [@asuffield](https://github.com/asuffield)).
 ### Added
 
-- The sidebar has a separate Usage section for cost, context, tokens, cache use, and available account limits.
+- The sidebar has separate Session Usage and Provider Usage sections, with account limits, reset times, and a shortcut to `/usage`.
 - Sidebar TODO controls expand all stages and tasks or restore the compact view, using the same state as `/todo expand` and `/todo collapse`.
 
 ### Changed

@@ -546,23 +546,24 @@ function resetSpan(value: number, unit: "m" | "h"): string {
 	return hours > 0 ? `${Math.floor(value / 24)}d ${hours}h` : `${Math.floor(value / 24)}d`;
 }
 
-function usageSeg(input: SegInput): SegView | null {
-	const quota = input.facts.quota;
-	const resets = input.options.usage?.showResetCredits === false ? undefined : quota?.resetCredits;
+/** Separately readable quota rows, shared by the status bar and the provider sidebar. */
+export function quotaRows(
+	quota: StatusFacts["quota"],
+	showResetCredits = true,
+): readonly { readonly id: string; readonly spans: readonly TspSpan[] }[] {
+	const resets = showResetCredits ? quota?.resetCredits : undefined;
 	const limited = quota?.limitedAccounts;
-	if (!quota || (!quota.fiveHour && !quota.daily && !quota.sevenDay && !quota.monthly && !limited && !resets)) {
-		return null;
-	}
-	const groups: TspSpan[][] = [];
+	if (!quota) return [];
+	const groups: { id: string; spans: TspSpan[] }[] = [];
 	if (quota.tier) {
 		const tier = sanitizeStatusText(quota.tier);
-		if (tier) groups.push([span(tier.length > 40 ? `${tier.slice(0, 39)}…` : tier, nativeAccent(input, "accent"))]);
+		if (tier) groups.push({ id: "tier", spans: [span(tier.length > 40 ? `${tier.slice(0, 39)}…` : tier, "accent")] });
 	}
 	const window = (label: string, percent: number, reset: number | undefined, unit: "m" | "h", floor: boolean) => {
 		const whole = floor ? Math.floor(percent) : Math.round(percent);
 		const spans = [span(`${label} `), span(`${whole}%`, quotaColor(percent))];
 		if (reset !== undefined) spans.push(span(` (${resetSpan(reset, unit)})`, "muted"));
-		groups.push(spans);
+		groups.push({ id: label, spans });
 	};
 	if (quota.fiveHour) window("5h", quota.fiveHour.percent, quota.fiveHour.resetMinutes, "m", false);
 	if (quota.daily) window("1d", quota.daily.percent, quota.daily.resetMinutes, "m", false);
@@ -574,7 +575,7 @@ function usageSeg(input: SegInput): SegView | null {
 			span(`${limited.count}/${limited.total}`, limited.count < limited.total ? "warning" : "error"),
 		];
 		if (limited.resetMinutes !== undefined) spans.push(span(` (${resetSpan(limited.resetMinutes, "m")})`, "muted"));
-		groups.push(spans);
+		groups.push({ id: "limited", spans });
 	}
 	if (resets) {
 		let text = `✦ ${resets.bankedCount}`;
@@ -593,16 +594,28 @@ function usageSeg(input: SegInput): SegView | null {
 			: resets.redeemableCount > 0
 				? "success"
 				: "warning";
-		groups.push([span(text, color)]);
+		groups.push({ id: "resets", spans: [span(text, color)] });
 	}
+	for (const balance of quota.balances ?? []) {
+		groups.push({
+			id: "balance",
+			spans: [span(`${sanitizeStatusText(balance.label)}: `), span(sanitizeStatusText(balance.amount), "muted")],
+		});
+	}
+	return groups;
+}
+
+function usageSeg(input: SegInput): SegView | null {
+	const groups = quotaRows(input.facts.quota, input.options.usage?.showResetCredits !== false);
+	if (!groups.some(row => row.id !== "tier")) return null;
 	const spans: TspSpan[] = [];
 	const pieces: LookPiece[] = [{ icon: "time" }];
-	for (const group of groups) {
+	for (const { spans: group } of groups) {
 		if (spans.length > 0) {
 			spans.push(span(glyph(input, "sep.dot"), "dim"));
 			pieces.push({ icon: "sep.dot", space: "none" });
 		}
-		spans.push(...group);
+		for (const part of group) spans.push(part.s === "accent" ? span(part.t, nativeAccent(input, "accent")) : part);
 		for (const part of group)
 			pieces.push({ t: part.t, s: part.s === "accent" ? lookAccent(input, "accent") : part.s });
 	}

@@ -23,7 +23,7 @@ import type { SubagentHudModel } from "../dock/subagents";
 import { TodoHud, type TodoHudModel } from "../dock/todo";
 import { actionHintSpans, actionKey, keyHintSpans } from "../keys/hints";
 import { STATUS_COLOR, STATUS_SYMBOL } from "../overlays/pickers/agent-hub-model";
-import { effectiveStatusSettings, segmentView } from "../status/segments";
+import { effectiveStatusSettings, quotaRows, segmentView } from "../status/segments";
 import { SIDEBAR_SECTIONS, type SidebarModel, type SidebarSection, sidebarAgents, sidebarJobs } from "./model";
 import "./painter";
 
@@ -365,6 +365,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					model.source.peek()?.openPorts();
 					return true;
 				}
+				if (selectedSection() === "provider-usage" && id === "v") {
+					model.source.peek()?.openUsage();
+					return true;
+				}
 				if (nativeRendering() && NATIVE_SCROLL_KEYS[id])
 					scrollRequest.set({ by: NATIVE_SCROLL_KEYS[id]!, n: (scrollRequest.peek()?.n ?? 0) + 1 });
 				if (id === "up" || id === "down") model.scroll(id === "up" ? -1 : 1);
@@ -401,7 +405,10 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					const unit = model.services.peek().find(service => service.id === act.slice(8));
 					if (unit) source?.openService(unit);
 				} else if (act === "session") source?.openSession();
-				else if (act === "ports") source?.openPorts();
+				else if (act === "usage") {
+					model.selectedSection.set("provider-usage");
+					source?.openUsage();
+				} else if (act === "ports") source?.openPorts();
 				else if (act.startsWith("port:")) openPort(Number(act.slice(5)));
 				else if (act.startsWith("stash:")) {
 					const [owner, id] = act.slice(6).split("/");
@@ -744,7 +751,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 					)}
 					{section(
 						"usage",
-						"Usage",
+						"Session Usage",
 						() => undefined,
 						() => {
 							const source = model.source();
@@ -753,7 +760,6 @@ export function Sidebar(props: SidebarProps): JSXNode {
 							const settings = effectiveStatusSettings(source.statusSettings());
 							const cost = segmentView("cost", facts, settings);
 							const context = segmentView("context_pct", facts, settings);
-							const quota = segmentView("usage", facts, settings);
 							const { usage } = facts;
 							const contextKnown =
 								facts.context.window > 0 || facts.context.tokens > 0 || facts.context.percent !== null;
@@ -780,7 +786,48 @@ export function Sidebar(props: SidebarProps): JSXNode {
 										{ t: `${sep}write: `, s: "dim" },
 										{ t: formatNumber(usage.cacheWrite), s: "statusLineOutput" },
 									])}
-									{line([{ t: "Quota: ", s: "dim" }, ...(quota?.spans ?? [{ t: "unavailable", s: "muted" }])])}
+								</col>
+							);
+						},
+					)}
+					{section(
+						"provider-usage",
+						"Provider Usage",
+						() => undefined,
+						() => {
+							const source = model.source();
+							const facts = source?.facts();
+							const settings = source ? effectiveStatusSettings(source.statusSettings()) : undefined;
+							const rows = quotaRows(facts?.quota, settings?.segmentOptions?.usage?.showResetCredits !== false);
+							const account = facts?.activeAccount;
+							return (
+								<col>
+									{line([
+										{ t: "Provider: ", s: "dim" },
+										{ t: sidebarText(facts?.model?.provider ?? "unavailable"), s: "strong" },
+									])}
+									{line([
+										{ t: "Account: ", s: "dim" },
+										{
+											t: sidebarText(
+												account?.label ??
+													(account?.apiKey ? "API key (identity unavailable)" : "unavailable"),
+											),
+											s: "muted",
+										},
+									])}
+									{rows.map(row =>
+										line([
+											...(row.id === "tier"
+												? [{ t: "Tier: ", s: "dim" }]
+												: row.id === "resets"
+													? [{ t: "Resets: ", s: "dim" }]
+													: []),
+											...row.spans,
+										]),
+									)}
+									{!rows.some(row => row.id !== "tier") && line([{ t: "Usage unavailable", s: "muted" }])}
+									{line(keyHintSpans("v", "details"), "usage", { singleLine: true })}
 								</col>
 							);
 						},

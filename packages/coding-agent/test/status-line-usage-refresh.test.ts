@@ -453,6 +453,71 @@ describe("status line usage refresh", () => {
 		expect(calls).toBe(2);
 	});
 
+	it.each(["account", "provider", "model", "session"] as const)(
+		"hides the previous quota on the first %s-switch snapshot while the next report is pending",
+		async change => {
+			let accountId = "account-a";
+			let conversation = "conversation-a";
+			const model = { id: "model-a", provider: "anthropic", contextWindow: 200_000, input: ["text"] };
+			const pending = Promise.withResolvers<unknown>();
+			let calls = 0;
+			const current = session(
+				async () => {
+					calls++;
+					if (calls > 1) return pending.promise;
+					return [
+						claudeReport(42, {
+							metadata: { accountId, email: `${accountId}@example.com`, orgId: "team" },
+							limits: [limit("anthropic", "5h", 42, Date.now() + HOUR, { accountId })],
+						}),
+					];
+				},
+				"anthropic",
+				{
+					...withIdentity(() => ({ accountId, email: `${accountId}@example.com`, orgId: "team" })),
+					state: { messages: [], model },
+					model,
+					sessionManager: { getSessionId: () => conversation },
+				},
+			);
+			const line = statusLine(current, USAGE_ONLY);
+			await refresh(line);
+			expect(line.facts().quota?.fiveHour?.percent).toBe(42);
+			expect(line.facts().activeAccount?.label).toBe("account-a@example.com (team)");
+			if (change === "account") accountId = "account-b";
+			else if (change === "provider") model.provider = "other-provider";
+			else if (change === "model") model.id = "model-b";
+			else conversation = "conversation-b";
+			line.refresh();
+			expect(line.facts().quota).toBeUndefined();
+			if (change === "account") expect(line.facts().activeAccount?.label).toBe("account-b@example.com (team)");
+			vi.advanceTimersByTime(FETCH_DELAY_MS);
+			await flushStatus();
+			expect(calls).toBe(2);
+			expect(line.facts().quota).toBeUndefined();
+			pending.resolve([]);
+			await flushStatus();
+			expect(line.facts().quota).toBeUndefined();
+		},
+	);
+
+	it("does not invent an OAuth label for a pinned API key or an unidentified account", async () => {
+		let credentialId: number | undefined = 7;
+		const current = session(async () => [], "test-provider", {
+			modelRegistry: {
+				isUsingSubscription: () => false,
+				authStorage: { sessions: { sticky: () => (credentialId === undefined ? undefined : { credentialId }) } },
+			},
+		});
+		const line = statusLine(current);
+		expect(line.facts().activeAccount).toEqual({ apiKey: true });
+		credentialId = undefined;
+		line.refresh();
+		expect(line.facts().activeAccount).toEqual({ apiKey: false });
+		await refresh(line);
+		expect(line.facts().quota).toBeUndefined();
+	});
+
 	it("fetches the new model's usage when the model switches while a fetch is in flight", async () => {
 		const first = Promise.withResolvers<unknown>();
 		let calls = 0;

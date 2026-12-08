@@ -5,8 +5,8 @@ import type { AgentRecordLike } from "../../registry/agent-hub-types";
 import type { JobsPanelSnapshot } from "../overlays/pickers/jobs-panel";
 import type { SessionIdentity, StatusFacts, StatusLineSettings } from "../status/facts";
 
-export type SidebarSection = "todo" | "agents" | "jobs" | "stash" | "ports" | "session" | "usage";
-/** Display and Tab order: live work, session identity, then usage. */
+export type SidebarSection = "todo" | "agents" | "jobs" | "stash" | "ports" | "session" | "usage" | "provider-usage";
+/** Display and Tab order: live work, session identity, session usage, then provider usage. */
 export const SIDEBAR_SECTIONS: readonly SidebarSection[] = [
 	"todo",
 	"agents",
@@ -15,6 +15,7 @@ export const SIDEBAR_SECTIONS: readonly SidebarSection[] = [
 	"ports",
 	"session",
 	"usage",
+	"provider-usage",
 ];
 export const SIDEBAR_WIDTH = 36;
 
@@ -50,6 +51,7 @@ export interface SidebarSource {
 	openAgents(): void;
 	focusAgent(id: string): void;
 	openSession(): void;
+	openUsage(): void;
 	readonly activity: Accessor<string>;
 	toggleSidebar(): void;
 	/** Take sidebar keyboard focus, as `/sidebar focus` does. */
@@ -68,7 +70,7 @@ export class SidebarModel {
 	readonly sessionDetailsVisible = computed(
 		() => this.visible() && this.source() !== undefined && !this.collapsed().has("session"),
 	);
-	/** Billing falls back to the status bar independently when Usage folds. */
+	/** Billing falls back to the status bar independently when Session Usage folds. */
 	readonly usageDetailsVisible = computed(
 		() => this.visible() && this.source() !== undefined && !this.collapsed().has("usage"),
 	);

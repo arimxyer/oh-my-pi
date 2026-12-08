@@ -1083,11 +1083,15 @@ Commands and the shortcut change the current session. In Settings → Appearance
 Sidebar text wraps to the available width.
 The Session section shows the title, preset, model, and working directory with theme-colored labels and values.
 The title uses the normal session accent, unless `statusLine.sessionAccent` is off.
-The separate Usage section shows session cost, context occupancy, token counts, cache use, and available account limits.
-Usage uses the same billing and quota rules as the status line.
+Session Usage shows conversation cost, context occupancy, token counts, and cache use.
+Provider Usage shows the active provider and account, usage windows, reset times, and available credits.
+Both sections use the same billing and quota rules as the status line.
+Each section folds independently. Folding Provider Usage does not hide session cost.
+With Provider Usage selected, press `v` or click **Details** to open the `/usage` dashboard.
+Missing provider data stays unavailable; it does not mean zero usage.
 The status line hides its path and session title only while the side lane is visible and Session is expanded.
-It hides cost only while Usage is expanded in that lane.
-Folding either section restores its status-line fields. Hiding the lane or using a temporary panel restores both.
+It hides cost only while Session Usage is expanded in that lane.
+Folding Session or Session Usage restores its status-line fields. Hiding the lane or using a temporary panel restores both.
 The Subagents section lists running agents, the viewed agent, and the three latest finished agents; the agent hub keeps the rest.
 It draws the agents under Main, by which agent spawned which. Listed agents keep their ancestors.
 Running entries show elapsed time for the current run and current intent as a child row.

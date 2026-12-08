@@ -5,6 +5,7 @@ import * as projectPorts from "../src/exec/project-ports";
 import * as clipboard from "../src/utils/clipboard";
 import * as services from "../src/launch/services";
 import type { UnitSnapshot } from "../src/daemon/protocol";
+import * as activityClient from "../src/stats/activity-client";
 import { useModeHarness } from "./helpers/ucodingagen28";
 
 const shows = (screen: string[], text: string) => screen.some(row => row.includes(text));
@@ -32,7 +33,7 @@ describe("fullscreen sidebar integration", () => {
 	it("moves HUDs on responsive resize without changing preferences, duplicating todo, or stealing a draft", async () => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
 		cfgTuiSidebar.override(h.mode.settings, false);
-		h.term.frame.sidebar.collapsed.set(new Set(["ports"]));
+		h.term.frame.sidebar.collapsed.set(new Set(["ports", "provider-usage"]));
 		await h.mode.init({ suppressWelcomeIntro: true });
 		void h.mode.getUserInput();
 		h.mode.hud.todo.phases.set([{ name: "Plan", tasks: [{ content: "SIDEBAR TASK", status: "pending" }] }]);
@@ -53,6 +54,13 @@ describe("fullscreen sidebar integration", () => {
 		expect(h.mode.statusLine.facts().sessionDetailsInSidebar).toBe(true);
 		h.term.frame.sidebar.toggle("usage");
 		expect(h.mode.statusLine.facts().usageDetailsInSidebar).toBe(true);
+		h.term.frame.sidebar.toggle("provider-usage");
+		expect(h.mode.statusLine.facts().usageDetailsInSidebar).toBe(true);
+		h.term.frame.sidebar.toggle("usage");
+		expect(h.mode.statusLine.facts().usageDetailsInSidebar).toBeUndefined();
+		h.term.frame.sidebar.toggle("provider-usage");
+		expect(h.mode.statusLine.facts().usageDetailsInSidebar).toBeUndefined();
+		h.term.frame.sidebar.toggle("usage");
 		expect(
 			h.term
 				.screen()
@@ -124,7 +132,7 @@ describe("fullscreen sidebar integration", () => {
 	it.each([false, true])("keeps startup visibility %s separate from keyboard and mouse focus", async visible => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
 		cfgTuiSidebar.override(h.mode.settings, visible);
-		h.term.frame.sidebar.collapsed.set(new Set(["ports"]));
+		h.term.frame.sidebar.collapsed.set(new Set(["ports", "provider-usage"]));
 		await h.mode.init({ suppressWelcomeIntro: true });
 		void h.mode.getUserInput();
 		h.mode.present(() => jsx("text", { text: "MAIN CLICK TARGET" }));
@@ -171,7 +179,7 @@ describe("fullscreen sidebar integration", () => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
 		cfgComposerShape.set(h.mode.settings, "band");
 		cfgTuiSidebar.override(h.mode.settings, false);
-		h.term.frame.sidebar.collapsed.set(new Set(["ports"]));
+		h.term.frame.sidebar.collapsed.set(new Set(["ports", "provider-usage"]));
 		await h.mode.init({ suppressWelcomeIntro: true });
 		await h.mode.handleRenameCommand("SIDEBAR_TITLE");
 		void h.mode.getUserInput();
@@ -198,7 +206,7 @@ describe("fullscreen sidebar integration", () => {
 
 	it("opens the narrow fallback only on an explicit request and restores dock focus on close", async () => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
-		h.term.frame.sidebar.collapsed.set(new Set(["ports"]));
+		h.term.frame.sidebar.collapsed.set(new Set(["ports", "provider-usage"]));
 		h.term.resize(90, 26);
 		await h.mode.init({ suppressWelcomeIntro: true });
 		void h.mode.getUserInput();
@@ -236,10 +244,80 @@ describe("fullscreen sidebar integration", () => {
 	});
 
 	it.each([120, 80])(
+		"opens the existing usage dashboard from Provider Usage and restores focus at %i columns",
+		async columns => {
+			const reports = [
+				{
+					provider: "anthropic",
+					fetchedAt: Date.now(),
+					limits: [
+						{
+							id: "5h",
+							label: "5h",
+							scope: { provider: "anthropic", windowId: "5h" },
+							amount: { unit: "percent" as const, usedFraction: 0.25 },
+						},
+					],
+				},
+			];
+			vi.spyOn(activityClient, "loadDailyActivity").mockResolvedValue(undefined);
+			vi.spyOn(h.session, "fetchUsageReports").mockResolvedValue(reports);
+			const command = vi.spyOn(h.mode, "handleUsageCommand");
+			const dashboard = vi.spyOn(h.mode, "showUsageDashboard");
+			cfgTuiScreen.set(h.mode.settings, "fullscreen");
+			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "ports", "session", "usage"]));
+			h.term.resize(columns, 32);
+			await h.mode.init({ suppressWelcomeIntro: true });
+			void h.mode.getUserInput();
+			h.mode.composer.setRichText(["protected input"]);
+			h.mode.toggleSidebar(true);
+			h.mode.focusSidebar();
+			h.term.frame.sidebar.selectedSection.set("provider-usage");
+			await h.term.waitFor(screen => shows(screen, "Provider Usage") && shows(screen, "v details"));
+			const sidebarFocus = h.mode.shell.focused();
+			const sidebarSheet = h.mode.shell.overlays.top();
+			h.term.press("v");
+			await h.term.waitFor(() => dashboard.mock.calls.length === 1);
+			expect(command).toHaveBeenCalledTimes(1);
+			expect(dashboard.mock.calls[0]?.[0]).toEqual(reports);
+			expect(h.mode.shell.overlays.top()).not.toBe(sidebarSheet);
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			await h.term.settle();
+			if (sidebarSheet) expect(h.mode.shell.overlays.top()).toBe(sidebarSheet);
+			expect(h.mode.composer.text()).toBe("protected input");
+			h.term.frame.sidebar.selectedSection.set("agents");
+			await h.term.waitFor(screen => shows(screen, "v details"));
+			const screen = h.term.screen();
+			const row = screen.findIndex(line => line.includes("v details"));
+			h.term.mouse({ x: screen[row]!.indexOf("v details") + 1, y: row });
+			await h.term.waitFor(() => dashboard.mock.calls.length === 2);
+			expect(command).toHaveBeenCalledTimes(2);
+			expect(h.term.frame.sidebar.selectedSection()).toBe("provider-usage");
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			await h.term.settle();
+			expect(h.mode.composer.text()).toBe("protected input");
+			expect(h.term.frame.sidebar.selectedSection()).toBe("provider-usage");
+			h.term.press("v");
+			await h.term.waitFor(() => dashboard.mock.calls.length === 3);
+			expect(command).toHaveBeenCalledTimes(3);
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === sidebarFocus);
+			expect(h.mode.composer.text()).toBe("protected input");
+			h.term.press("escape");
+			await h.term.waitFor(() => h.mode.shell.focused() === h.mode.composer.field);
+			h.term.type(" kept");
+			expect(h.mode.composer.text()).toBe("protected input kept");
+			expect(h.session.sessionManager.buildSessionContext().messages).toEqual([]);
+		},
+	);
+
+	it.each([120, 80])(
 		"updates Stash and returns nested menu focus at %i columns without sending drafts",
 		async columns => {
 			cfgTuiScreen.set(h.mode.settings, "fullscreen");
-			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "ports", "session"]));
+			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "ports", "session", "provider-usage"]));
 			h.term.resize(columns, 32);
 			await h.mode.init({ suppressWelcomeIntro: true });
 			void h.mode.getUserInput();
@@ -342,7 +420,7 @@ describe("fullscreen sidebar integration", () => {
 		"opens fresh Ports details and restores nested focus at %i columns without sending",
 		async columns => {
 			cfgTuiScreen.set(h.mode.settings, "fullscreen");
-			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "ports", "session"]));
+			h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "ports", "session", "provider-usage"]));
 			h.term.resize(columns, 32);
 			await h.mode.init({ suppressWelcomeIntro: true });
 			void h.mode.getUserInput();
@@ -449,7 +527,7 @@ describe("fullscreen sidebar integration", () => {
 	it.each([120, 80])("requires an explicit protocol for clickable Ports at %i columns", async columns => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
 		cfgTuiSidebar.override(h.mode.settings, false);
-		h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "session"]));
+		h.term.frame.sidebar.collapsed.set(new Set(["agents", "jobs", "stash", "session", "provider-usage"]));
 		h.term.resize(columns, 32);
 		const result: projectPorts.ProjectPortsResult = {
 			status: "ok",
@@ -538,7 +616,7 @@ describe("fullscreen sidebar integration", () => {
 	it.each([140, 80])("compacts terminal Jobs without losing state or output at %i columns", async columns => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");
 		cfgTuiSidebar.override(h.mode.settings, false);
-		h.term.frame.sidebar.collapsed.set(new Set(["agents", "stash", "ports", "session"]));
+		h.term.frame.sidebar.collapsed.set(new Set(["agents", "stash", "ports", "session", "provider-usage"]));
 		h.term.resize(columns, 32);
 		let unit: UnitSnapshot = {
 			id: "service-fixture",

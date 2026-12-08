@@ -2084,6 +2084,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				else this.#focusSubagentFromHud(id);
 			},
 			openSession: () => void this.handleSessionCommand(),
+			openUsage: () => void this.handleUsageCommand(),
 			activity: () => {
 				const main = this.#trayMain.state(id => runsInlineAgent(this.#observerRegistry.getSessions(), id));
 				const row = this.hud.status.current();

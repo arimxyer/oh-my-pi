@@ -85,6 +85,8 @@ export interface StatusContext {
 /** Subscription quota windows of the active account (the `usage` segment). */
 export interface StatusQuota {
 	readonly tier?: string;
+	/** Prepaid balances, formatted by the shared usage amount rules. */
+	readonly balances?: readonly { readonly label: string; readonly amount: string }[];
 	readonly fiveHour?: { readonly percent: number; readonly resetMinutes?: number };
 	readonly daily?: { readonly percent: number; readonly resetMinutes?: number };
 	readonly sevenDay?: { readonly percent: number; readonly resetHours?: number };
@@ -115,6 +117,8 @@ export interface StatusAdvisor {
 /** One snapshot of everything the status line and footer show. */
 export interface StatusFacts {
 	readonly model?: StatusModel;
+	/** Safe active-account display only; never credentials or raw provider metadata. */
+	readonly activeAccount?: { readonly label?: string; readonly apiKey: boolean };
 	readonly thinkingLevel?: string;
 	readonly autoThinking?: boolean;
 	/** The level auto thinking resolved for the turn, once classified. */
@@ -132,7 +136,7 @@ export interface StatusFacts {
 	readonly focusedAgentId?: string;
 	/** The persistent sidebar's expanded Session section shows title and path instead of the status bar. */
 	readonly sessionDetailsInSidebar?: boolean;
-	/** The persistent sidebar's expanded Usage section shows billing instead of the status bar. */
+	/** The persistent sidebar's expanded Session Usage section shows billing instead of the status bar. */
 	readonly usageDetailsInSidebar?: boolean;
 	/** Active named profile (`work` → `π-work`). */
 	readonly profile?: string;

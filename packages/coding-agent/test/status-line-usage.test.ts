@@ -4,7 +4,7 @@ import type { SessionStatusLine } from "@oh-my-pi/pi-coding-agent/modes/interact
 import { quotaFromReports } from "@oh-my-pi/pi-coding-agent/modes/interactive/status-quota";
 import { statusLineHost } from "@oh-my-pi/pi-coding-agent/modes/status-line-host";
 import type { StatusQuota } from "@oh-my-pi/pi-coding-agent/ui/status/facts";
-import { effectiveStatusSettings, segmentView } from "@oh-my-pi/pi-coding-agent/ui/status/segments";
+import { effectiveStatusSettings, quotaRows, segmentView } from "@oh-my-pi/pi-coding-agent/ui/status/segments";
 import {
 	disposeStatusLines,
 	flushStatus,
@@ -134,6 +134,7 @@ describe("usage status-line segment", () => {
 	it("hides null usage and usage without visible windows", () => {
 		expect(quotaText()).toBeNull();
 		expect(quotaText({})).toBeNull();
+		expect(quotaText({ tier: "Team" })).toBeNull();
 	});
 
 	it("sanitizes tier labels before rendering", () => {
@@ -159,6 +160,68 @@ describe("usage status-line segment", () => {
 		expect(percentStyle(80)).toBe("error");
 		expect(percentStyle(24)).toBeDefined();
 		expect(percentStyle(24)).not.toBe("error");
+	});
+
+	it("projects separate readable rows without splitting formatted labels or reasons", () => {
+		const quota: StatusQuota = {
+			tier: "Team · West",
+			fiveHour: { percent: 25, resetMinutes: 90 },
+			sevenDay: { percent: 81, resetHours: 48 },
+			resetCredits: { bankedCount: 2, redeemableCount: 0, unavailableReason: "Wait · cooldown" },
+			balances: [{ label: "Prepaid", amount: "100 credits left" }],
+		};
+		const rows = quotaRows(quota);
+		expect(rows.map(row => row.id)).toEqual(["tier", "5h", "7d", "resets", "balance"]);
+		expect(rows[0]?.spans.map(span => span.t).join("")).toBe("Team · West");
+		expect(rows[3]?.spans.map(span => span.t).join("")).toContain("Wait · cooldown");
+		expect(rows[4]?.spans.map(span => span.t).join("")).toContain("100 credits left");
+		expect(quotaRows(quota, false).some(row => row.id === "resets")).toBe(false);
+		expect(quotaRows(undefined)).toEqual([]);
+	});
+
+	it("keeps prepaid balances scoped to the active provider, model and credential", () => {
+		const balance = (credentialId: number, remaining: number, modelId?: string) => ({
+			provider: "test-provider",
+			metadata: { credentialId },
+			limits: [
+				{
+					id: "balance",
+					label: "Credits",
+					scope: { provider: "test-provider", modelId },
+					amount: { unit: "credits", remaining },
+				},
+			],
+		});
+		const reports = [balance(1, 999), balance(2, 100), balance(2, 888, "other-model")];
+		const quota = quotaFromReports(
+			reports,
+			{ provider: "test-provider", modelId: "active-model", identity: { credentialId: 2 } },
+			statusLineHost,
+			Date.now(),
+		);
+		expect(quota?.balances).toEqual([{ label: "Credits", amount: "100 credits left" }]);
+		expect(quotaFromReports(reports, { provider: "test-provider" }, statusLineHost, Date.now())).toBeUndefined();
+		expect(quotaFromReports(reports, { provider: "missing" }, statusLineHost, Date.now())).toBeUndefined();
+	});
+
+	it("keeps a reported plan readable without inventing quota windows", () => {
+		const quota = quotaFromReports(
+			[{ provider: "test-provider", limits: [], metadata: { accountId: "active", subscriptionPlan: "Team" } }],
+			{ provider: "test-provider", identity: { accountId: "active" } },
+			statusLineHost,
+			Date.now(),
+		);
+		expect(quota).toEqual({ tier: "Team" });
+		expect(quotaRows(quota).map(row => row.id)).toEqual(["tier"]);
+		expect(quotaText(quota)).toBeNull();
+		expect(
+			quotaFromReports(
+				[{ provider: "test-provider", limits: [], metadata: { accountId: "other", subscriptionPlan: "Team" } }],
+				{ provider: "test-provider", identity: { accountId: "active" } },
+				statusLineHost,
+				Date.now(),
+			),
+		).toBeUndefined();
 	});
 
 	it.each<{ name: string; reports: object[]; options?: ScopeOptions; has: string[]; lacks?: string[] }>([
@@ -389,6 +452,7 @@ describe("usage status-line segment", () => {
 		async function repaint(line: SessionStatusLine): Promise<string> {
 			line.refresh();
 			lineText(line);
+			expect(line.facts().quota).toBeUndefined();
 			await flushStatus();
 			return lineText(line);
 		}
