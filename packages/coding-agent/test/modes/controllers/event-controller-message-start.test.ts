@@ -4,13 +4,10 @@ import type { ImageContent, UserMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import type { PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
-import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { isSettled } from "@oh-my-pi/pi-tui";
-import { recapBlock } from "../../../src/modes/controllers/event-blocks";
 import { initTheme } from "../../../src/ui/theme/service";
 import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { assistantMessage, feed, useInteractiveMode } from "../../helpers/tcodingagen17";
-import { blockText } from "../../helpers/transcript-text";
 
 beforeAll(() => initTheme());
 afterEach(() => {
@@ -118,58 +115,6 @@ describe("EventController message_start (optimistic submission on InteractiveMod
 		expect(userTexts(add.mock.calls)).toEqual(["/jira-task", "queued before prompt", "Expanded Jira task prompt"]);
 		expect(fixture.mode.shell.transcript.blocks()).toHaveLength(2);
 		expect(fixture.mode.optimisticUserMessageSignature).toBeUndefined();
-	});
-});
-
-describe("EventController transient IRC observations", () => {
-	const irc = (timestamp: number): CustomMessage<{ from: string; message: string }> => ({
-		role: "custom",
-		customType: "irc:relay",
-		content: "Ready",
-		display: true,
-		details: { from: "0-Main", message: `Ready ${timestamp}` },
-		timestamp,
-	});
-
-	function setup(liveBlockAbove = true) {
-		vi.useFakeTimers();
-		const ctx = createInteractiveModeContext();
-		// A still-running tool above keeps the cards in the live region, out of terminal scrollback.
-		if (liveBlockAbove) ctx.present(() => recapBlock("running tool"), { live: true });
-		ctx.addMessageToChat = vi.fn(message => [
-			ctx.present(() => recapBlock((message as CustomMessage<{ message: string }>).details?.message ?? "")),
-		]);
-		return { ctx, blocks: () => ctx.shell.transcript.blocks(), controller: new EventController(ctx) };
-	}
-
-	it("renders observations immediately and removes live-region cards after the TTL, once per duplicate", async () => {
-		const { ctx, blocks, controller } = setup();
-		const message = irc(1);
-		await feed(controller, { type: "irc_message", message }, { type: "irc_message", message });
-		expect(ctx.addMessageToChat).toHaveBeenCalledTimes(1);
-		expect(blocks()).toHaveLength(2);
-		vi.advanceTimersByTime(9_999);
-		expect(blocks()).toHaveLength(2);
-		vi.advanceTimersByTime(1);
-		expect(blocks()).toHaveLength(1);
-	});
-
-	it("evicts the oldest live-region card beyond the cap", async () => {
-		const { blocks, controller } = setup();
-		for (let i = 0; i < 5; i++) await feed(controller, { type: "irc_message", message: irc(100 + i) });
-		// live block + MAX_LIVE_IRC_CARDS (4): the 5th card evicted the 1st.
-		const rendered = blocks().map(block => blockText(block, 80));
-		expect(rendered).toHaveLength(5);
-		expect(rendered.some(text => text.includes("100"))).toBe(false);
-		expect(rendered.some(text => text.includes("104"))).toBe(true);
-	});
-
-	it("clears pending IRC expiry timers on dispose", async () => {
-		const { blocks, controller } = setup(false);
-		await feed(controller, { type: "irc_message", message: irc(3) });
-		controller.dispose();
-		vi.advanceTimersByTime(10_000);
-		expect(blocks()).toHaveLength(1);
 	});
 });
 

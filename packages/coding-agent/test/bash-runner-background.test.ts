@@ -110,6 +110,7 @@ describe("manual bash background ownership", () => {
 				"abort",
 				() =>
 					completion.resolve({
+						jobs: [],
 						cancelled: true,
 						timedOut: false,
 						exited: false,
@@ -156,6 +157,7 @@ describe("manual bash background ownership", () => {
 			nativeSignal: nativeSignal!,
 			finish: (exitCode: number) =>
 				completion.resolve({
+					jobs: [],
 					exitCode,
 					cancelled: false,
 					timedOut: false,

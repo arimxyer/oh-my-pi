@@ -80,12 +80,7 @@ function paintMcp(node: UiNode, cx: PaintContext): Block {
 	}
 	const lines =
 		expanded && term.args
-			? [
-					theme.fg("dim", "Args"),
-					...jsonRows(theme, term.args, EXPANDED_JSON).rows,
-					"",
-					...output,
-				]
+			? [theme.fg("dim", "Args"), ...jsonRows(theme, term.args, EXPANDED_JSON).rows, "", ...output]
 			: output;
 	for (const line of lines) rows.push(...(line === "" ? [""] : wrap(line, cx.width)));
 	if (hint) rows.push(...wrap(hint, cx.width));
