@@ -224,8 +224,7 @@ export function paintHookPanel(
 		`${selectNavGlyphs()} navigate  ${bindingGlyph("tui.select.confirm", "enter")} select  ${bindingGlyph("tui.select.cancel", "escape")} cancel`;
 	const footer = ["", ...wrap(theme.style("dim", help), inner), ""];
 	const details: string[] = [];
-	if (!term.detailWindow)
-		for (const line of term.details) details.push(...wrap(theme.style("accent", line), inner));
+	if (!term.detailWindow) for (const line of term.details) details.push(...wrap(theme.style("accent", line), inner));
 	const detailReserve = term.detailWindow ? 2 : details.length;
 	const listBudget =
 		term.maxRows === undefined
@@ -277,8 +276,7 @@ export function paintHookPanel(
 	if (term.maxRows !== undefined)
 		details.length = Math.min(details.length, Math.max(0, term.maxRows - body.length - 3));
 	body.splice(1, 0, ...details, "");
-	if (onOption && optionHits)
-		for (const hit of optionHits) onOption(hit.row + details.length + 1, hit.id);
+	if (onOption && optionHits) for (const hit of optionHits) onOption(hit.row + details.length + 1, hit.id);
 	return [boxTop(theme, width, term.title), ...body.map(row => boxRow(theme, width, row)), boxBottom(theme, width)];
 }
 

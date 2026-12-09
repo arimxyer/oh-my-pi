@@ -79,11 +79,6 @@ function setup() {
 	};
 }
 
-const header = (group: PendingTool | undefined) =>
-	blockText(group!.block)
-		.split("\n")
-		.find(line => line.trim() !== "") ?? "";
-
 /** A completed turn with token usage shown. */
 async function usageTurn(content: Block[]) {
 	cfgDisplayShowTokenUsage.set(settings, true);
@@ -105,8 +100,10 @@ describe("EventController read-group accretion", () => {
 
 		const groups = readGroups();
 		expect(groups).toHaveLength(2);
-		expect(header(groups[0])).toContain("Read (3)");
-		expect(header(groups[1])).toContain("Read (2)");
+		expect(groups.map(group => group.group!.entries().map(entry => entry.path))).toEqual([
+			["a.ts:180-250", "b.ts:1-120", "c.ts:1-220"],
+			["d.ts:1-40", "e.ts:1-40"],
+		]);
 	});
 
 	it("nests a read-only completion's usage inside the active group", async () => {
@@ -135,7 +132,7 @@ describe("EventController read-group accretion", () => {
 		const { controller, stream, readGroups } = setup();
 		await stream([read("a.ts:1-50")]);
 		const [group] = readGroups();
-		// The active run stays live so its header can re-layout from `Read <path>` to `Read (N)`.
+		// The active run stays live so its header can re-layout as reads join it.
 		expect(isSettled(group!.block.node)).toBe(false);
 		// Settled reads alone do not commit it: only a finalized group with no in-flight results does.
 		await feed(controller, {

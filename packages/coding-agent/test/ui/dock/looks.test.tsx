@@ -434,7 +434,7 @@ describe("job lines", () => {
 
 test("main navigation stays separate from header folding when agents finish or the terminal narrows", () => {
 	const model = new SubagentHudModel();
-	model.entries.set([{ id: "Worker", displayId: "Worker" }]);
+	model.entries.set([{ id: "Worker" }]);
 	model.viewing.set(true);
 	model.hubKey.set("ctrl+shift+a");
 	const focused: string[] = [];
@@ -491,7 +491,7 @@ describe("dock section headers", () => {
 			]);
 			const agents = new SubagentHudModel();
 			agents.expanded.set(expanded);
-			agents.entries.set(["A", "B", "C", "D"].map(id => ({ id, displayId: id })));
+			agents.entries.set(["A", "B", "C", "D"].map(id => ({ id })));
 			let focused: string | undefined;
 			let toggles = 0;
 			agents.onFocus = id => {
@@ -535,7 +535,7 @@ describe("dock section headers", () => {
 							.tasks.map((task, index) => (index === 0 ? { ...task, status: "completed" } : task)),
 					},
 				]);
-				agents.entries.set([...agents.entries(), { id: "E", displayId: "E" }]);
+				agents.entries.set([...agents.entries(), { id: "E" }]);
 				term.render();
 				expect(term.screen().filter(line => line.trim())).toEqual([" ▸ TODO 1/8", " ▸ Subagents · 5 running"]);
 				clickHeader("TODO");
@@ -563,7 +563,7 @@ describe("dock section headers", () => {
 				const model = new SubagentHudModel();
 				model.livePreview.set(true);
 				model.collapsed.set(true);
-				model.entries.set([{ id: "A", displayId: "A", call: { tool: "bash", live: true, startedAt: NOW - 6200 } }]);
+				model.entries.set([{ id: "A", call: { tool: "bash", live: true, startedAt: NOW - 6200 } }]);
 				const node = resolveChildren(<SubagentHud model={model} />)()[0]!;
 				let clockReads = 0;
 				const clockEnv = {
@@ -592,7 +592,7 @@ describe("dock section headers", () => {
 		todo.phases.set([{ name: "Plan", tasks: [{ content: "task", status: "pending" }] }]);
 		todo.collapsed.set(true);
 		const agents = new SubagentHudModel();
-		agents.entries.set([{ id: "A", displayId: "A" }]);
+		agents.entries.set([{ id: "A" }]);
 		agents.hubKey.set("ctrl+shift+a");
 		agents.collapsed.set(true);
 		for (const width of [0, 1, 2, 4, 8, 18]) {
