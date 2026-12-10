@@ -18,6 +18,7 @@ import {
 } from "../../../modes/view-model/overlays/usage-row";
 import { outputRate } from "../../../utils/token-rate";
 import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
+import { STEP_CAPTION_MAX_WIDTH } from "../../../utils/caption";
 import "../../styles/panels/usage-row";
 import { formatCost } from "./usage-dashboard-model";
 
@@ -114,6 +115,12 @@ function stepSummarySpans(caption: string): TspSpan[] {
 	];
 }
 
+/** Caption-only face, read in its caller's reactive scope so grouped requests share one metrics row. */
+export function StepSummary(props: Pick<UsageRowProps, "summary">): JSXNode {
+	const caption = stepCaption(read(props.summary));
+	return caption ? <text spans={stepSummarySpans(caption)} /> : undefined;
+}
+
 /** The metrics line (`omp.usage.turn`) alone. */
 function MetricsRow(props: UsageRowProps): JSXNode {
 	const rate = throughput(props);
@@ -149,12 +156,12 @@ function MetricsRow(props: UsageRowProps): JSXNode {
 export function UsageRow(props: UsageRowProps): JSXNode {
 	const metricsRow = <MetricsRow {...props} />;
 	return () => {
-		const caption = stepCaption(read(props.summary));
+		const caption = StepSummary(props);
 		// A caption arriving after the request ends sits above the unchanged metrics.
 		if (!caption) return metricsRow;
 		return (
 			<col role="omp.usage.step" gap="none">
-				<text spans={stepSummarySpans(caption)} />
+				{caption}
 				{metricsRow}
 			</col>
 		);

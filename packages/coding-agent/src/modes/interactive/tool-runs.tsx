@@ -10,6 +10,7 @@ import {
 	effect,
 	type JSXNode,
 	type Signal,
+	read,
 	signal,
 	type UiNode,
 	untrack,
@@ -17,7 +18,7 @@ import {
 import type { TranscriptBlock } from "../../ui/shell";
 import type { ActivityEdge } from "../../ui/transcript/activity-tree";
 import { activityLabelSummary, messageActivityLabel } from "../../ui/transcript/activity-label";
-import { UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
+import { StepSummary, UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import type { TranscriptEntry } from "../types";
 
 /** A block's contribution to its activity summary. */
@@ -183,6 +184,7 @@ export class ToolRuns {
 							member.running(),
 							member.failed(),
 							member.failedJobs?.(),
+							read(member.usage?.summary),
 						].join(":")
 					: "";
 			if (previous !== undefined && previous !== key && current) {
@@ -271,10 +273,15 @@ export class ToolRuns {
 		let timestamp: number | undefined;
 		let turnElapsedMs: number | undefined;
 		let last: UsageRowProps | undefined;
+		let captions: JSXNode[] | undefined;
 		for (const entry of run) {
 			const props = members.get(entry)?.usage;
 			if (!props) continue;
 			last = props;
+			if (props.summary !== undefined) {
+				const summary = props.summary;
+				(captions ??= []).push(() => StepSummary({ summary }));
+			}
 			requests++;
 			usage.input += props.usage.input;
 			usage.output += props.usage.output;
@@ -289,7 +296,7 @@ export class ToolRuns {
 			if (props.turnElapsedMs !== undefined) turnElapsedMs = Math.max(turnElapsedMs ?? 0, props.turnElapsedMs);
 		}
 		if (!last) return undefined;
-		return (
+		const metrics = (
 			<UsageRow
 				usage={{ ...usage, ...(priced ? { cost: { total: cost } } : {}) }}
 				requests={requests}
@@ -299,6 +306,13 @@ export class ToolRuns {
 				turnElapsedMs={turnElapsedMs}
 				hour12={last.hour12}
 			/>
+		);
+		if (!captions) return metrics;
+		return (
+			<col gap="none">
+				{captions}
+				{metrics}
+			</col>
 		);
 	}
 
