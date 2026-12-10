@@ -15,6 +15,7 @@ import { replaceTabs, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { jobTreeGuide, type JobTreePlace } from "../../../modes/view-model/overlays/job-tree";
 import type { JobWidgetView } from "../../../tools/details/job-widget";
+import type { ComposerLane } from "../../overlays/sheet";
 import { jobWidgetRows } from "../tools/jobs/widget";
 import { bindingGlyph, boxRows, selectNavGlyphs, termOf } from "../panels/common";
 
@@ -56,7 +57,7 @@ export type JobsSheetTerm = {
 	/** The selected job runs and the sheet may cancel it (`x`). */
 	readonly cancellable: boolean;
 	/** The conversation lane above the lower dock, and the dock rows to leave visible below. */
-	readonly lane?: { readonly columns: number; readonly rows: number; readonly below: number };
+	readonly lane?: ComposerLane;
 	readonly detail?: JobsTermDetail;
 };
 
@@ -199,15 +200,4 @@ defineRoleWidget("col", "omp.jobs.sheet", {
 		cx.emit({ type: "action", key: cx.keypath, act, mods: mouse.mods });
 		return true;
 	},
-});
-
-defineRolePainter("overlay", "omp.jobs.lane", (node, cx): Block => {
-	const panel = node.children()[0];
-	if (!panel) return EMPTY_BLOCK;
-	const block = cx.paint(panel, cx.width);
-	const below = termOf<JobsSheetTerm>(panel).lane?.below ?? 0;
-	// Empty cells preserve the dock underneath while the bottom anchor places the box above it.
-	return below === 0 || block.rows.length === 0
-		? block
-		: { ...block, rows: [...block.rows, ...Array<string>(below).fill("")] };
 });

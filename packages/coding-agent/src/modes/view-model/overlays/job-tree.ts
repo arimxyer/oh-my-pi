@@ -34,6 +34,10 @@ export type JobTreeRow<J extends JobTreeJob> =
 	| (JobTreePlace & { readonly kind: "job"; readonly job: J; readonly agent?: JobTreeAgent })
 	| (JobTreePlace & { readonly kind: "agent"; readonly agent: JobTreeAgent });
 
+/** The ambient main row has no registry record; agent rows keep their original record. */
+export type AgentTreeRow<A extends JobTreeAgent> = JobTreePlace &
+	({ readonly kind: "root" } | { readonly kind: "agent"; readonly agent: A });
+
 interface TreeNode<J> {
 	job?: J;
 	agent?: JobTreeAgent;
@@ -78,35 +82,37 @@ export function buildJobTree<J extends JobTreeJob>(
 		(owner?.children ?? top).push({ job, children: [], size: 0, running: false, startTime: Infinity });
 	}
 	settle(top);
-	return flatten(top);
+	return flatten<TreeNode<J>, JobTreeRow<J>>(top, (node, place) =>
+		node.job
+			? { ...place, kind: "job", job: node.job, agent: node.agent }
+			: { ...place, kind: "agent", agent: node.agent! },
+	);
 }
 
 /**
- * `agents` as tree rows under one root row, by their parent links, siblings in input order. `root`
- * heads the tree; an agent whose parent is the root, unlisted, or a link that would close a cycle,
- * sits directly under it.
+ * `agents` as tree rows under one explicit root row, by their parent links, siblings in input order.
+ * An agent whose parent is the root, unlisted, or a link that would close a cycle sits directly under it.
  */
-export function buildAgentTree(
-	root: JobTreeAgent,
-	agents: readonly JobTreeAgent[],
-): (JobTreePlace & { readonly agent: JobTreeAgent })[] {
-	const node = (agent: JobTreeAgent): TreeNode<JobTreeJob> => ({
-		agent,
-		children: [],
-		size: 0,
-		running: false,
-		startTime: Infinity,
-	});
-	const top = node(root);
-	const agentNodes = new Map<string, TreeNode<JobTreeJob>>();
-	for (const agent of agents) if (agent.id !== root.id) agentNodes.set(agent.id, node(agent));
+export function buildAgentTree<A extends JobTreeAgent>(rootId: string, agents: readonly A[]): AgentTreeRow<A>[] {
+	interface AgentNode {
+		readonly agent?: A;
+		readonly children: AgentNode[];
+	}
+	const top: AgentNode = { children: [] };
+	const agentNodes = new Map<string, AgentNode>();
+	for (const agent of agents) if (agent.id !== rootId) agentNodes.set(agent.id, { agent, children: [] });
 	for (const child of agentNodes.values())
 		(parentNode(agentNodes, child.agent!)?.children ?? top.children).push(child);
-	return flatten([top]).flatMap(row => (row.kind === "agent" ? [row] : []));
+	return flatten<AgentNode, AgentTreeRow<A>>([top], (node, place) =>
+		node.agent ? { ...place, kind: "agent", agent: node.agent } : { ...place, kind: "root" },
+	);
 }
 
 /** `agent`'s parent node, or undefined for the top level: the root, an unknown agent, or a link that would close a cycle. */
-function parentNode<J>(agentNodes: ReadonlyMap<string, TreeNode<J>>, agent: JobTreeAgent): TreeNode<J> | undefined {
+function parentNode<N extends { readonly agent?: JobTreeAgent }>(
+	agentNodes: ReadonlyMap<string, N>,
+	agent: JobTreeAgent,
+): N | undefined {
 	const parent = agent.parentId === undefined ? undefined : agentNodes.get(agent.parentId);
 	if (!parent) return undefined;
 	const seen = new Set<string>();
@@ -154,10 +160,13 @@ function compareNodes<J>(a: TreeNode<J>, b: TreeNode<J>): number {
 }
 
 /** Depth-first rows of `top`, iteratively so lineage depth stays unbounded. */
-function flatten<J extends JobTreeJob>(top: readonly TreeNode<J>[]): JobTreeRow<J>[] {
-	const out: JobTreeRow<J>[] = [];
-	const stack: { node: TreeNode<J>; depth: number; rails: readonly boolean[]; last: boolean }[] = [];
-	const push = (level: readonly TreeNode<J>[], depth: number, rails: readonly boolean[]): void => {
+function flatten<N extends { readonly children: readonly N[] }, R>(
+	top: readonly N[],
+	row: (node: N, place: JobTreePlace) => R,
+): R[] {
+	const out: R[] = [];
+	const stack: { node: N; depth: number; rails: readonly boolean[]; last: boolean }[] = [];
+	const push = (level: readonly N[], depth: number, rails: readonly boolean[]): void => {
 		for (let i = level.length - 1; i >= 0; i--) {
 			stack.push({ node: level[i], depth, rails, last: i === level.length - 1 });
 		}
@@ -166,8 +175,7 @@ function flatten<J extends JobTreeJob>(top: readonly TreeNode<J>[]): JobTreeRow<
 	while (stack.length > 0) {
 		const { node, depth, rails, last } = stack.pop()!;
 		const place = { depth, rails, last, parent: node.children.length > 0 };
-		if (node.job) out.push({ ...place, kind: "job", job: node.job, agent: node.agent });
-		else if (node.agent) out.push({ ...place, kind: "agent", agent: node.agent });
+		out.push(row(node, place));
 		// The top level draws no rail, so its children's rails start empty.
 		push(node.children, depth + 1, depth === 0 ? [] : [...rails, !last]);
 	}

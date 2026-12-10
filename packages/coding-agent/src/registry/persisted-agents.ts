@@ -171,14 +171,21 @@ export function resolvedFileInSessionTree(file: string, root: SessionTreeRoot): 
 }
 
 /**
- * Whether `ref` is an agent of the session whose transcript is `rootSessionFile`: the
+ * Whether `ref` belongs to the session by recorded root id or transcript path. The
  * process-global registry keeps earlier sessions' agents (a `/resume` leaves the last one's
  * behind), whose transcripts sit outside its artifacts tree. File-less refs belong, and so does
- * every ref while there is no root to compare against.
+ * every ref while there is no root transcript to compare against.
  */
-export function isSessionTreeRef(ref: { sessionFile: string | null }, rootSessionFile: string | undefined): boolean {
+export function isSessionTreeRef(
+	ref: { sessionFile: string | null; history?: { rootSessionId?: string } },
+	rootSessionFile: string | undefined,
+	rootSessionId?: string,
+): boolean {
 	if (!rootSessionFile || !ref.sessionFile) return true;
-	return resolvedFileInSessionTree(resolvedRefFile(ref, ref.sessionFile), sessionTreeRoot(rootSessionFile));
+	return (
+		(rootSessionId !== undefined && ref.history?.rootSessionId === rootSessionId) ||
+		resolvedFileInSessionTree(resolvedRefFile(ref, ref.sessionFile), sessionTreeRoot(rootSessionFile))
+	);
 }
 
 /** Keep old parked trees out of a new/current session's model-facing roster. */

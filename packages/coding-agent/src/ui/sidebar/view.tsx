@@ -466,11 +466,8 @@ export function Sidebar(props: SidebarProps): JSXNode {
 									const viewed = model.source()?.viewedAgent();
 									// Viewing a subagent turns the main row into the way back, through the HUD's own route.
 									const viewing = props.subagents.viewing();
-									const shown = new Map(listed().shown.map(agent => [agent.id, agent]));
-									return buildAgentTree({ id: MAIN_AGENT_ID }, [...shown.values()]).flatMap(row => {
-										const agent = shown.get(row.agent.id);
-										// The root is the main session, which has no listed record.
-										if (!agent)
+									return buildAgentTree(MAIN_AGENT_ID, listed().shown).flatMap(row => {
+										if (row.kind === "root")
 											return line(
 												[
 													{
@@ -485,6 +482,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 												viewing ? `subagents.focus=${MAIN_AGENT_ID}` : `agent:${MAIN_AGENT_ID}`,
 												{ hang: [{ t: treeHang(row, ""), s: "dim" }] },
 											);
+										const agent = row.agent;
 										return agentRows(agent, row, {
 											viewed: agent.id === viewed,
 											waiting: waiting().has(agent.id),
