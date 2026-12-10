@@ -568,7 +568,9 @@ export class EventController {
 	 * The newest standalone usage row's step and the signal that captions it (`display.stepSummaries`), set
 	 * where the row is presented and taken at `turn_end`.
 	 */
-	#stepCaption: { timestamp: number; summary: Signal<string | undefined> } | undefined;
+	#stepCaption:
+		| { timestamp: number; summary: Signal<string | undefined>; owner: AgentViewSession; sessionId: string }
+		| undefined;
 	static readonly #MESSAGE_UPDATE_COALESCE_MS = 33;
 
 	constructor(private ctx: InteractiveModeContext) {
@@ -2528,12 +2530,27 @@ export class EventController {
 		if (event.toolResults.length === 0) return;
 		if (message.stopReason === "aborted" || message.stopReason === "error") return;
 		if (this.ctx.collabGuest) return;
-		const owner = this.ctx.viewSession;
+		const { owner, sessionId } = caption;
 		if (!isLocalAgentSession(owner) || owner.isAborting) return;
+		const manager = owner.sessionManager;
+		if (manager.getSessionId() !== sessionId) return;
 		const digest = buildStepDigest(message, event.toolResults, owner.obfuscator);
 		void (async () => {
 			await owner.settleInFlightMessagePersistence();
-			const journal = journalCompletion(owner.sessionManager, { purpose: STEP_SUMMARY_PURPOSE, role: "tiny" });
+			if (manager.getSessionId() !== sessionId) return;
+			// Dispatch can trail later persisted steps: the live leaf no longer identifies this assistant.
+			const entry = manager
+				.getEntriesView()
+				.findLast(entry => entry.type === "message" && entry.message === message);
+			if (!entry) return;
+			const journal = journalCompletion(
+				{
+					getSessionId: () => sessionId,
+					getLeafId: () => entry.id,
+					appendModelUsage: (usage, anchor) => manager.appendModelUsage(usage, anchor),
+				},
+				{ purpose: STEP_SUMMARY_PURPOSE, role: "tiny" },
+			);
 			const reply = await requestStepSummary(owner, digest, journal);
 			if (reply) caption.summary.set(normalizeStepSummary(owner.obfuscator?.deobfuscate(reply) ?? reply));
 		})()
@@ -2946,7 +2963,8 @@ export class EventController {
 						turnElapsedMs: turnElapsed,
 						summary,
 					});
-					this.#stepCaption = { timestamp, summary };
+					const owner = this.ctx.viewSession;
+					this.#stepCaption = { timestamp, summary, owner, sessionId: owner.sessionManager.getSessionId() };
 				}
 			}
 			if (displayMessage === event.message) this.ctx.transcriptBlocks.set(event.message, streaming.block);

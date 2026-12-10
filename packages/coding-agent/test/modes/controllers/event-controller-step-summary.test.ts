@@ -14,6 +14,7 @@ import { SecretObfuscator } from "@oh-my-pi/pi-coding-agent/secrets/obfuscator";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { RequestMonitor } from "@oh-my-pi/pi-coding-agent/session/request-trace";
 import { STEP_SUMMARY_MARKER } from "@oh-my-pi/pi-coding-agent/utils/caption";
+import { stepSummariesFromUsage } from "@oh-my-pi/pi-coding-agent/step-summary/step-summarizer";
 import * as runStatus from "@oh-my-pi/pi-coding-agent/utils/run-status";
 import * as terminalSession from "@oh-my-pi/pi-tui/driver/session";
 import { initTheme } from "../../../src/ui/theme/service";
@@ -137,6 +138,8 @@ interface StepOptions {
 	stopReason?: AssistantMessage["stopReason"];
 	/** Leave the tool results out of the session, as while their persistence is still in flight. */
 	persistResults?: boolean;
+	/** Queue `turn_end` separately to model a backed-up UI event pipeline. */
+	deferTurnEnd?: boolean;
 }
 
 /**
@@ -177,16 +180,18 @@ async function runStep(
 			];
 	await controller.handleEvent({ type: "message_start", message } as AgentSessionEvent);
 	await controller.handleEvent({ type: "message_update", message } as AgentSessionEvent);
-	ctx.sessionManager.appendMessage(message);
+	const assistantEntryId = ctx.sessionManager.appendMessage(message);
 	await controller.handleEvent({ type: "message_end", message } as AgentSessionEvent);
 	if (options.persistResults !== false) {
 		for (const toolResult of toolResults) ctx.sessionManager.appendMessage(toolResult);
 	}
 	const lastEntryId = ctx.sessionManager.getLeafId();
-	await controller.handleEvent({ type: "turn_end", message, toolResults } as unknown as AgentSessionEvent);
-	// A caption is requested once the step's messages are persisted, a turn after `turn_end`.
-	await nextTurn();
-	return { message, toolResults, lastEntryId };
+	if (!options.deferTurnEnd) {
+		await controller.handleEvent({ type: "turn_end", message, toolResults } as unknown as AgentSessionEvent);
+		// A caption is requested once the step's messages are persisted, a turn after `turn_end`.
+		await nextTurn();
+	}
+	return { message, toolResults, assistantEntryId, lastEntryId };
 }
 
 /** Blocks drawing a step's usage (4242 in → `4.2K`): a read group that took it in, or a standalone row. */
@@ -210,16 +215,60 @@ describe("EventController step captions", () => {
 		const controller = new EventController(ctx);
 		await controller.handleEvent(AGENT_START);
 
-		const { lastEntryId } = await runStep(ctx, controller, "a");
+		const { assistantEntryId } = await runStep(ctx, controller, "a");
 
 		const [row] = usageBlocks(ctx);
 		expect(blockText(row!)).toContain(`${STEP_SUMMARY_MARKER} Ran the parser tests`);
 		expect(complete).toHaveBeenCalledTimes(1);
 		const [saved, ...others] = usageEntries(ctx);
 		expect(others).toEqual([]);
-		expect(saved).toMatchObject({ purpose: "step-summary", role: "tiny", parentId: lastEntryId });
+		expect(saved).toMatchObject({ purpose: "step-summary", role: "tiny", parentId: assistantEntryId });
 		expect(saved?.completion).toEqual({ reply: "Ran the parser tests" });
 	});
+
+	it.each([false, true])(
+		"replays a queued turn's caption on its assistant after a later assistant persisted (branched: %s)",
+		async branched => {
+			const ctx = createContext();
+			const manager = ctx.sessionManager;
+			const promptId = manager.appendMessage({ role: "user", content: "test the parser", timestamp: ++clock });
+			const controller = new EventController(ctx);
+			await controller.handleEvent(AGENT_START);
+			const first = await runStep(ctx, controller, "a", { deferTurnEnd: true });
+
+			const processing = Promise.withResolvers<void>();
+			const blocked = controller.runSerialized(() => processing.promise);
+			const turnEnd = controller.dispatchSessionEvent({
+				type: "turn_end",
+				message: first.message,
+				toolResults: first.toolResults,
+			} as AgentSessionEvent);
+			if (branched) manager.branch(promptId);
+			const laterId = manager.appendMessage({
+				...first.message,
+				content: [{ type: "text", text: "Later assistant reply" }],
+				stopReason: "stop",
+				timestamp: ++clock,
+			});
+			processing.resolve();
+			await blocked;
+			await turnEnd;
+			await nextTurn();
+
+			expect(usageEntries(ctx).map(entry => entry.parentId)).toEqual([first.assistantEntryId]);
+			expect(manager.getLeafId()).toBe(laterId);
+			const firstCaption = new Map([[first.message.timestamp, "Ran the parser tests"]]);
+			expect(stepSummariesFromUsage(manager.getBranchView(), manager.getEntriesView(), text => text)).toEqual(
+				branched ? new Map() : firstCaption,
+			);
+			if (branched) {
+				manager.branch(first.lastEntryId!);
+				expect(stepSummariesFromUsage(manager.getBranchView(), manager.getEntriesView(), text => text)).toEqual(
+					firstCaption,
+				);
+			}
+		},
+	);
 
 	describe("requests nothing", () => {
 		/** Runs one step on `ctx` and expects its usage row to stay bare, with no request and nothing saved. */
@@ -334,13 +383,13 @@ describe("EventController step captions", () => {
 		expect(JSON.stringify(usageEntries(ctx))).not.toContain("unmistakable-digest-marker");
 	});
 
-	it("saves a caption behind the step's tool results, once they are persisted", async () => {
+	it("waits for tool persistence and anchors the caption to the originating assistant", async () => {
 		const persisted = Promise.withResolvers<void>();
 		const ctx = createContext({ session: { settleInFlightMessagePersistence: () => persisted.promise } });
 		const controller = new EventController(ctx);
 		await controller.handleEvent(AGENT_START);
 
-		const { toolResults } = await runStep(ctx, controller, "a", { persistResults: false });
+		const { toolResults, assistantEntryId } = await runStep(ctx, controller, "a", { persistResults: false });
 
 		// The tool result is still being written: the caption does not get ahead of it.
 		expect(complete).not.toHaveBeenCalled();
@@ -349,8 +398,27 @@ describe("EventController step captions", () => {
 		persisted.resolve();
 		await nextTurn();
 
-		expect(usageEntries(ctx).map(entry => entry.parentId)).toEqual([resultId]);
+		expect(usageEntries(ctx).map(entry => entry.parentId)).toEqual([assistantEntryId]);
+		expect(ctx.sessionManager.getLeafId()).toBe(resultId);
 		expect(blockText(usageBlocks(ctx)[0]!)).toContain("Ran the parser tests");
+	});
+
+	it("drops a caption when its session changes while message persistence settles", async () => {
+		const persisted = Promise.withResolvers<void>();
+		const ctx = createContext({ session: { settleInFlightMessagePersistence: () => persisted.promise } });
+		const controller = new EventController(ctx);
+		await controller.handleEvent(AGENT_START);
+		await runStep(ctx, controller, "a");
+
+		await ctx.sessionManager.newSession();
+		const promptId = ctx.sessionManager.appendMessage({ role: "user", content: "new session", timestamp: ++clock });
+		persisted.resolve();
+		await nextTurn();
+
+		expect(complete).not.toHaveBeenCalled();
+		expect(usageEntries(ctx)).toEqual([]);
+		expect(ctx.sessionManager.getLeafId()).toBe(promptId);
+		expect(blockText(usageBlocks(ctx)[0]!)).not.toContain(STEP_SUMMARY_MARKER);
 	});
 
 	it("lands each reply on its own step after the session moved on, whatever order the replies arrive in", async () => {
@@ -375,8 +443,8 @@ describe("EventController step captions", () => {
 		expect(blockText(rowB!)).toContain("Ran the linter");
 		expect(blockText(rowB!)).not.toContain("Ran the parser tests");
 		expect(Object.fromEntries(usageEntries(ctx).map(entry => [entry.parentId, entry.completion?.reply]))).toEqual({
-			[a.lastEntryId!]: "Ran the parser tests",
-			[b.lastEntryId!]: "Ran the linter",
+			[a.assistantEntryId]: "Ran the parser tests",
+			[b.assistantEntryId]: "Ran the linter",
 		});
 	});
 
