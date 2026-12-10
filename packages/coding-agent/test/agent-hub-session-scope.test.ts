@@ -9,6 +9,7 @@ import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
 import { createAgentHubRuntime } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
 import type { AgentHubRemote } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/agent-hub";
 import { type AgentRef, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import { isSessionTreeRef } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { copySessionArtifacts } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -118,6 +119,30 @@ it("hides subagents persisted under a previous session's root", async () => {
 	expectRoster(await renderHub(), ["NewLive", "Memory"], ["OldParked", "OldNested"]);
 });
 
+it.each([
+	{ file: "/security/scan.jsonl", rootSessionId: "new-id", expected: true },
+	{ file: "/security/scan.jsonl", rootSessionId: "old-id", expected: false },
+	{ file: "/sessions/old/worker.jsonl", rootSessionId: undefined, expected: false },
+	{ file: "/sessions/new/worker.jsonl", rootSessionId: "old-id", expected: true },
+	{ file: "/sessions/new.jsonl", rootSessionId: undefined, expected: true },
+	{ file: null, rootSessionId: "old-id", expected: true },
+])("shares root-id and path membership for $file ($rootSessionId)", ({ file, rootSessionId, expected }) => {
+	expect(isSessionTreeRef({ sessionFile: file, history: { rootSessionId } }, "/sessions/new.jsonl", "new-id")).toBe(
+		expected,
+	);
+});
+
+it("keeps unscoped refs when there is no root transcript", () => {
+	expect(
+		isSessionTreeRef(
+			{ sessionFile: "/sessions/old/worker.jsonl", history: { rootSessionId: "old-id" } },
+			undefined,
+			"new-id",
+		),
+	).toBe(true);
+	expect(createAgentHubRuntime({ registry: new AgentRegistry(), sessionId: "new-id" }).inSession).toBeUndefined();
+});
+
 it("lists a security scan's tree that names the current session, wherever its transcripts live", async () => {
 	expectRoster(await renderHub({ scans: true }), ["NewScan", "NewReviewer"], ["OldScan"]);
 });
@@ -129,7 +154,11 @@ it("keeps the host's full roster for a collab guest", async () => {
 		revive: () => {},
 		readTranscript: async () => null,
 	};
-	expectRoster(await renderHub({ remote }), ["NewLive", "Memory", "OldParked", "OldNested"], []);
+	expectRoster(
+		await renderHub({ remote, scans: true }),
+		["NewLive", "Memory", "OldParked", "OldNested", "NewScan", "NewReviewer", "OldScan"],
+		[],
+	);
 });
 
 it("keeps running, idle and aborted refs when a fork copied their nested and direct transcripts", async () => {

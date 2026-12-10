@@ -43,17 +43,18 @@ describe("async-result rows (#21357)", () => {
 			jobs: [
 				{ jobId: "bg_16", type: "bash", status: "completed", durationMs: 1000 },
 				{ jobId: "bg_17", type: "bash", status: "failed", durationMs: 600_000 },
-				{ jobId: "bg_18", type: "bash", status: "cancelled", durationMs: 2000 },
+				{ jobId: "bg_18", type: "bash", status: "cancelled", exitCode: 130, durationMs: 2000 },
+				{ jobId: "bg_19", type: "bash", status: "aborted", exitCode: 1 },
+				{ jobId: "bg_20", type: "bash", status: "completed", exitCode: 1 },
 			],
 		});
-		const heads = rows.map(row => {
-			const head = row.parts[0]?.text ?? "";
-			return [head.slice(head.indexOf(" ") + 1), row.parts[0]?.color, row.native.tone];
-		});
-		expect(heads).toEqual([
-			["Background job completed", "success", "success"],
-			["Background job failed", "error", "error"],
-			["Background job cancelled", "warning", "warning"],
+		const outcomes = rows.map(row => [row.activity?.state, row.parts[0]?.color, row.native.tone]);
+		expect(outcomes).toEqual([
+			["success", "success", "success"],
+			["error", "error", "error"],
+			["cancelled", "muted", "warning"],
+			["cancelled", "muted", "warning"],
+			["error", "error", "error"],
 		]);
 	});
 });

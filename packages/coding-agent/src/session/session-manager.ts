@@ -3843,7 +3843,7 @@ export class SessionManager {
 
 	/** Persist this session's transcript as a newly identified OMP session. */
 	async persistCopy(
-		options?: { sessionDir?: string; suppressBreadcrumb?: boolean; inheritDrafts?: boolean },
+		options?: { sessionDir?: string; suppressBreadcrumb?: boolean },
 		storage: SessionStorage = new FileSessionStorage(),
 	): Promise<SessionManager> {
 		return this.#withAtomicPersistenceLock(async () => {
@@ -3866,16 +3866,6 @@ export class SessionManager {
 				this.#entries,
 				inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
 			);
-			if (options?.inheritDrafts) {
-				manager.#entries.push(
-					...DraftStash.inheritedEntries(
-						this.#entries,
-						this.#sessionId,
-						manager.#sessionId,
-						lastSelfSelectedLeafId(manager.#entries),
-					),
-				);
-			}
 			manager.#index.rebuild(manager.#entries);
 			manager.#forceFileCreation = true;
 			await manager.#rewriteAtomically();
@@ -5778,7 +5768,6 @@ export class SessionManager {
 				done: copySessionArtifacts(sourceSessionFile, newSessionFile, options.skipArtifacts),
 			};
 		}
-		this.#expectedDiskSize = null;
 		this.#rewriteSynchronously();
 		this.#rememberBreadcrumb(this.#cwd, newSessionFile);
 		return newSessionFile;
