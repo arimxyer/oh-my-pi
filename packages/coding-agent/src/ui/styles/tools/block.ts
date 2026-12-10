@@ -78,7 +78,7 @@ function withPictures(node: UiNode, cx: PaintContext, block: Block): Block {
 }
 
 /** The compact summary text: bold label, reserved error badge, muted detail and dim live seconds. */
-function compactText(props: ToolProps, cx: PaintContext, width = Math.max(1, cx.width - 4)): string {
+function compactText(props: ToolProps, cx: PaintContext, width: number): string {
 	const theme = cx.theme;
 	const term = props.term;
 	const label = term?.activity?.label ?? styledText(theme, props.title);
@@ -99,7 +99,7 @@ function compactText(props: ToolProps, cx: PaintContext, width = Math.max(1, cx.
 }
 
 /** Compact and full tool rows use the same state-aware execution identity. */
-function compactGlyph(_node: UiNode | undefined, props: ToolProps, cx: PaintContext, _allocated = false): string {
+function compactGlyph(props: ToolProps, cx: PaintContext): string {
 	const category = props.term?.activityCategory ?? "execution";
 	const state = props.term?.activityState ?? toolActivityState(props);
 	// The failure count already describes the outcome; do not label the entire group "Failed".
@@ -122,7 +122,7 @@ function paintAllocated(node: UiNode, cx: PaintContext, rows: number): Block {
 	if (cut) return cut;
 	const props = toolProps(node);
 	const theme = cx.theme;
-	const prefix = rows === 1 ? `${compactGlyph(node, props, cx, true)} ` : `${theme.fg("dim", "╭─")} `;
+	const prefix = rows === 1 ? `${compactGlyph(props, cx)} ` : `${theme.fg("dim", "╭─")} `;
 	const text = compactText(props, cx, Math.max(0, cx.width - visibleWidth(prefix)));
 	if (rows === 1) return { rows: [truncate(`${prefix}${text}`, cx.width)] };
 	return {
@@ -149,7 +149,7 @@ function paintConcise(props: ToolProps, line: HubRecentLine, cx: PaintContext): 
 		Math.max(1, cx.width - visibleWidth(tail) - 4),
 	);
 	return {
-		rows: cx.height === 0 ? [] : [truncate(`${compactGlyph(undefined, props, cx)} ${row}${tail}`, cx.width)],
+		rows: cx.height === 0 ? [] : [truncate(`${compactGlyph(props, cx)} ${row}${tail}`, cx.width)],
 	};
 }
 
@@ -216,7 +216,7 @@ function paintCompact(node: UiNode, cx: PaintContext): Block {
 	const props = toolProps(node);
 	const line = props.term?.activityLine;
 	if (props.term?.compact === "concise" && line) return paintConcise(props, line, cx);
-	const glyph = compactGlyph(node, props, cx);
+	const glyph = compactGlyph(props, cx);
 	const withLabel = props.term?.compact === "label";
 	const shown = withLabel
 		? styledText(cx.theme, props.target)

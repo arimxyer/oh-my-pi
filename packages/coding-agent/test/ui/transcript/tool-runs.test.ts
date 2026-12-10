@@ -440,6 +440,27 @@ describe("grouped display boundaries", () => {
 		expect(row).toContain("two.ts");
 	});
 
+	it.each([false, true])("stops sealed read activity while preserving live pending reads (error: %s)", failed => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		const reads = ctx.presentReadGroup();
+		reads.updateArgs({ path: "/pending.ts" }, "pending", 0);
+		if (failed) {
+			reads.updateArgs({ path: "/failed.ts" }, "failed", 0);
+			reads.updateResult({ content: [{ type: "text", text: "Read failed" }], isError: true }, false, "failed");
+		}
+		expect(groupHeader(ctx).props()).toMatchObject({
+			status: "running",
+			term: { activityState: "running", running: true, spinning: true },
+		});
+		reads.seal();
+		expect(groupHeader(ctx).props()).toMatchObject({
+			status: "done",
+			term: { activityState: failed ? "muted" : "success", running: false, spinning: false },
+		});
+		expect(renderTranscript(ctx).join("\n")).toContain(failed ? "1 failed" : "1 tool call");
+	});
+
 	it.each(["regular", "grouped"] as const)(
 		"%s reads classify changing targets without counting selectors twice",
 		mode => {
@@ -1342,6 +1363,63 @@ describe("grouped background completions", () => {
 	): void {
 		ctx.presentMessage({ role: "custom", customType, details, content, display: true, timestamp: 0 });
 	}
+
+	it("counts failed jobs and services in a folded completion-only group, without counting cancellations", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		notice(ctx, "async-result", {
+			jobs: [
+				{ jobId: "failed-job", status: "failed" },
+				{ jobId: "bad-exit-job", status: "completed", exitCode: 1 },
+				{ jobId: "cancelled-job", status: "cancelled", exitCode: 130 },
+				{ jobId: "aborted-job", status: "aborted", exitCode: 1 },
+				{ jobId: "successful-job", status: "completed", exitCode: 0 },
+			],
+		});
+		notice(ctx, "launch-completion", {
+			daemons: [
+				{ name: "failed-service", state: "failed", exitCode: 0 },
+				{ name: "bad-exit-service", state: "exited", exitCode: 1 },
+				{ name: "successful-service", state: "exited", exitCode: 0 },
+			],
+		});
+		const header = groupHeader(ctx);
+		expect(header.props()).toMatchObject({
+			title: "▸ 8 completions",
+			badges: [{ text: "4 jobs failed", tone: "error" }],
+			status: "done",
+			term: { activityState: "muted", running: false, spinning: false },
+		});
+		let text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("4 jobs failed");
+		expect(text).not.toContain("tool call");
+		expect(text).not.toContain("failed-job");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		text = renderTranscript(ctx).join("\n");
+		expect(text).toContain("Background job failed");
+		expect(text).toContain("Background job cancelled");
+		expect(text).toContain("Supervised process failed");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		expect(renderTranscript(ctx).join("\n")).not.toContain("failed-job");
+	});
+
+	it.each([
+		["completed", 0, false],
+		["cancelled", 130, false],
+		["aborted", 1, false],
+		["failed", 0, true],
+		["completed", 1, true],
+	] as const)("classifies legacy %s completion with exit %s without a tool failure", (status, exitCode, failed) => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		notice(ctx, "async-result", { jobId: "legacy-job", status, exitCode });
+		expect(groupHeader(ctx).props()).toMatchObject({
+			title: "▸ 1 completion",
+			status: "done",
+			term: { activityState: failed ? "muted" : "success", running: false, spinning: false },
+		});
+		expect(renderTranscript(ctx).join("\n").includes("1 job failed")).toBe(failed);
+	});
 
 	it("folds task, bash and service completions with surrounding tools without losing child choices", () => {
 		const ctx = createInteractiveModeContext();

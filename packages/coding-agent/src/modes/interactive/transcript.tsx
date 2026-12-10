@@ -775,6 +775,7 @@ export class TranscriptPresenter {
 				names: () => [],
 				running: () => false,
 				failed: () => 0,
+				failedJobs: () => face.failedJobs ?? 0,
 				latest: () => undefined,
 				completions: face.completions,
 				messages: face.messages,
@@ -1391,7 +1392,7 @@ export class TranscriptPresenter {
 				group.entries().map(entry => toolActivityLabel("read", entry.args ?? { path: entry.path })),
 			),
 			visible: () => group.entries().some(entry => group.presentation(entry) !== "hidden"),
-			running: () => group.entries().some(entry => entry.status === "pending"),
+			running: () => !group.sealed() && group.entries().some(entry => entry.status === "pending"),
 			failed: () => group.entries().filter(entry => entry.status === "error").length,
 			latest: () => {
 				const entries = group.entries();

@@ -97,10 +97,7 @@ export function createAgentHubRuntime(
 		// (a security scan keeps its tree in the security store).
 		inSession:
 			rootSessionFile && !options.remote
-				? ref =>
-						(rootSessionId !== undefined && ref.history?.rootSessionId === rootSessionId) ||
-						isSessionTreeRef(ref, rootSessionFile) ||
-						copied.has(copyKey(ref))
+				? ref => isSessionTreeRef(ref, rootSessionFile, rootSessionId) || copied.has(copyKey(ref))
 				: undefined,
 		lifecycle: () => options.lifecycle ?? AgentLifecycleManager.global(),
 		irc: options.irc ?? IrcBus.global(),

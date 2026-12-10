@@ -19,7 +19,7 @@
  *
  * The terminal draws the list and the selected job's facts in a box above the
  * composer and lower dock, with its keys (look `omp.jobs.sheet`,
- * `src/ui/styles/pickers/jobs.ts`); see {@link jobsRowsSheet}.
+ * `src/ui/styles/pickers/jobs.ts`), inside the shared composer-lane sheet.
  */
 import { type Accessor, computed, type JSXNode, type KeyEvent, signal, untrack } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
@@ -49,7 +49,7 @@ import "../../styles/pickers/jobs";
 import type { JobsSheetTerm, JobsTermDetail, JobsTermRow } from "../../styles/pickers/jobs";
 import { JobWidget } from "../../tools/jobs/widget";
 import { stableKey } from "./format";
-import type { SheetAttributes } from "../sheet";
+import type { ComposerLane, SheetAttributes } from "../sheet";
 import { matchesSelectCancel, selectKeyId } from "../../../config/keybindings/matchers";
 import { ActionButton, QuietButton } from "../panels/common";
 
@@ -119,14 +119,7 @@ export interface JobsPanelProps {
 	/** Wall clock (ms); default `Date.now`. */
 	readonly now?: () => number;
 	/** Terminal rows only: the conversation lane above the composer and lower dock. */
-	readonly lane?: Accessor<JobsSheetLane>;
-}
-
-/** Where the terminal sheet may draw, and the dock rows it must leave visible below. */
-export interface JobsSheetLane {
-	readonly columns: number;
-	readonly rows: number;
-	readonly below: number;
+	readonly lane?: Accessor<ComposerLane>;
 }
 
 const STATUS_LABEL: Record<JobsPanelJob["status"], string> = {
@@ -278,19 +271,6 @@ export const JOBS_SHEET: SheetAttributes = {
 	anchor: "center",
 	head: "Background jobs",
 };
-
-/**
- * The terminal's jobs sheet: `panel` in a modal layer above the composer and lower dock. It takes the
- * keyboard and pointer while open. The conversation stays live above it and the draft stays visible
- * below it; its box spans only the conversation lane, so a sidebar stays drawn.
- */
-export function jobsRowsSheet(panel: JSXNode): JSXNode {
-	return (
-		<overlay key="jobs" role="omp.jobs.lane" anchor="bottom" modal term={{ width: "full" }}>
-			{panel}
-		</overlay>
-	);
-}
 
 /** The jobs sheet. */
 export function JobsPanel(props: JobsPanelProps): JSXNode {

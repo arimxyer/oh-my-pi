@@ -508,7 +508,7 @@ import { PlanReviewModel } from "../ui/overlays/panels/plan-review-model";
 import { PLAN_SAVE_SHEET, PlanSave } from "../ui/overlays/panels/plan-save";
 import { SESSION_INFO_SHEET, SessionInfo } from "../ui/overlays/panels/session-info";
 import { ReportPanel } from "../ui/overlays/panels/report-panel";
-import { JOBS_SHEET, JobsPanel, jobsRowsSheet } from "../ui/overlays/pickers/jobs-panel";
+import { JOBS_SHEET, JobsPanel } from "../ui/overlays/pickers/jobs-panel";
 import { hasExtensionLinks, LinkBrowser, type LinkReply } from "../ui/overlays/pickers/link-browser";
 import { composerLane, composerRowsSheet, showSheet } from "../ui/overlays/sheet";
 import {
@@ -2062,10 +2062,13 @@ export class InteractiveMode implements InteractiveModeContext {
 			preset: () => findActiveModelPreset(this.settings) ?? "custom",
 			agents: () => {
 				const root = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionFile();
+				const rootSessionId = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionId();
 				const viewed = this.focusedAgentId;
 				return getRunningSubagentBadgeRegistry(this.collabGuest, AgentRegistry.global())
 					.list()
-					.filter(ref => ref.id !== MAIN_AGENT_ID && (ref.id === viewed || isSessionTreeRef(ref, root)));
+					.filter(
+						ref => ref.id !== MAIN_AGENT_ID && (ref.id === viewed || isSessionTreeRef(ref, root, rootSessionId)),
+					);
 			},
 			viewedAgent: () => (this.focusedAgentId === MAIN_AGENT_ID ? undefined : this.focusedAgentId),
 			agentFailed: id => this.#observerRegistry.getSession(id)?.status === "failed",
@@ -7448,7 +7451,7 @@ export class InteractiveMode implements InteractiveModeContext {
 	/**
 	 * The jobs sheet: the viewed session's job tree, or the main session's when only it lists `selected`,
 	 * opened on `selected`; Cancel only on the main session's own tree.
-	 * Terminal rows draw it as a modal box above the composer and dock ({@link jobsRowsSheet}).
+	 * Terminal rows draw it as a modal box above the composer and dock ({@link composerRowsSheet}).
 	 */
 	showJobsSheet(selected?: string): void {
 		this.#showJobsSheet(selected, false);
@@ -7469,6 +7472,7 @@ export class InteractiveMode implements InteractiveModeContext {
 		const tick = signal(0);
 		this.#jobsSheetTimer = setInterval(() => tick.set(tick.peek() + 1), JOBS_SHEET_REFRESH_MS);
 		const native = this.shell.native();
+		const lane = () => composerLane(this.shell);
 		const panel = () =>
 			jsx(JobsPanel, {
 				source: {
@@ -7495,14 +7499,14 @@ export class InteractiveMode implements InteractiveModeContext {
 				...(native
 					? {}
 					: {
-							lane: () => composerLane(this.shell),
+							lane,
 						}),
 			});
 		const onClose = () => this.#onSheetClosed("jobs");
 		this.#jobsSheetHandle = native
 			? showSheet(this.shell, JOBS_SHEET, panel, { mouse: "off", onClose })
 			: // The rows sheet answers the pointer itself (rows, keys, wheel) while its modal layer holds it.
-				this.shell.overlays.show(() => jobsRowsSheet(panel()), {
+				this.shell.overlays.show(() => composerRowsSheet(lane, panel()), {
 					focus: root => root.children()[0] ?? root,
 					onClose,
 				});

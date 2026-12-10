@@ -39,6 +39,8 @@ import {
 	AsyncNotify,
 	AsyncResult,
 	type AsyncResultDetails,
+	asyncResultJobs,
+	completionState,
 	ircMessage,
 	type IrcMessageDetails,
 	IrcMessageBlock,
@@ -125,6 +127,8 @@ export interface MessageFace {
 	readonly matches?: (options?: MessageFaceOptions) => boolean;
 	/** Finished background jobs or services counted by the outer activity fold. */
 	readonly completions?: number;
+	/** Failed completions, separate from failed tool calls. */
+	readonly failedJobs?: number;
 	/** Coordination messages retained by the outer activity fold. */
 	readonly messages?: number;
 	/** Direction shared by the message card and the activity count. */
@@ -178,6 +182,7 @@ function customFace(
 	const customType = message.customType;
 	if (customType === "async-result") {
 		const details = (message as CustomMessage<AsyncResultDetails>).details;
+		const jobs = asyncResultJobs(details);
 		const renderer = env.renderer(customType);
 		const output = signal<unknown>(undefined);
 		const frameRenderer = renderer ? extensionFace(message, renderer, env, output) : undefined;
@@ -192,7 +197,11 @@ function customFace(
 			),
 			matches: () => env.renderer(customType) === renderer,
 			presented: message,
-			completions: Math.max(1, details?.jobs?.length ?? 0),
+			completions: jobs.length,
+			failedJobs: jobs.reduce(
+				(count, job) => count + (completionState(job.status, job.exitCode) === "error" ? 1 : 0),
+				0,
+			),
 			...(renderer ? { compact: () => isCompactOutput(output()) } : {}),
 		};
 	}
@@ -210,10 +219,15 @@ function customFace(
 	}
 	if (customType === LAUNCH_COMPLETION_MESSAGE_TYPE) {
 		const details = (message as CustomMessage<LaunchCompletionDetails>).details;
+		const daemons = details?.daemons ?? [];
 		return {
 			face: () => <LaunchCompletion details={details} content={message.content} visible={env.activityVisible} />,
 			presented: message,
-			completions: Math.max(1, details?.daemons?.length ?? 0),
+			completions: Math.max(1, daemons.length),
+			failedJobs: daemons.reduce(
+				(count, daemon) => count + (completionState(daemon.state, daemon.exitCode) === "error" ? 1 : 0),
+				0,
+			),
 		};
 	}
 	if (customType === ASYNC_NOTIFY_MESSAGE_TYPE) {

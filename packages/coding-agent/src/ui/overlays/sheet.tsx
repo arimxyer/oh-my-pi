@@ -23,7 +23,12 @@ export function composerLane(shell: Pick<Shell, "rowsBelow" | "contentSize" | "s
 /** A compact modal above the input, preserving any parent modal's focus owner. */
 export function composerRowsSheet(lane: Accessor<ComposerLane>, screen: JSXNode): JSXNode {
 	return (
-		<overlay role="omp.overlay.composer-lane" anchor="bottom" modal term={() => ({ width: "full", lane: lane() })}>
+		<overlay
+			role="omp.overlay.composer-lane"
+			anchor="bottom"
+			modal
+			term={() => ({ width: "full", columns: lane().columns, lane })}
+		>
 			{screen}
 		</overlay>
 	);
@@ -33,14 +38,15 @@ defineRolePainter("overlay", "omp.overlay.composer-lane", (node, cx) => {
 	const child = node.children()[0];
 	if (!child) return EMPTY_BLOCK;
 	// This role owns the term payload; it never comes from serialized input.
-	const props = node.props() as { term: { lane: ComposerLane } };
-	const lane = props.term.lane;
-	const block = cx.paint(child, Math.min(cx.width, lane.columns));
-	return !block.rows.length || !lane.below
+	const props = node.props() as { term: { columns: number; lane: Accessor<ComposerLane> } };
+	const block = cx.paint(child, Math.min(cx.width, props.term.columns));
+	// Child painting can replace the dock's measurement cache; measure below it afterward.
+	const below = props.term.lane().below;
+	return !block.rows.length || !below
 		? block
 		: {
 				...block,
-				rows: [...block.rows, ...Array<string>(lane.below).fill("")],
+				rows: [...block.rows, ...Array<string>(below).fill("")],
 			};
 });
 
