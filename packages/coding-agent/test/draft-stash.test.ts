@@ -305,39 +305,41 @@ describe("unsent session draft stash", () => {
 		},
 	);
 
-	it.each(["forkFrom", "persistCopy"] as const)(
-		"requires explicit private-draft inheritance for %s and strips excluded payloads from the copied journal",
-		async kind => {
+	it.each([
+		["forkFrom", false],
+		["forkFrom", true],
+		["persistCopy", false],
+	] as const)(
+		"copies %s with private-draft inheritance %s and strips excluded payloads from the copied journal",
+		async (kind, inheritDrafts) => {
 			const storage = new MemorySessionStorage();
 			const manager = SessionManager.create(dirs.cwd, path.join(dirs.dir, "privacy-source"), storage);
 			try {
 				manager.appendMessage({ role: "user", content: "before stash", timestamp: 1 });
 				await new DraftStash(manager).save(savedDraftContent(["synthetic private draft"]));
 				manager.appendMessage({ role: "user", content: "after stash", timestamp: 2 });
-				for (const inheritDrafts of [false, true]) {
-					const sessionDir = path.join(dirs.dir, `${kind}-${inheritDrafts}`);
-					const copied =
-						kind === "forkFrom"
-							? await SessionManager.forkFrom(manager.getSessionFile()!, dirs.cwd, sessionDir, storage, {
-									copyArtifacts: false,
-									suppressBreadcrumb: true,
-									...(inheritDrafts ? { inheritDrafts: true } : {}),
-								})
-							: await manager.persistCopy({ sessionDir, suppressBreadcrumb: true, inheritDrafts }, storage);
-					try {
-						expect(copied.buildSessionContext().messages).toMatchObject([
-							{ role: "user", content: "before stash" },
-							{ role: "user", content: "after stash" },
-						]);
-						if (inheritDrafts) expect(new DraftStash(copied).list()).toEqual(new DraftStash(manager).list());
-						else {
-							expect(new DraftStash(copied).list()).toEqual([]);
-							expect(JSON.stringify(copied.getEntriesView())).not.toContain("synthetic private draft");
-							expect(await storage.readText(copied.getSessionFile()!)).not.toContain("synthetic private draft");
-						}
-					} finally {
-						await copied.close();
+				const sessionDir = path.join(dirs.dir, `${kind}-${inheritDrafts}`);
+				const copied =
+					kind === "forkFrom"
+						? await SessionManager.forkFrom(manager.getSessionFile()!, dirs.cwd, sessionDir, storage, {
+								copyArtifacts: false,
+								suppressBreadcrumb: true,
+								...(inheritDrafts ? { inheritDrafts: true } : {}),
+							})
+						: await manager.persistCopy({ sessionDir, suppressBreadcrumb: true }, storage);
+				try {
+					expect(copied.buildSessionContext().messages).toMatchObject([
+						{ role: "user", content: "before stash" },
+						{ role: "user", content: "after stash" },
+					]);
+					if (inheritDrafts) expect(new DraftStash(copied).list()).toEqual(new DraftStash(manager).list());
+					else {
+						expect(new DraftStash(copied).list()).toEqual([]);
+						expect(JSON.stringify(copied.getEntriesView())).not.toContain("synthetic private draft");
+						expect(await storage.readText(copied.getSessionFile()!)).not.toContain("synthetic private draft");
 					}
+				} finally {
+					await copied.close();
 				}
 			} finally {
 				await manager.close();

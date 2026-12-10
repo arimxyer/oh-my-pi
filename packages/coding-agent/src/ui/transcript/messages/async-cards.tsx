@@ -84,7 +84,7 @@ export interface AsyncResultDetails extends Omit<AsyncResultJob, "meta"> {
 }
 
 /** The jobs of an `async-result` message: its batch, or the one job older sessions wrote inline. */
-function asyncResultJobs(details: AsyncResultDetails | undefined): readonly AsyncResultJob[] {
+export function asyncResultJobs(details: AsyncResultDetails | undefined): readonly AsyncResultJob[] {
 	if (details?.jobs?.length) return details.jobs;
 	return [
 		{
@@ -96,6 +96,15 @@ function asyncResultJobs(details: AsyncResultDetails | undefined): readonly Asyn
 			exitCode: details?.exitCode,
 		},
 	];
+}
+
+/** A finished job or service's outcome; explicit cancellation takes precedence over its exit code. */
+export function completionState(
+	status: string | undefined,
+	exitCode: number | undefined,
+): "success" | "error" | "cancelled" {
+	if (status === "cancelled" || status === "aborted") return "cancelled";
+	return status === "failed" || (exitCode !== undefined && exitCode !== 0) ? "error" : "success";
 }
 
 /** A note row under a finished job (or the whole delivery), `indent` cells in. */
@@ -132,9 +141,9 @@ export function asyncResultRows(details: AsyncResultDetails | undefined, indent?
 		const jobId = job.jobId ?? "unknown";
 		const type = job.type ?? "job";
 		const duration = typeof job.durationMs === "number" ? formatDuration(job.durationMs) : undefined;
-		const failed = job.status === "failed" || (job.exitCode !== undefined && job.exitCode !== 0);
-		const cancelled = job.status === "cancelled" || job.status === "aborted";
-		const state = cancelled ? "cancelled" : failed ? "error" : "success";
+		const state = completionState(job.status, job.exitCode);
+		const failed = state === "error";
+		const cancelled = state === "cancelled";
 		const label = cancelled
 			? "Background job cancelled"
 			: failed
@@ -275,7 +284,7 @@ export function launchCompletionRows(details: LaunchCompletionDetails | undefine
 	for (const daemon of daemons) {
 		const name = "key" in daemon ? daemon.key : daemon.name;
 		const { exitCode, startedAt, exitedAt } = daemon;
-		const failed = daemon.state === "failed" || (exitCode !== undefined && exitCode !== 0);
+		const failed = completionState(daemon.state, exitCode) === "error";
 		const label = failed ? "Supervised process failed" : "Supervised process completed";
 		const exit = exitCode !== undefined ? `exit ${exitCode}` : undefined;
 		const duration =
