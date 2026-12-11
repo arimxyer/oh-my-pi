@@ -161,6 +161,44 @@ describe("the jobs sheet over a live fullscreen session", () => {
 		await h.term.waitFor(() => h.mode.composer.text() === "keep draft kept");
 	});
 
+	it.each(["chooser", "detail"] as const)(
+		"returns typing from a %s whose sidebar disappeared under it",
+		async kind => {
+			const jobs = serveJobs();
+			if (kind === "chooser") jobs.running.length = 0;
+			h.term.resize(120, 40);
+			await mountSession();
+			const draft = "private draft line one\nprivate draft line two";
+			h.mode.composer.setText(draft);
+			h.mode.toggleSidebar(true);
+			await h.term.waitFor(screen => h.mode.shell.contentSize().columns === 84 && shows(screen, "details"));
+			const lane = h.mode.shell.contentSize().columns;
+			const screen = h.term.screen();
+			const row = screen.findIndex(line => line.slice(lane).includes(kind === "chooser" ? "details" : "FIRST JOB"));
+			const label = kind === "chooser" ? "details" : "FIRST JOB";
+			h.term.mouse({ x: lane + screen[row]!.slice(lane).indexOf(label), y: row });
+			const title = kind === "chooser" ? "Jobs · commands and services" : "Background jobs";
+			await h.term.waitFor(next => shows(next, title));
+
+			// Resizing hides the lane, but the covering modal must retain the keys until it closes.
+			h.term.resize(80, ROWS);
+			await h.term.waitFor(next => h.mode.shell.contentSize().columns === 80 && shows(next, title));
+			expect(h.mode.shell.focused()).not.toBe(h.mode.composer.field);
+			h.term.press("escape");
+			await h.term.waitFor(() => !h.mode.shell.overlays.open());
+			expect(h.mode.shell.focused()).toBe(h.mode.composer.field);
+			expect(h.mode.composer.text()).toBe(draft);
+			h.term.type(" kept");
+			await h.term.waitFor(() => h.mode.composer.text() === `${draft} kept`);
+
+			// A subsequent editor click and ordinary keys keep working, without a focus shortcut.
+			h.term.mouse({ x: 8, y: rowOf(h.term.screen(), "private draft line two") });
+			h.term.press("end");
+			h.term.type(" clicked");
+			await h.term.waitFor(() => h.mode.composer.text() === `${draft} kept clicked`);
+		},
+	);
+
 	it.each([
 		{ columns: 120, rows: ROWS },
 		{ columns: 80, rows: 26 },

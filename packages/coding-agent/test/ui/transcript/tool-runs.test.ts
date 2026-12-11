@@ -9,7 +9,7 @@ import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { decodeStreamedToolArgs } from "../../../src/modes/controllers/tool-args-reveal";
 import { TranscriptReplica } from "../../../src/modes/interactive/transcript-replica";
-import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
+import type { InteractiveModeContext, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { journalCompletion } from "@oh-my-pi/pi-coding-agent/session/model-usage-journal";
@@ -1183,21 +1183,24 @@ describe("nested activity details", () => {
 		ctx.toolActivity = "grouped";
 		const firstCaption = signal<string | undefined>(undefined);
 		const secondCaption = signal<string | undefined>(undefined);
-		bash(ctx, "one", "first-output");
-		const firstUsage = ctx.presentUsage({
+		const firstTool = bash(ctx, "one", "first-output");
+		const firstProps = {
 			usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } },
 			durationMs: 1000,
 			turnElapsedMs: 1000,
 			summary: firstCaption,
-		});
-		bash(ctx, "two", "second-output");
-		const secondUsage = ctx.presentUsage({
+		};
+		const firstUsage = ctx.presentUsage(firstProps);
+		const secondTool = bash(ctx, "two", "second-output");
+		const secondProps = {
 			usage: { input: 23456, output: 350, cacheRead: 0, cacheWrite: 0, cost: { total: 0.2 } },
 			durationMs: 3000,
 			turnElapsedMs: 4000,
 			summary: secondCaption,
-		});
-		ctx.presentAssistant(reply("The answer remains visible."));
+		};
+		const secondUsage = ctx.presentUsage(secondProps);
+		const answer = reply("The answer remains visible.");
+		ctx.presentAssistant(answer);
 		const term = attachTerminal(ctx, { columns: 140, rows: 50, fullscreen: true });
 		try {
 			const click = (label: string) => {
@@ -1263,6 +1266,50 @@ describe("nested activity details", () => {
 			text = term.screen().join("\n");
 			expect(text).toContain("first-output");
 			expect(text).not.toContain("second-output");
+
+			const transcript = ctx.shell.transcript;
+			const mounted = transcript.blocks();
+			transcript.stage();
+			transcript.commit({ parkExcept: new Set() });
+			transcript.stageRepair();
+			ctx.presentUsage({ ...firstProps, summary: "Discarded caption" });
+			transcript.abort();
+
+			transcript.stageRepair();
+			const replayTool = (pending: PendingTool, id: string) => {
+				const result = pending.call!.facts.result()!;
+				const replayed = ctx.presentToolCall({
+					id,
+					name: "bash",
+					args: { command: `echo ${id}` },
+					tool: undefined,
+					cwd: "/",
+					replayResult: result,
+				});
+				replayed.updateResult(result, false, id);
+				return replayed.block;
+			};
+			expect(replayTool(firstTool, "one")).toBe(firstTool.block);
+			const repairedCaption = signal("Checked the first result");
+			expect(ctx.presentUsage({ ...firstProps, summary: repairedCaption })).toBe(firstUsage);
+			expect(replayTool(secondTool, "two")).toBe(secondTool.block);
+			expect(ctx.presentUsage(secondProps)).toBe(secondUsage);
+			ctx.presentAssistant(answer);
+			transcript.commit();
+			for (const [index, block] of mounted.entries()) expect(transcript.at(index)).toBe(block);
+			repairedCaption.set("Replayed first caption");
+			firstCaption.set("Obsolete first caption");
+			secondCaption.set("Updated second caption");
+			term.render();
+			text = term.screen().join("\n");
+			expect(text).toContain("▾ 2 tool calls");
+			expect(text).toContain("first-output");
+			expect(text).not.toContain("second-output");
+			expect(text).toMatch(/Replayed first caption[\s\S]*Updated second caption[\s\S]*2 requests/);
+			expect(text).not.toContain("Obsolete first caption");
+			expect(text).not.toContain("Discarded caption");
+			expect(term.screen().filter(line => line.includes("2 requests"))).toHaveLength(1);
+			expect(text).toContain("$0.30");
 		} finally {
 			term.dispose();
 		}
