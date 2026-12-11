@@ -2187,6 +2187,8 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#effect(() => {
 			const visible = this.#frame.sidebarVisible();
 			const sheetVisible = this.#frame.sidebarSheetVisible();
+			// A covering modal can return focus to the lane after a resize hid it.
+			this.shell.focused();
 			untrack(() => {
 				this.#frame.sidebar.visible.set(visible);
 				this.#frame.sidebar.overlay.set(sheetVisible);

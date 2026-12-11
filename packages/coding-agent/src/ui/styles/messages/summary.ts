@@ -9,12 +9,11 @@ import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { SummaryTerm } from "../../transcript/messages/summaries";
 import { expandKeyLabel } from "../../keys/hints";
 import { fillRow, propsOf, termOf } from "./fill";
-import { activityMarker } from "../activity-marker";
 
 function dividerRow(cx: PaintContext, term: Partial<SummaryTerm>, expandable: boolean): string {
 	const theme = cx.theme;
-	const glyph = term.glyph ? theme.symbols.icon(term.glyph) : activityMarker(cx, "history", term.warning ? "warning" : "muted");
-	let label = `${glyph} ${term.label ?? ""}`;
+	const glyph = term.glyph ? theme.symbols.icon(term.glyph) : "";
+	let label = glyph ? `${glyph} ${term.label ?? ""}` : (term.label ?? "");
 	if (term.warning) label += ` ${theme.fg("warning", "Warning")}`;
 	const hint = expandable ? ` ${theme.symbols.symbol("sep.dot").trim()} ${expandKeyLabel(theme)}` : "";
 	const remaining = cx.width - visibleWidth(label + hint) - 2;
