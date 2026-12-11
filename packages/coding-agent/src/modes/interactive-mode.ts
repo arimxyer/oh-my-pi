@@ -136,6 +136,7 @@ import { formatScheduledStatus, scheduledStatusRefreshMs } from "../session/sche
 import type { TranscriptEntryLike } from "../session/transcript/transcript-entry";
 import {
 	type BashExecutionMessage,
+	isUserTurnInitiator,
 	type PythonExecutionMessage,
 	TAN_RESULT_MESSAGE_TYPE,
 } from "../session/transcript/messages";
@@ -3748,7 +3749,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			const message = state.messages[i]!;
 			if (message.role === "assistant") return hasOutput(message);
 			if (message.role === "toolResult") return true;
-			if (message.role === "user") return false;
+			if (message.role === "user" || (message.role === "custom" && isUserTurnInitiator(message))) return false;
 		}
 		return false;
 	}

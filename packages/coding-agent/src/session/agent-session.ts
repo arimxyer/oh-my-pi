@@ -14271,11 +14271,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		this.#promptDropped = handler;
 	}
 
-	/** Stop work owned by the abandoned conversation before a transcript edit or retry. */
-	async abortForRewind(): Promise<void> {
+	/** Settle an abandoned request before rewriting history; explicit rewinds also stop its background work. */
+	async abortForRewind(options?: { preserveAsyncJobs?: boolean }): Promise<void> {
 		await this.withQueueDrainPaused(async () => {
 			await this.abort({ reason: USER_INTERRUPT_LABEL });
-			this.#cancelOwnAsyncJobs();
+			if (!options?.preserveAsyncJobs) this.#cancelOwnAsyncJobs();
 			await Promise.all([
 				this.waitForIdle(),
 				this.waitForAdmittedSubmissions(),

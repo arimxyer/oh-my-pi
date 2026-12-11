@@ -9,9 +9,8 @@ import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
 import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
-import { STEP_CAPTION_MAX_WIDTH, STEP_SUMMARY_MARKER } from "../../../utils/caption";
 import { sanitizeStatusText } from "../../../modes/view-model/chrome/shared";
-import { STEP_CAPTION_MAX_WIDTH } from "../../../utils/caption";
+import { STEP_CAPTION_MAX_WIDTH, STEP_SUMMARY_MARKER } from "../../../utils/caption";
 import "../../styles/panels/usage-row";
 import { formatCost } from "./usage-dashboard-model";
 

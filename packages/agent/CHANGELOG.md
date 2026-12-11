@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Stream timeout recovery preserves measured thinking durations without changing earlier streamed snapshots.
+
 ## [19.5.1] - 2026-12-11
 
 ### Added
