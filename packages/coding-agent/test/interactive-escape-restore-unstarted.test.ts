@@ -3,9 +3,11 @@
  * the turn instead of leaving an empty reply: the prompt goes back into the composer and the
  * branch no longer carries it, so resending cannot duplicate it.
  */
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, vi } from "bun:test";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
+import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import * as bashExecutor from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
 import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { pressKey, transcriptText } from "./helpers/mode-terminal";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
@@ -22,17 +24,40 @@ async function until(check: () => boolean, timeoutMs = 5000): Promise<void> {
 }
 
 describe("Esc before the model answers", () => {
-	it("withdraws the turn and returns its prompt to the editor", async () => {
+	it("withdraws the turn without cancelling an earlier promoted manual job or changing its result owner", async () => {
 		// The first token never arrives: the request sits in the mock's delay until the abort.
 		const model = createMockModel({ responses: [{ delayMs: 60_000, content: ["late"] }] });
+		const jobs = new AsyncJobManager({});
+		const result = {
+			output: "server stopped",
+			exitCode: 0,
+			cancelled: false,
+			truncated: false,
+			totalLines: 1,
+			totalBytes: 14,
+			outputLines: 1,
+			outputBytes: 14,
+		};
+		const completion = Promise.withResolvers<typeof result>();
+		vi.spyOn(bashExecutor, "executeBash").mockImplementation((_command, options) => {
+			options?.onStart?.(() => []);
+			options?.signal?.addEventListener("abort", () => completion.resolve({ ...result, cancelled: true }), {
+				once: true,
+			});
+			return completion.promise;
+		});
 		const h = await createModeHarness({
 			setup: ({ authStorage }) => authStorage.keys.setRuntime("anthropic", "test-key"),
 			agent: { getApiKey: () => "test-key", convertToLlm, streamFn: model.stream },
+			session: () => ({ ownedAsyncJobManager: jobs, agentId: "Main" }),
 			startTerminal: true,
 			terminal: { settings: Settings.isolated({ "startup.quiet": true }) },
 		});
 		try {
 			await h.mode.init({ suppressWelcomeIntro: true });
+			const running = h.session.executeBash("private server", undefined, { excludeFromContext: true });
+			const jobId = h.session.backgroundBash()!;
+			expect(jobs.getJob(jobId)?.status).toBe("running");
 			h.mode.composer.setText(PROMPT);
 			h.mode.composer.submit();
 			await until(() => model.calls.length === 1);
@@ -45,6 +70,67 @@ describe("Esc before the model answers", () => {
 			const branch = h.session.sessionManager.getBranch();
 			expect(branch.some(entry => entry.type === "message" && entry.message.role === "user")).toBe(false);
 			expect(transcriptText(h.mode.shell)).not.toContain(PROMPT);
+			expect(jobs.getJob(jobId)?.status).toBe("running");
+
+			completion.resolve(result);
+			expect((await running).cancelled).toBe(false);
+			await jobs.getJob(jobId)?.promise;
+			expect(jobs.getJob(jobId)?.status).toBe("completed");
+			expect(
+				h.session.sessionManager
+					.getBranch()
+					.some(entry => entry.type === "message" && entry.message.role === "bashExecution"),
+			).toBe(false);
+			expect(
+				h.session.sessionManager
+					.getEntries()
+					.find(entry => entry.type === "message" && entry.message.role === "bashExecution"),
+			).toMatchObject({
+				message: { command: "private server", output: result.output, excludeFromContext: true, cancelled: false },
+			});
+		} finally {
+			completion.resolve(result);
+			await h.dispose();
+		}
+	});
+
+	it("withdraws an unanswered user-invoked skill without removing the previous answer", async () => {
+		const model = createMockModel({
+			responses: [{ content: ["previous answer"] }, { delayMs: 60_000, content: ["late"] }],
+		});
+		const h = await createModeHarness({
+			setup: ({ authStorage }) => authStorage.keys.setRuntime("anthropic", "test-key"),
+			agent: { getApiKey: () => "test-key", convertToLlm, streamFn: model.stream },
+			startTerminal: true,
+			terminal: { settings: Settings.isolated({ "startup.quiet": true }) },
+		});
+		try {
+			await h.mode.init({ suppressWelcomeIntro: true });
+			await h.session.prompt("previous prompt");
+			await h.session.waitForIdle();
+			const previousAnswer = h.session.sessionManager
+				.getBranch()
+				.findLast(entry => entry.type === "message" && entry.message.role === "assistant")!;
+			const running = h.session.promptCustomMessage({
+				customType: "skill-prompt",
+				content: "Expanded review instructions",
+				display: true,
+				attribution: "user",
+				details: { name: "review", args: "the build" },
+			});
+			await until(() => model.calls.length === 2);
+
+			expect(h.mode.restoreUnstartedTurn()).toBe(true);
+			await until(() => h.mode.composer.text() === "/skill:review the build");
+			await running;
+			await h.term.settle();
+
+			const branch = h.session.sessionManager.getBranch();
+			expect(branch.some(entry => entry.id === previousAnswer.id)).toBe(true);
+			expect(branch.some(entry => entry.type === "custom_message" && entry.customType === "skill-prompt")).toBe(
+				false,
+			);
+			expect(transcriptText(h.mode.shell)).toContain("previous answer");
 		} finally {
 			await h.dispose();
 		}

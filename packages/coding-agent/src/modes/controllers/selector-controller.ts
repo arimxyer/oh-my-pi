@@ -1737,11 +1737,16 @@ export class SelectorController {
 			.getBranch()
 			.findLast(entry => isTranscriptEntry(entry) && isUserRequestEntry(entry));
 		if (prompt) {
-			await this.#rewindTo(prompt.id, { turn: "edit", silent: true, mergeDraft: true });
+			await this.#rewindTo(prompt.id, {
+				turn: "edit",
+				silent: true,
+				mergeDraft: true,
+				preserveAsyncJobs: true,
+			});
 			return;
 		}
 		// The prompt has not reached the branch yet: still stop the unstarted turn.
-		await this.ctx.session.abortForRewind();
+		await this.ctx.session.abortForRewind({ preserveAsyncJobs: true });
 		await this.#rebuildEditedTranscript();
 	}
 
@@ -1771,6 +1776,8 @@ export class SelectorController {
 			silent?: boolean;
 			/** Keep what the user typed since Enter behind the restored prompt instead of replacing it. */
 			mergeDraft?: boolean;
+			/** Withdrawing an unanswered request does not abandon jobs from earlier turns. */
+			preserveAsyncJobs?: boolean;
 		},
 	): Promise<void> {
 		const { reopen, turn } = options;
@@ -1781,11 +1788,6 @@ export class SelectorController {
 			options.done?.();
 		};
 		const composer = this.ctx.composer;
-		const draft = {
-			richText: composer.richText(),
-			images: composer.pendingImages.slice(),
-			links: composer.pendingImageLinks.slice(),
-		};
 		let summarizing = false;
 		let removeEscape: (() => void) | undefined;
 		try {
@@ -1797,7 +1799,7 @@ export class SelectorController {
 				this.ctx.compactionQueueOrigin = undefined;
 				this.ctx.compactionQueuedMessages = [];
 				this.ctx.updatePendingMessagesDisplay();
-				await this.ctx.session.abortForRewind();
+				await this.ctx.session.abortForRewind(options.preserveAsyncJobs ? { preserveAsyncJobs: true } : undefined);
 			}
 			// Before the first token the bubble exists, but the session may only record
 			// its user entry as the abort unwinds. Never substitute another turn by text.
@@ -1930,8 +1932,14 @@ export class SelectorController {
 					result.editorRichText ??
 					(result.editorText !== undefined ? legacyTextToRichText(result.editorText) : undefined);
 				const restoredImages = result.editorImages ?? [];
-				const later =
-					options.mergeDraft && (draft.richText.length > 0 || draft.images.length > 0) ? draft : undefined;
+				// Abort, navigation, and transcript replay can all yield while the user keeps editing.
+				const later = options.mergeDraft
+					? {
+							richText: composer.richText(),
+							images: composer.pendingImages,
+							links: composer.pendingImageLinks,
+						}
+					: undefined;
 				if (later && restoredRich) {
 					// The prompt the turn took, then whatever was typed or attached since Enter.
 					composer.setRichText(
