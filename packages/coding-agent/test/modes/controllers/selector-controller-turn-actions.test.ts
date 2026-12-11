@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
@@ -48,13 +48,14 @@ function harness(draft = "", cursor = draft.length) {
 		return { cancelled: false, editorText: prompts[id] };
 	});
 	const preserveDraft = vi.fn(async () => {});
+	const abortForRewind = vi.fn(async (_options?: { preserveAsyncJobs?: boolean }) => {});
 	const ctx = {
 		sessionManager: {
 			getBranch: () => branch,
 			getEntry: (id: string) => branch.find(e => e.id === id),
 			getLeafId: () => leaf,
 		},
-		session: { navigateTree, isBusyForSnapshot: false, abortForRewind: async () => {} },
+		session: { navigateTree, isBusyForSnapshot: false, abortForRewind },
 		eventController: { resetTranscriptAnchors: () => {} },
 		statusLine: { refresh: () => {} },
 		preserveDraft,
@@ -72,18 +73,11 @@ function harness(draft = "", cursor = draft.length) {
 			get pendingImageLinks() {
 				return editor.links;
 			},
-			setRichText: (
-				rich: readonly RichTextPart[],
-				images: ImageContent[] = [],
-				links: (string | undefined)[] = [],
-			) => {
-				editor.richText = rich;
+			setRichText: (rich: RichText, images: ImageContent[] = [], links: (string | undefined)[] = []) => {
+				editor.richText = flattenRichText(rich);
 				editor.images = images;
 				editor.links = links;
-				editor.text = rich
-					.flat(Infinity)
-					.filter(part => typeof part === "string")
-					.join("");
+				editor.text = editor.richText.filter(part => typeof part === "string").join("");
 				editor.cursor = editor.text.length;
 			},
 			setDraft: (text: string, images: ImageContent[] = []) => {
@@ -109,7 +103,15 @@ function harness(draft = "", cursor = draft.length) {
 		},
 		showError: vi.fn(),
 	} as unknown as InteractiveModeContext;
-	return { controller: new SelectorController(ctx), navigateTree, preserveDraft, editor, statuses };
+	return {
+		controller: new SelectorController(ctx),
+		navigateTree,
+		abortForRewind,
+		ctx,
+		preserveDraft,
+		editor,
+		statuses,
+	};
 }
 
 describe("SelectorController turn actions", () => {
@@ -119,6 +121,7 @@ describe("SelectorController turn actions", () => {
 		await h.controller.runTurnAction("retry", { role: "assistant", at: 21 });
 
 		expect(h.navigateTree).toHaveBeenCalledWith("u2", REWIND);
+		expect(h.abortForRewind).toHaveBeenCalledWith(undefined);
 		expect(h.editor.submitted).toEqual(["second prompt"]);
 		expect(h.statuses).toEqual([]);
 	});
@@ -138,8 +141,60 @@ describe("SelectorController turn actions", () => {
 		await h.controller.runTurnAction("edit", { role: "user", at: 10 });
 
 		expect(h.navigateTree).toHaveBeenCalledWith("u1", REWIND);
+		expect(h.abortForRewind).toHaveBeenCalledWith(undefined);
 		expect(h.preserveDraft).toHaveBeenCalledTimes(1);
 		expect(h.editor).toMatchObject({ text: "first prompt", submitted: [] });
 		expect(h.statuses).toEqual([]);
+	});
+
+	it("merges the live rich draft after delayed withdrawal cleanup, in attachment order", async () => {
+		const h = harness("before Escape", 3);
+		const restoredImage: ImageContent = { type: "image", mimeType: "image/png", data: "prompt-image" };
+		const laterImage: ImageContent = { type: "image", mimeType: "image/png", data: "later-image" };
+		const restoredRich: readonly RichTextPart[] = ["second prompt ", { type: "image", n: 1 }];
+		h.navigateTree.mockImplementation(async () => ({
+			cancelled: false,
+			editorText: "second prompt",
+			editorRichText: restoredRich,
+			editorImages: [restoredImage],
+		}));
+		const abortStarted = Promise.withResolvers<void>();
+		const releaseAbort = Promise.withResolvers<void>();
+		const rebuildStarted = Promise.withResolvers<void>();
+		const releaseRebuild = Promise.withResolvers<void>();
+		h.abortForRewind.mockImplementation(async () => {
+			abortStarted.resolve();
+			await releaseAbort.promise;
+		});
+		vi.spyOn(h.ctx, "renderInitialMessages").mockImplementation(async () => {
+			rebuildStarted.resolve();
+			await releaseRebuild.promise;
+		});
+
+		const restoring = h.controller.restoreUnstartedTurn();
+		await abortStarted.promise;
+		h.ctx.composer.setRichText(["typed during abort"]);
+		releaseAbort.resolve();
+		await rebuildStarted.promise;
+		h.ctx.composer.setRichText(
+			["typed during abort and rebuild ", { type: "image", n: 1 }],
+			[laterImage],
+			["file:///later.png"],
+		);
+		releaseRebuild.resolve();
+		await restoring;
+
+		expect(h.abortForRewind).toHaveBeenCalledWith({ preserveAsyncJobs: true });
+		expect(h.preserveDraft).toHaveBeenCalledTimes(1);
+		expect(h.editor.richText).toEqual([
+			"second prompt ",
+			{ type: "image", n: 1 },
+			"\ntyped during abort and rebuild ",
+			{ type: "image", n: 2 },
+		]);
+		expect(h.editor.images).toEqual([restoredImage, laterImage]);
+		expect(h.editor.links).toEqual([undefined, "file:///later.png"]);
+		expect(h.editor.cursor).toBe(h.editor.text.length);
+		expect(h.editor.text).not.toContain("before Escape");
 	});
 });
