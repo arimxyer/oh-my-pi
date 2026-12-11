@@ -90,7 +90,7 @@ import { closeOpenWait, displaceableBy, joinNotify, settleOpenWait } from "../ut
 import { requestUsage, TurnUsageTally } from "../view-model/overlays/usage-row";
 import { isWarpCliAgentProtocolActive } from "../warp-events";
 import { ComposerPredictionController } from "./composer-prediction-controller";
-import { presentKeyedRow, presentUsageRow, recapBlock } from "./event-blocks";
+import { presentKeyedRow, recapBlock } from "./event-blocks";
 import { usageMetrics } from "../../ui/overlays/panels/usage-row";
 import type { WaitRun } from "../../ui/tools/wait";
 import { StreamingRevealController } from "./streaming-reveal";
@@ -141,13 +141,14 @@ interface IrcCard {
 	readonly deadline: number;
 	readonly session: AgentViewSession;
 	readonly sessionId: string;
-	/** Incoming records remain mounted; expiry only retires this preview. Reused blocks keep this signal. */
+	readonly retained: boolean;
+	/** Retained IRC records stay mounted; expiry retires only their preview. Reused blocks keep this signal. */
 	readonly preview?: Signal<boolean>;
 }
 
 function customMessageSignature(message: CustomMessage | HookMessage): string {
 	const { role, customType, timestamp } = message;
-	if (role === "custom" && (customType === "irc:incoming" || customType === "irc:relay")) {
+	if (role === "custom" && isIrcMessageType(customType)) {
 		const details = isRecord(message.details) ? message.details : undefined;
 		// Inbound records have the IRC bus id even when persistence gave the entry a new timestamp.
 		if (typeof details?.id === "string") return `${role}:${customType}:id:${details.id}`;
@@ -2102,18 +2103,19 @@ export class EventController {
 
 	async #handleIrcMessage(event: Extract<AgentSessionEvent, { type: "irc_message" }>): Promise<void> {
 		if (!event.message.display) return;
-		// The later canonical message_start or the startup replay owns arrivals
-		// before initial rendering, rather than preserving a second live copy.
-		if (!this.ctx.initialChatRendered && !this.ctx.viewSession.isStreaming) return;
+		const retained = isIrcMessageType(event.message.customType);
+		// The canonical message_start or startup replay owns retained arrivals
+		// before initial rendering. Observation-only notices have no later paint.
+		if (retained && !this.ctx.initialChatRendered && !this.ctx.viewSession.isStreaming) return;
 		if (this.#customMessageRendered(event.message)) return;
 		const signature = customMessageSignature(event.message);
 		this.#resetReadGroup();
 		this.#closeOpenWait();
-		const preview = isIrcMessageType(event.message.customType) ? signal(true) : undefined;
+		const preview = retained ? signal(true) : undefined;
 		const [block] = this.ctx.addMessageToChat(event.message, preview ? { activityPreview: preview } : undefined);
 		this.#repositionPendingReply();
 		if (!block) return;
-		if (preview) this.ctx.noteActivity(block);
+		if (retained) this.ctx.noteActivity(block);
 		const session = this.ctx.viewSession;
 		this.#scheduleIrcExpiry(signature, {
 			message: event.message,
@@ -2121,6 +2123,7 @@ export class EventController {
 			deadline: Date.now() + IRC_MESSAGE_VISIBLE_TTL_MS,
 			session,
 			sessionId: session.sessionManager.getSessionId(),
+			retained,
 			preview,
 		});
 	}
@@ -2131,7 +2134,7 @@ export class EventController {
 	}
 
 	/** Retire only this view's mounted preview or observation card, never immutable scrollback. */
-	#retireIrcCard({ session, sessionId, block, preview }: IrcCard): void {
+	#retireIrcCard({ session, sessionId, block, retained, preview }: IrcCard): void {
 		const transcript = this.ctx.shell.transcript;
 		if (
 			session === this.ctx.viewSession &&
@@ -2139,7 +2142,7 @@ export class EventController {
 			!block.node.disposed &&
 			!transcript.retired(block)
 		) {
-			if (preview) preview.set(false);
+			if (retained) preview?.set(false);
 			else transcript.remove(block);
 		}
 	}
@@ -2204,13 +2207,11 @@ export class EventController {
 						if (drawn.has(signature)) return;
 						const visible =
 							notice.state === "history" || (notice.state === "live" && Date.now() < notice.card.deadline);
-						// Incoming records always replay. Bind the original signal because repair may
-						// reuse their old blocks instead of mounting the face passed to draw().
-						const preview = notice.card.preview;
-						drawn.set(
-							signature,
-							preview ? draw({ activityPreview: preview })[0] : visible ? draw()[0] : undefined,
-						);
+						// Retention is independent of preview settings. Bind the original signal
+						// because repair may reuse the old block rather than mounting a new face.
+						const { retained, preview } = notice.card;
+						if (retained) drawn.set(signature, draw(preview ? { activityPreview: preview } : undefined)[0]);
+						else drawn.set(signature, visible ? draw()[0] : undefined);
 					},
 					commit: () => {
 						// Deadline may have passed after render() but before a yielded replay committed.
@@ -2227,7 +2228,7 @@ export class EventController {
 							const block = drawn.get(signature);
 							if (!block || block.node.disposed || !committed.includes(block)) continue;
 							if (state === "live") this.#scheduleIrcExpiry(signature, { ...card, block });
-							else if (state === "gone" && card.preview) this.#retireIrcCard({ ...card, block });
+							else if (state === "gone" && card.retained) this.#retireIrcCard({ ...card, block });
 						}
 					},
 				};
