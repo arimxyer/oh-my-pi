@@ -2,6 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 import { agentLoop, normalizeMessagesForProvider } from "@oh-my-pi/pi-agent-core/agent-loop";
 import type { AgentContext, AgentEvent } from "@oh-my-pi/pi-agent-core/types";
 import type { AssistantMessage, AssistantMessageEvent, Message, ThinkingContent } from "@oh-my-pi/pi-ai";
+import * as AIError from "@oh-my-pi/pi-ai/error";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 import { createAssistantMessage, createUserMessage } from "./helpers";
@@ -139,17 +140,18 @@ describe("provider-independent measured thinking timing", () => {
 		expect(timings(assistant)).toEqual([3500]);
 	});
 
-	for (const ending of ["done", "error", "trailing", "abort"] as const) {
+	for (const ending of ["done", "error", "timeout", "trailing", "abort"] as const) {
 		it(`closes an open thought on ${ending} without thinking_end`, async () => {
-			const final = snapshot([thought()]);
+			const final = snapshot(ending === "timeout" ? [] : [thought()]);
 			const steps: TimedEvent[] = [
 				{ at: 0, event: { type: "start", partial: snapshot([]) } },
 				{ at: 1000, event: { type: "thinking_start", contentIndex: 0, partial: snapshot([thought()]) } },
 			];
 			if (ending === "done") steps.push({ at: 4800, event: { type: "done", reason: "stop", message: final } });
-			else if (ending === "error") {
+			else if (ending === "error" || ending === "timeout") {
 				final.stopReason = "error";
-				final.errorMessage = "provider failed";
+				final.errorMessage = ending === "timeout" ? "stream stalled" : "provider failed";
+				if (ending === "timeout") final.errorId = AIError.create(AIError.Flag.Transient, AIError.Flag.Timeout);
 				steps.push({ at: 4800, event: { type: "error", reason: "error", error: final } });
 			} else if (ending === "abort") {
 				steps.push({
@@ -158,8 +160,16 @@ describe("provider-independent measured thinking timing", () => {
 					event: { type: "thinking_delta", contentIndex: 0, delta: "reasoning", partial: snapshot([thought()]) },
 				});
 			} else steps.push({ at: 4800 });
-			const { assistant } = await capture(steps, final);
+			const { assistant, events } = await capture(steps, final);
 			expect(timings(assistant)).toEqual([3800]);
+			expect(timings(JSON.parse(JSON.stringify(assistant)) as AssistantMessage)).toEqual([3800]);
+			const firstStart = events.find(
+				event => event.type === "message_update" && event.assistantMessageEvent.type === "thinking_start",
+			);
+			expect(firstStart?.type === "message_update" && (firstStart.message as AssistantMessage).content[0]).toEqual({
+				...thought(),
+				thinkingTiming: { startedAt: EPOCH - 1000 },
+			});
 		});
 	}
 
