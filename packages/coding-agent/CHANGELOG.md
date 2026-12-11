@@ -52,6 +52,20 @@
 - In Tern, pressing Escape twice opens rewind with the latest item selected, even if you quickly press Escape a third time.
 - Saved `wait` results no longer include live bash widgets, which can contain text from intermediate pipes ([#22556](https://github.com/can1357/oh-my-pi/issues/22556)).
 - Fixed first-turn memory auto-recall (Hindsight, Mnemopi) searching the injected skill instructions instead of what you typed after `/skill:<name>` ([#22543](https://github.com/can1357/oh-my-pi/issues/22543))
+### Breaking Changes
+
+- `SessionManager.persistCopy()` no longer accepts `inheritDrafts`; explicit user forks still preserve saved drafts.
+
+### Fixed
+
+- Cancelled read groups stop showing a running activity indicator.
+- Folded activity groups show failed background jobs and services.
+- The sidebar includes session-owned agents whose transcripts live outside the session directory, matching Agent Hub.
+- Step captions stay with their original steps when the next step starts before a caption is saved.
+- Grouped tool activity shows step captions without losing combined request counts or costs.
+- Agent message history survives preview expiry and switching between conversations.
+- Grouped activity keeps its usage totals and step captions when returning from a subagent.
+- Closing a sidebar panel after shrinking the terminal restores keyboard input to the draft.
 
 ## [19.5.0] - 2026-12-11
 
@@ -120,17 +134,6 @@
 - Syntax highlighting no longer freezes the UI on large Git diffs.
 - `/force` reports when the current model cannot force a tool (including Claude Opus 5.5 and Sonnet 5.5), and eager todos use a reminder instead of claiming a forced call ([#22468](https://github.com/can1357/oh-my-pi/issues/22468)).
 - On Windows, headed managed Chromium (`headed: true`) opens a visible desktop window instead of a hidden one ([#22459](https://github.com/can1357/oh-my-pi/issues/22459))
-### Breaking Changes
-
-- `SessionManager.persistCopy()` no longer accepts `inheritDrafts`; explicit user forks still preserve saved drafts.
-
-### Fixed
-
-- Cancelled read groups stop showing a running activity indicator.
-- Folded activity groups show failed background jobs and services.
-- The sidebar includes session-owned agents whose transcripts live outside the session directory, matching Agent Hub.
-- Step captions stay with their original steps when the next step starts before a caption is saved.
-- Grouped tool activity shows step captions without losing combined request counts or costs.
 
 ## [19.4.11] - 2026-12-10
 

@@ -518,6 +518,7 @@ describe("live Cursor focus recovery without another delta", () => {
 		];
 		const main = makeSession(messages, true);
 		const { ctx, focus } = createFixture(main, makeSession([user("WORKER_PROMPT", 2)], false));
+		ctx.settings = Settings.isolated({ "display.showTokenUsage": true });
 		await using ui = await nativeShell(ctx.shell, { features: ["inline"] });
 		await ctx.renderInitialMessages();
 		const stable = ctx.shell.transcript.blocks();

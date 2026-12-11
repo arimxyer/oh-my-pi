@@ -28,6 +28,7 @@ import {
 	onCleanup,
 	Owner,
 	runWithOwner,
+	read,
 	type Signal,
 	signal,
 	untrack,
@@ -177,6 +178,7 @@ const kEntry = Symbol("omp.transcriptEntry");
 const kMessageFace = Symbol("omp.messageFace");
 const kAssistantReaction = Symbol("omp.assistantReaction");
 const kExecRun = Symbol("omp.execRun");
+const kUsageInputs = Symbol("omp.usageInputs");
 
 /** A block tagged with what it shows. */
 interface EntryTagged extends TranscriptBlock {
@@ -190,6 +192,7 @@ interface EntryTagged extends TranscriptBlock {
 	[kMessageFace]?: MessageFace;
 	[kAssistantReaction]?: { target: PromptReaction; emoji: string | undefined };
 	[kExecRun]?: PendingRun;
+	[kUsageInputs]?: Signal<UsageRowProps>;
 }
 
 function messageKey(message: AgentMessage): string {
@@ -830,22 +833,42 @@ export class TranscriptPresenter {
 
 	/** Request statistics stay with the activity they measure and never split its group. */
 	presentUsage(props: UsageRowProps): TranscriptBlock {
+		const transcript = this.#host.shell.transcript;
+		const key = `usage:${props.timestamp ?? ""}`;
+		const retained = transcript.reuse(key, block => (block as EntryTagged)[kUsageInputs] !== undefined);
+		if (retained) {
+			const inputs = (retained as EntryTagged)[kUsageInputs]!;
+			// Rebind captions and clock accessors to the canonical replay, but leave unchanged rows alone.
+			transcript.onRepairCommit(retained, () => {
+				if (!Bun.deepEquals(inputs.peek(), props)) inputs.set(props);
+			});
+			return retained;
+		}
+		const inputs = signal(props);
 		const self = signal<TranscriptBlock | undefined>(undefined);
 		const block = this.#mount(
 			() => {
 				this.#toolRuns.watch(self);
+				this.#watchPresentation(
+					() => block,
+					() => read(inputs().summary),
+				);
 				onCleanup(() => this.#toolRuns.remove(untrack(self)));
-				return () => this.#toolRuns.usageRow(self(), props);
+				return () => this.#toolRuns.usageRow(self(), inputs());
 			},
 			{ compact: () => this.#host.display.toolActivity() === "grouped" },
 		);
 		self.set(block);
+		(block as EntryTagged)[kUsageInputs] = inputs;
+		transcript.remember(block, () => key);
 		this.#toolRuns.add(block, {
 			names: () => [],
 			running: () => false,
 			failed: () => 0,
 			latest: () => undefined,
-			usage: props,
+			get usage() {
+				return inputs();
+			},
 		});
 		this.#settle(block);
 		return block;
@@ -1039,7 +1062,6 @@ export class TranscriptPresenter {
 		const renderContext =
 			editMode || fleet ? { ...(editMode ? { editMode } : {}), ...(fleet ? { fleet } : {}) } : undefined;
 		if (renderContext) call.setRenderContext(renderContext);
-		const presentedId = signal(spec.id);
 		const self = signal<TranscriptBlock | undefined>(undefined);
 		// An inserted card is not the newest card.
 		if (!before) this.#newestTool = { call, block: self };

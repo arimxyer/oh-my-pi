@@ -7,7 +7,11 @@ import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-
 import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { CustomMessage } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
-import { createInteractiveModeContext, createSessionStub } from "../../helpers/interactive-mode-context";
+import {
+	contextDisplay,
+	createInteractiveModeContext,
+	createSessionStub,
+} from "../../helpers/interactive-mode-context";
 import { blockText } from "../../helpers/transcript-text";
 
 beforeAll(async () => {
@@ -16,9 +20,9 @@ beforeAll(async () => {
 });
 afterAll(() => resetSettingsForTest());
 
-const irc = (id: string, body: string): CustomMessage => ({
+const observation = (id: string, body: string): CustomMessage => ({
 	role: "custom",
-	customType: "irc:incoming",
+	customType: `observation:${id}`,
 	content: body,
 	display: true,
 	details: { id, from: "Peer", message: body },
@@ -40,7 +44,8 @@ describe("IRC notice deadlines across focus repair", () => {
 
 	async function fixture() {
 		vi.useFakeTimers();
-		const ctx = createInteractiveModeContext({ initialChatRendered: false, toolOutputExpanded: true });
+		const ctx = createInteractiveModeContext({ initialChatRendered: false });
+		contextDisplay(ctx).toolOutputExpanded.set(true);
 		const manager = ctx.session.sessionManager;
 		const workerManager = SessionManager.inMemory(process.cwd());
 		ctx.session.buildTranscriptSessionContext = () => manager.buildSessionContext({ transcript: true });
@@ -82,19 +87,17 @@ describe("IRC notice deadlines across focus repair", () => {
 
 	it("omits only elapsed notices on return; later notices expire at their original deadline", async () => {
 		const { ctx, manager, workerManager, focus, live, rows } = await fixture();
-		const early = irc("1", "EARLY_NOTICE");
-		const durable = irc("2", "DURABLE_HISTORY");
-		const late = irc("3", "LATER_NOTICE");
+		const early = observation("1", "EARLY_NOTICE");
+		const durable = observation("2", "DURABLE_HISTORY");
+		const late = observation("3", "LATER_NOTICE");
 		persist(manager, early);
 		await live(early);
 		persist(manager, durable);
 		await ctx.eventController.handleEvent({ type: "message_start", message: durable });
 		const [retained] = rows("DURABLE_HISTORY");
 		vi.advanceTimersByTime(6_000);
-		// A persisted IRC entry can be stamped at append time rather than bus delivery time.
-		const recordedLate = { ...late, timestamp: late.timestamp + 100 };
-		persist(manager, recordedLate);
-		persist(manager, recordedLate);
+		persist(manager, late);
+		persist(manager, late);
 		await live(late);
 		await live(late);
 		expect(rows("LATER_NOTICE")).toHaveLength(1);
@@ -118,16 +121,16 @@ describe("IRC notice deadlines across focus repair", () => {
 
 	it("rechecks the deadline at commit and leaves scrolled-off, dropped and disposed notices alone", async () => {
 		const { ctx, manager, focus, live, rows } = await fixture();
-		const active = irc("a", "ACTIVE_AT_DRAW");
-		const history = irc("h", "OLD_SCROLLBACK");
-		const removed = irc("d", "REMOVED_BLOCK");
+		const active = observation("a", "ACTIVE_AT_DRAW");
+		const history = observation("h", "OLD_SCROLLBACK");
+		const removed = observation("d", "REMOVED_BLOCK");
 		for (const message of [active, history, removed]) {
 			persist(manager, message);
 			await live(message);
 		}
-		await live(irc("relay", "NOT_PERSISTED"));
-		// Even a matching bus id must not carry a timer over to changed authoritative content.
-		persist(manager, irc("a", "EDITED_HISTORY"));
+		await live(observation("relay", "NOT_PERSISTED"));
+		// Changed authoritative content must not inherit a live notice's timer.
+		persist(manager, observation("a", "EDITED_HISTORY"));
 		const [scrolled] = rows("OLD_SCROLLBACK");
 		const [disposed] = rows("REMOVED_BLOCK");
 		ctx.shell.transcript.remove(disposed!);
@@ -155,5 +158,40 @@ describe("IRC notice deadlines across focus repair", () => {
 		expect(rows("NOT_PERSISTED")).toHaveLength(0);
 		vi.advanceTimersByTime(10_000);
 		expect(rows("OLD_SCROLLBACK")).toHaveLength(1);
+	});
+
+	it.each([false, true])("retains IRC history across expiry and focus with previews %s", async previews => {
+		const { ctx, manager, focus, live, rows } = await fixture();
+		contextDisplay(ctx).ircPreview.set(previews);
+		const incoming: CustomMessage = {
+			role: "custom",
+			customType: "irc:incoming",
+			content: "RETAINED_INCOMING",
+			display: true,
+			details: { id: "stable-incoming", from: "Peer", message: "RETAINED_INCOMING" },
+			timestamp: 1,
+		};
+		const relays = ["RETAINED_RELAY_A", "RETAINED_RELAY_B"].map((body): CustomMessage => ({
+			...incoming,
+			customType: "irc:relay",
+			content: body,
+			details: { from: "Peer", to: "Worker", body },
+		}));
+		for (const message of [incoming, ...relays]) {
+			// Incoming ids survive the timestamp assigned by persistence.
+			persist(manager, message === incoming ? { ...message, timestamp: 101 } : message);
+			await live(message);
+			expect(rows(message.content as string)).toHaveLength(1);
+		}
+		await focus.focusAgent("Worker");
+		vi.advanceTimersByTime(10_001);
+		await focus.unfocus();
+		for (const message of [incoming, ...relays]) {
+			await live(message);
+			await ctx.eventController.handleEvent({ type: "message_start", message });
+			expect(rows(message.content as string)).toHaveLength(1);
+		}
+		vi.advanceTimersByTime(10_000);
+		for (const message of [incoming, ...relays]) expect(rows(message.content as string)).toHaveLength(1);
 	});
 });
