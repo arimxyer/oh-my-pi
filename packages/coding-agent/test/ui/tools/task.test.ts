@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as os from "node:os";
 import { corpusEnvironment } from "@oh-my-pi/pi-tui/testing/corpus";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { AgentProgress, SingleResult, TaskToolDetails } from "../../../src/task/task-details";
 import { decodeStreamedToolArgs } from "../../../src/modes/controllers/tool-args-reveal";
 import { stageTest } from "../deviations";
@@ -115,36 +116,37 @@ function taskProgress(index: number, id = `Worker${index}`): AgentProgress {
 	};
 }
 
-describe("collapsed task agent counts", () => {
+describe("collapsed task agent facts", () => {
 	test.each(["compact", "concise"] as const)(
-		"%s rows update counts while args stream without exposing names",
+		"%s rows show intent, count and explicit names while args stream",
 		mode => {
-			const call = new ToolCall({ id: "task-stream", name: "task", args: { i: "Inspecting assigned files" } });
+			const call = new ToolCall({ id: "task-stream", name: "task", args: { i: "Reviewing cache policy" } });
 			call.setPresentation(mode);
 			const text = () => plainToolRows(call, corpusEnvironment("dark"), 180).join("\n");
 			try {
-				expect(text()).not.toMatch(/\d+ agents?/);
-				for (const [tasks, expected] of [
-					[[{ name: "PrivateOne", task: "First assignment" }], "1 agent"],
+				expect(call.summary()).toBe("Reviewing cache policy");
+				for (const [tasks, suffix] of [
+					[[{ name: "Alpha", task: "First private assignment" }], "agent · Alpha"],
 					[
 						[
-							{ name: "PrivateOne", task: "First assignment" },
-							{ name: "PrivateTwo", steps: ["Stage one", "Stage two", "Stage three"] },
+							{ name: "Alpha", task: "First private assignment" },
+							{ name: "Beta", steps: ["Stage one", "Stage two", "Stage three"] },
 						],
-						"2 agents",
+						"agents ×2 · Alpha, Beta",
 					],
 				] as const) {
 					call.updateArgs(
-						decodeStreamedToolArgs(JSON.stringify({ i: "Inspecting assigned files", tasks }).slice(0, -2), {
+						decodeStreamedToolArgs(JSON.stringify({ i: "Reviewing cache policy", tasks }).slice(0, -2), {
 							rawInput: false,
 							fullArgs: {},
 							streamingStringKeys: undefined,
 						}),
 					);
-					expect(text()).toContain(expected);
-					expect(text()).toContain("Inspecting assigned files");
-					expect(text()).not.toContain("Private");
-					expect(text()).not.toContain("3 agents");
+					expect(call.summary()).toBe(`Reviewing cache policy · ${suffix}`);
+					expect(text()).toContain(`Reviewing cache policy · ${suffix}`);
+					expect(text()).not.toContain("private assignment");
+					expect(text()).not.toContain("Stage");
+					expect(text()).not.toContain("×3");
 				}
 			} finally {
 				call.dispose();
@@ -153,7 +155,7 @@ describe("collapsed task agent counts", () => {
 	);
 
 	test.each(["compact", "concise"] as const)(
-		"%s flat pipelines count one agent through failure and cancellation",
+		"%s flat pipelines omit placeholder names and retain one agent through failure and cancellation",
 		mode => {
 			for (const cancelled of [false, true]) {
 				const call = new ToolCall({
@@ -164,7 +166,7 @@ describe("collapsed task agent counts", () => {
 				call.setPresentation(mode);
 				const text = () => plainToolRows(call, corpusEnvironment("dark"), 180).join("\n");
 				try {
-					expect(text()).toContain("1 agent");
+					expect(call.summary()).toBe("Inspecting staged work · agent");
 					call.setArgsComplete();
 					call.setExecutionStarted();
 					if (cancelled) call.seal();
@@ -173,9 +175,10 @@ describe("collapsed task agent counts", () => {
 							{ content: [{ type: "text", text: "Task failed" }], details: {}, isError: true },
 							false,
 						);
-					expect(text()).toContain("1 agent");
-					expect(text()).toContain("Inspecting staged work");
-					expect(text()).not.toContain("3 agents");
+					expect(call.summary()).toBe("Inspecting staged work · agent");
+					expect(text()).toContain("Inspecting staged work · agent");
+					expect(text()).not.toContain("×3");
+					expect(text()).not.toContain("agent · agent");
 				} finally {
 					call.dispose();
 				}
@@ -183,36 +186,51 @@ describe("collapsed task agent counts", () => {
 		},
 	);
 
-	test("live and saved result rows count top-level dispatches once across progress and results", () => {
+	test("live and saved rows prefer runtime names, deduplicate dispatches and ignore nested agents", () => {
 		const nested: TaskToolDetails = {
 			projectAgentsDir: null,
 			results: [taskResult(0, "NestedOne"), taskResult(1, "NestedTwo"), taskResult(2, "NestedThree")],
 			totalDurationMs: 1,
 		};
-		const first = { ...taskResult(0), extractedToolData: { task: [nested] } };
 		const details: TaskToolDetails = {
 			projectAgentsDir: null,
-			results: [first, taskResult(0, "Worker0-repeated")],
-			progress: [taskProgress(0), taskProgress(1), taskProgress(1, "Worker1-repeated")],
+			results: [
+				{ ...taskResult(0, "Parent.Alpha"), extractedToolData: { task: [nested] } },
+				taskResult(0, "Parent.Alpha"),
+			],
+			progress: [taskProgress(1, "Beta"), taskProgress(0, "StaleAlpha"), taskProgress(1, "Beta")],
 			totalDurationMs: 1,
 		};
-		const call = new ToolCall({ id: "task-saved", name: "task", args: {} });
+		const call = new ToolCall({
+			id: "task-saved",
+			name: "task",
+			args: {
+				i: "Reviewing cache policy",
+				tasks: [
+					{ name: "RequestedAlpha", task: "First" },
+					{ name: "RequestedBeta", task: "Second" },
+				],
+			},
+		});
 		call.setPresentation("concise");
 		call.setExecutionStarted();
 		const text = () => plainToolRows(call, corpusEnvironment("dark"), 180).join("\n");
+		const summary = "Reviewing cache policy · agents ×2 · Parent>Alpha, Beta";
 		try {
 			call.updateResult({ content: [], details }, true);
-			expect(text()).toContain("2 agents");
-			expect(text()).not.toContain("Worker");
+			expect(call.summary()).toBe(summary);
+			expect(text()).toContain(summary);
+			expect(text()).not.toContain("Requested");
+			expect(text()).not.toContain("StaleAlpha");
 			expect(text()).not.toContain("Nested");
 			call.updateResult({ content: [], details }, false);
 			call.seal();
-			expect(text()).toContain("2 agents");
+			expect(text()).toContain(summary);
 			call.setExpanded(true);
 			expect(text()).toContain("2 agents");
 			expect(text()).toContain("Finished the assigned work");
 			call.setExpanded(false);
-			expect(text()).toContain("2 agents");
+			expect(text()).toContain(summary);
 			expect(text()).not.toContain("Finished the assigned work");
 		} finally {
 			call.dispose();
@@ -220,7 +238,7 @@ describe("collapsed task agent counts", () => {
 	});
 
 	test.each(["failed", "aborted"] as const)(
-		"retains the requested batch count after a partial %s snapshot",
+		"retains the total requested count and known names after a partial %s snapshot",
 		outcome => {
 			const call = new ToolCall({
 				id: `task-batch-${outcome}`,
@@ -232,7 +250,7 @@ describe("collapsed task agent counts", () => {
 			});
 			call.setPresentation("concise");
 			call.setExecutionStarted();
-			const result = taskResult(0);
+			const result = taskResult(0, "Alpha");
 			const details: TaskToolDetails = {
 				projectAgentsDir: null,
 				results: [
@@ -240,20 +258,84 @@ describe("collapsed task agent counts", () => {
 						? { ...result, aborted: true, abortReason: "Stopped" }
 						: { ...result, exitCode: 1, error: "Failed" },
 				],
-				progress: [taskProgress(0)],
+				progress: [taskProgress(0, "Alpha")],
 				totalDurationMs: 1,
 			};
 			try {
 				call.updateResult({ content: [], details, isError: true }, false);
 				call.seal();
 				const text = plainToolRows(call, corpusEnvironment("dark"), 180).join("\n");
-				expect(text).toContain("3 agents");
-				expect(text).toContain("Inspecting independent areas");
-				expect(text).not.toContain("4 agents");
-				expect(text).not.toContain("1 agent");
+				expect(call.summary()).toBe("Inspecting independent areas · agents ×3 · Alpha");
+				expect(text).toContain("agents ×3 · Alpha");
+				expect(text).not.toContain("#2");
+				expect(text).not.toContain("#3");
+				expect(text).not.toContain("×4");
 			} finally {
 				call.dispose();
 			}
 		},
 	);
+
+	test.each(["compact", "concise"] as const)("%s bounds name lists without reducing the total count", mode => {
+		const call = new ToolCall({
+			id: "task-overflow",
+			name: "task",
+			args: {
+				i: "Reviewing cache policy",
+				tasks: ["Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"].map(name => ({ name, task: "Hidden brief" })),
+			},
+		});
+		call.setPresentation(mode);
+		try {
+			const summary = "Reviewing cache policy · agents ×6 · Alpha, Beta, Gamma, Delta, … 2 more agents";
+			expect(call.summary()).toBe(summary);
+			const text = plainToolRows(call, corpusEnvironment("dark"), 180).join("\n");
+			expect(text).toContain(summary);
+			expect(text).not.toContain("Epsilon");
+			expect(text).not.toContain("Zeta");
+			expect(text).not.toContain("Hidden brief");
+		} finally {
+			call.dispose();
+		}
+	});
+
+	test.each(["compact", "concise"] as const)("%s sanitizes long names and clips narrow rows after the count", mode => {
+		const call = new ToolCall({
+			id: "task-long-name",
+			name: "task",
+			args: { i: "Inspect", tasks: [{ name: `Alpha\u001b[31m\n${"界".repeat(100)}`, task: "Hidden brief" }, {}] },
+		});
+		call.setPresentation(mode);
+		try {
+			expect(call.summary()).toStartWith("Inspect · agents ×2 · Alpha ");
+			expect(call.summary()).not.toMatch(/[\r\n\u001b]/);
+			for (const width of [60, 80]) {
+				const rows = plainToolRows(call, corpusEnvironment("dark"), width);
+				expect(rows.join("\n")).toContain("Inspect · agents ×2 · Alpha");
+				expect(rows.join("\n")).not.toContain("Hidden brief");
+				for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+			}
+		} finally {
+			call.dispose();
+		}
+	});
+
+	test("unknown facts remain absent and known facts do not expose argument fallbacks without an intent", () => {
+		const call = new ToolCall({ id: "task-unknown", name: "task", args: {} });
+		call.setPresentation("concise");
+		try {
+			expect(call.summary()).toBe("task");
+			call.updateArgs({ tasks: [{ task: "Hidden first brief" }, { name: "Beta", task: "Hidden second brief" }] });
+			expect(call.summary()).toBe("agents ×2 · Beta");
+			const text = plainToolRows(call, corpusEnvironment("dark"), 180).join("\n");
+			expect(text).toContain("agents ×2 · Beta");
+			expect(text).not.toContain("Hidden");
+			expect(text).not.toContain("#1");
+			call.updateArgs({ name: "Alpha", task: "Hidden flat brief", steps: ["First", "Second"] });
+			expect(call.summary()).toBe("agent · Alpha");
+			expect(plainToolRows(call, corpusEnvironment("dark"), 180).join("\n")).toContain("agent · Alpha");
+		} finally {
+			call.dispose();
+		}
+	});
 });

@@ -1318,8 +1318,16 @@ function conciseLine(call: ToolCall): HubRecentLine {
 /** Only explicit view facts augment an intent; generic argument and output fallbacks stay folded. */
 function activityDetail(summary: string, args: unknown, activity: ToolActivity | undefined): string {
 	const detail = activity?.detail && sanitizeDisplaySingleLine(activity.detail).trim();
-	if (!detail) return sanitizeDisplaySingleLine(summary);
-	return callIntent(args) && detail !== summary ? `${detail} · ${sanitizeDisplaySingleLine(summary)}` : detail;
+	const suffix = activity?.suffix && sanitizeDisplaySingleLine(activity.suffix).trim();
+	const intent = callIntent(args);
+	const base = detail
+		? intent && detail !== summary
+			? `${detail} · ${sanitizeDisplaySingleLine(summary)}`
+			: detail
+		: intent || !suffix
+			? sanitizeDisplaySingleLine(summary)
+			: "";
+	return suffix ? [base, suffix].filter(Boolean).join(" · ") : base;
 }
 
 /** The call's intent line (`i` arg), if it gave one: its brief label (`README` of `README: reflow the intro`). */

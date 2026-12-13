@@ -86,6 +86,8 @@ export function assignmentSource(args: Partial<TaskParams> | undefined): string 
 export interface RequestedSpawn {
 	/** Display name (`#N` for an unnamed batch item, `agent` for an unnamed flat call). */
 	readonly name: string;
+	/** Whether the caller supplied the name, rather than a pending display placeholder. */
+	readonly named: boolean;
 	/** Node identity. */
 	readonly key: string;
 	readonly agent?: string;
@@ -109,6 +111,7 @@ export function requestedSpawns(args: Partial<TaskParams> | undefined): Requeste
 	if (flatName || taskFirstLine(flatBrief)) {
 		spawns.push({
 			name: flatName ? formatTaskId(flatName) : "agent",
+			named: Boolean(flatName),
 			key: flatName || "agent",
 			agent: agentOf(args.agent),
 			brief: flatBrief,
@@ -122,6 +125,7 @@ export function requestedSpawns(args: Partial<TaskParams> | undefined): Requeste
 			const name = typeof entry?.name === "string" ? entry.name.trim() : "";
 			spawns.push({
 				name: name ? formatTaskId(name) : `#${index + 1}`,
+				named: Boolean(name),
 				key: name || `#${index + 1}`,
 				agent: agentOf(entry?.agent),
 				brief: taskPreviewText(entry?.task, entry?.steps),
@@ -149,6 +153,28 @@ export function taskAgentCount(args: Partial<TaskParams> | undefined, details?: 
 	for (const result of details.results) indices.add(result.index);
 	for (const progress of details.progress ?? []) indices.add(progress.index);
 	return Math.max(requested, indices.size) || undefined;
+}
+
+/** Known top-level names in dispatch order; settled IDs replace live IDs and requested names. */
+export function taskAgentNames(args: Partial<TaskParams> | undefined, details?: TaskToolDetails): string[] {
+	const names = new Map<number, string>();
+	requestedSpawns(args).forEach((spawn, index) => {
+		if (spawn.named) names.set(index, spawn.name);
+	});
+	for (const progress of details?.progress ?? []) {
+		if (progress.id.trim()) names.set(progress.index, formatTaskId(progress.id));
+	}
+	for (const result of details?.results ?? []) {
+		if (result.id.trim()) names.set(result.index, formatTaskId(result.id));
+	}
+	return [...names.entries()]
+		.sort(([a], [b]) => a - b)
+		.map(([, name]) =>
+			displayText(name)
+				.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ")
+				.trim(),
+		)
+		.filter(Boolean);
 }
 
 /** Settled agents by runtime (then dispatch order). */
