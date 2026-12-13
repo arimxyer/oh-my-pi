@@ -37,12 +37,13 @@ import {
 } from "./file-common";
 import { registerToolPresenter } from "./registry";
 import { messageActivityStatus, toolActivityLabel } from "../transcript/activity-label";
-import { MessageBody, messageTitle } from "./irc";
+import { MessageBody, MessageIntent, messageIntent, messageTitle } from "./irc";
 
 export interface WriteArgs {
 	readonly path?: unknown;
 	readonly file_path?: unknown;
 	readonly content?: unknown;
+	readonly i?: unknown;
 }
 
 interface Receipt {
@@ -59,6 +60,7 @@ export interface WriteDetails {
 		readonly to?: string;
 		/** Session title of a recipient in another omp instance, shown in place of its pid `to`. */
 		readonly toLabel?: string;
+		readonly displayIntent?: string;
 		readonly receipts?: readonly Receipt[];
 	};
 	readonly proc?: unknown;
@@ -176,8 +178,11 @@ function messageView(
 	result: ToolResult<WriteDetails> | undefined,
 	partial = false,
 	preview = true,
+	displayIntent?: unknown,
+	expanded = false,
 ): ToolView {
 	const details = result?.details?.message;
+	const intent = messageIntent(displayIntent ?? details?.displayIntent);
 	const recipient = cleanText(details?.toLabel || details?.to || target || "…");
 	const receipts = details?.receipts ?? [];
 	const failed = receipts.filter(receipt => receipt.outcome === "failed").length;
@@ -197,16 +202,22 @@ function messageView(
 		card: {
 			icon,
 			title: recipient,
+			displayIntent: intent,
 			meta: meta.map(span => (span.t === "broadcast" ? { ...span, s: "dim" } : span)),
 		},
 	};
-	const label = toolHead(messageTitle("send", recipient, currentTheme()), ...meta);
+	const label = toolHead(
+		messageTitle("send", recipient, currentTheme()),
+		...meta,
+		!expanded && intent ? { s: "muted", t: `· ${intent}` } : undefined,
+	);
 	return {
 		presentation: "message",
 		preview: preview ? { lines: 3 } : "none",
 		label,
 		tone: error ? "error" : undefined,
 		body: [
+			expanded && intent ? <MessageIntent intent={intent} /> : undefined,
 			<MessageBody body={body} />,
 			result?.isError ? <ErrorText message={resultText(result) || "Message delivery failed."} /> : undefined,
 			result !== undefined && !result.isError && receipts.length === 0 ? (
@@ -415,6 +426,8 @@ function cardView(
 				result,
 				state.isPartial,
 				state.renderContext?.ircPreview !== false,
+				args?.i,
+				state.expanded,
 			);
 		case "proc":
 			return procView(card.target, content, result);

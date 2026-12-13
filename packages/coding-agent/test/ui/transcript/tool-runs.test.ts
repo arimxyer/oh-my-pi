@@ -426,6 +426,127 @@ describe("grouped tool activity", () => {
 });
 
 describe("grouped display boundaries", () => {
+	it("keeps task agent counts and intent through streamed, grouped, concise and replayed activity", () => {
+		const ctx = createInteractiveModeContext();
+		const display = contextDisplay(ctx);
+		display.toolActivity.set("grouped");
+		const pending = ctx.presentToolCall({ id: "task-count", name: "task", args: {}, tool: undefined, cwd: "/" });
+		const args = {
+			i: "Inspecting assigned files",
+			tasks: [
+				{ name: "PrivateOne", task: "First private assignment" },
+				{ name: "PrivateTwo", steps: ["Second private assignment", "Report findings", "Finish"] },
+			],
+		};
+		const term = attachTerminal(ctx, { columns: 180, rows: 60 });
+		const screen = () => term.screen().join("\n");
+		const click = (label: string, child = false) => {
+			const row = term.screen().findIndex(line => line.includes(label) && (!child || !line.includes("tool call")));
+			expect(row).toBeGreaterThanOrEqual(0);
+			term.mouse({ row, col: 8, button: "left", action: "press", mods: [] });
+		};
+		const replay = createInteractiveModeContext();
+		try {
+			expect(screen()).not.toMatch(/\d+ agents?/);
+			for (const count of [1, 2]) {
+				pending.updateArgs(
+					decodeStreamedToolArgs(JSON.stringify({ ...args, tasks: args.tasks.slice(0, count) }).slice(0, -2), {
+						rawInput: false,
+						fullArgs: {},
+						streamingStringKeys: undefined,
+					}),
+					"task-count",
+				);
+				term.render();
+				const header = term.screen().find(line => line.includes("1 tool call"));
+				expect(header).toContain(count === 1 ? "1 agent" : "2 agents");
+				expect(header).toContain(args.i);
+				expect(screen()).not.toContain("Private");
+			}
+			pending.updateArgs(args, "task-count");
+			pending.setArgsComplete("task-count");
+			pending.setExecutionStarted("task-count");
+			const details = {
+				projectAgentsDir: null,
+				results: [],
+				totalDurationMs: 1,
+				progress: args.tasks.map((task, index) => ({
+					index,
+					id: task.name,
+					agent: "task",
+					agentSource: "bundled" as const,
+					status: "running" as const,
+					task: task.task ?? task.steps![0]!,
+					recentTools: [],
+					recentOutput: [],
+					toolCount: 0,
+					requests: 0,
+					tokens: 0,
+					cost: 0,
+					durationMs: 1,
+				})),
+			};
+			pending.updateResult({ content: [], details }, true, "task-count");
+			term.render();
+			expect(term.screen().find(line => line.includes("1 tool call"))).toContain("2 agents");
+			click("1 tool call");
+			const child = term.screen().find(line => line.includes(args.i) && !line.includes("tool call"));
+			expect(child).toContain("2 agents");
+			expect(screen()).not.toContain("Private");
+			click(args.i, true);
+			expect(screen()).toContain("First private assignment");
+			click("1 tool call");
+			expect(screen()).not.toContain("First private assignment");
+			click("1 tool call");
+			expect(screen()).toContain("First private assignment");
+			pending.call!.setExpanded(false);
+			display.toolActivity.set("concise");
+			term.render();
+			expect(screen()).toContain("2 agents");
+			expect(screen()).toContain(args.i);
+			expect(screen()).not.toContain("Private");
+			const result = {
+				content: [{ type: "text" as const, text: "Both agents completed" }],
+				details: {
+					...details,
+					progress: details.progress.map(progress => ({ ...progress, status: "completed" as const })),
+				},
+			};
+			pending.updateResult(result, false, "task-count");
+			pending.seal();
+			term.render();
+			expect(screen()).toContain("2 agents");
+			expect(screen()).not.toContain("3 agents");
+			new UiHelpers(replay).renderSessionContext({
+				messages: [
+					{
+						...reply(""),
+						stopReason: "toolUse",
+						content: [{ type: "toolCall", id: "task-count", name: "task", arguments: args }],
+					},
+					{
+						...result,
+						role: "toolResult",
+						toolCallId: "task-count",
+						toolName: "task",
+						timestamp: 1,
+					},
+				],
+			} as SessionContext);
+			for (const mode of ["concise", "grouped"] as const) {
+				replay.toolActivity = mode;
+				const text = renderTranscript(replay, 180).join("\n");
+				expect(text).toContain("2 agents");
+				expect(text).toContain(args.i);
+				expect(text).not.toContain("Private");
+			}
+		} finally {
+			term.dispose();
+			ctx.shell.transcript.clear();
+			replay.shell.transcript.clear();
+		}
+	});
+
 	it("counts individual reads and keeps whitespace or thinking-only replies within their run", () => {
 		const ctx = createInteractiveModeContext();
 		ctx.toolActivity = "grouped";

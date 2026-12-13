@@ -9,6 +9,7 @@ import { corpusEnvironment, describeTree, firstDiff, stageNative } from "@oh-my-
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import "../../../src/ui/styles/tools/irc";
 import { type IrcMessage, IrcMessageCard } from "../../../src/ui/tools/irc";
 import { IrcMessageBlock } from "../../../src/ui/transcript/messages/async-cards";
@@ -108,6 +109,54 @@ test("explicit expansion restores an expired preview with the full body and its 
 		}
 	});
 });
+
+test.each(["incoming", "autoreply", "relay", "workpool"] as const)(
+	"%s keeps the sender's safe intent visible with previews off and shows it once when expanded",
+	kind => {
+		const theme = loadThemeSync("dark", { symbolPreset: "ascii" });
+		const env = staticEnvironment(theme);
+		setCurrentTheme(theme);
+		createRoot(dispose => {
+			try {
+				const expanded = signal(false);
+				const node = IrcMessageCard({
+					message: {
+						kind,
+						from: "Scout",
+						to: "Reviewer",
+						pool: "Review",
+						body: "BODY_ONLY\n\n  preserved indentation",
+						displayIntent: "Review\tfiles\u001b[31m\nsafely: private implementation detail",
+					},
+					expanded,
+					preview: () => false,
+				});
+				if (!isUiNode(node)) throw new Error("Expected an IRC message card");
+				const rows = (width = 120) => paintNode(env, node, width).rows.map(row => Bun.stripANSI(row));
+				const collapsed = rows().join("\n");
+				expect(collapsed).toContain("Review");
+				expect(collapsed).toContain("files safely");
+				expect(collapsed).not.toContain("BODY_ONLY");
+				expect(collapsed).not.toContain("private implementation detail");
+				const tree = describeTree(node, env);
+				expect(JSON.stringify(tree)).toContain("files safely");
+				expect(JSON.stringify(tree)).not.toContain("BODY_ONLY");
+				for (const row of rows(24)) {
+					expect(visibleWidth(row)).toBeLessThanOrEqual(24);
+					expect(row).not.toMatch(/[\t\r\n\u001b]/);
+				}
+				expanded.set(true);
+				const opened = rows().join("\n");
+				expect(opened.split("files safely")).toHaveLength(2);
+				expect(opened.indexOf("files safely")).toBeLessThan(opened.indexOf("BODY_ONLY"));
+				expect(opened).toContain("  preserved indentation");
+				expect(JSON.stringify(describeTree(node, env))).toContain('"role":"omp.irc.intent"');
+			} finally {
+				dispose();
+			}
+		});
+	},
+);
 
 describe.skipIf(files.length === 0)(`${DIR} corpus`, () => {
 	for (const file of files) {

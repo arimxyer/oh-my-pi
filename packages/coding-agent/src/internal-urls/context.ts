@@ -4,6 +4,8 @@
  * per-tool literals, so every handler sees the same caller identity.
  */
 import type { ToolSession } from "../tools";
+import { sanitizeText } from "@oh-my-pi/pi-utils";
+import { toolIntentLabel } from "@oh-my-pi/pi-wire";
 import { owningSessionId } from "../tools/session-id";
 import { getExperimentalContextSession } from "../tools/context-notes";
 import type { MCPElicitHandler } from "../mcp/types";
@@ -75,11 +77,14 @@ export function sessionWriteContext(
 	session: ToolSession,
 	options: { signal?: AbortSignal; toolCall?: WriteContext["toolCall"] } = {},
 ): WriteContext {
+	const intent = options.toolCall?.context?.displayIntent;
+	const displayIntent = intent ? sanitizeText(toolIntentLabel(intent)).replace(/\s+/g, " ").trim() : undefined;
 	return {
 		cwd: session.cwd,
 		signal: options.signal,
 		localProtocolOptions: contextLocalProtocolOptions(session),
 		session,
 		toolCall: options.toolCall,
+		...(displayIntent ? { displayIntent } : {}),
 	};
 }

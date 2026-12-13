@@ -39,6 +39,7 @@ import { resolveEditToolMode } from "../../../utils/edit-mode";
 import { fileChangeCalls } from "../../../session/transcript/file-change-calls";
 import { jobFrameResult, type JobResultData, jobResultOf } from "../../../session/transcript/tool-execution";
 import { fileChangeToolCall, ToolCall, type ToolCallOptions, type ToolCallResult } from "../../transcript/tool-block";
+import { isIrcMessageType } from "../../transcript/messages/async-cards";
 import type { LineValue } from "./common";
 import { getKeybindings } from "../../../config/keybindings/keybindings";
 import { sendOperatorMessage } from "../../../registry/agent-chat";
@@ -144,8 +145,13 @@ export type ViewerBlock =
 	| {
 			readonly kind: "parentIrc";
 			readonly id: string;
-			readonly parentIrc: { readonly from: string; readonly body: string };
+			readonly parentIrc: { readonly from: string; readonly body: string; readonly displayIntent?: string };
 			readonly timestamp: number;
+	  }
+	| {
+			readonly kind: "irc";
+			readonly id: string;
+			readonly message: { readonly customType: string; readonly details?: unknown; readonly timestamp: number };
 	  }
 	| {
 			readonly kind: "assistant";
@@ -649,6 +655,8 @@ export class AgentTranscriptViewerModel {
 					if (message.display === false) break;
 					if (message.customType === "handoff") {
 						added.push({ kind: "handoff", id: entry.id, content: message.content });
+					} else if (isIrcMessageType(message.customType)) {
+						added.push({ kind: "irc", id: entry.id, message });
 					} else if (
 						message.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
 						isIdleCompactionMarkerInfo(message.details)

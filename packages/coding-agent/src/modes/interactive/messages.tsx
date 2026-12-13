@@ -57,6 +57,7 @@ import { LateDiagnostics } from "../../ui/transcript/messages/late-diagnostics";
 import { IdleCompactionMarker } from "../../ui/transcript/messages/markers";
 import { ToolActivity } from "../../ui/transcript/messages/panel";
 import { messageActivityLabel } from "../../ui/transcript/activity-label";
+import { ircTitle, messageIntent } from "../../ui/tools/irc";
 import { TangentDispatch, TangentResult } from "../../ui/transcript/messages/notices";
 import { SkillMessage } from "../../ui/transcript/messages/skill-message";
 import {
@@ -137,6 +138,8 @@ export interface MessageFace {
 	readonly messages?: number;
 	/** Direction shared by the message card and the activity count. */
 	readonly messageLabel?: string;
+	/** An explicit coordination topic, never a body-derived preview. */
+	readonly latest?: Accessor<string | undefined>;
 	/** A bounded live preview; explicit expansion still reveals the retained message. */
 	readonly preview?: Accessor<boolean>;
 	/** A prompt bubble's reaction: the next reply's opening emoji lands here. */
@@ -279,6 +282,7 @@ function customFace(
 			presented: message,
 			messages: 1,
 			messageLabel: messageActivityLabel(card.kind),
+			latest: () => (messageIntent(card.displayIntent) ? ircTitle(card, currentTheme()) : undefined),
 			preview: options?.activityPreview ?? (() => false),
 		};
 	}
@@ -383,6 +387,10 @@ function promptFace(
 			),
 			messages: 1,
 			messageLabel: messageActivityLabel("incoming"),
+			latest: () =>
+				messageIntent(parentIrc.displayIntent)
+					? ircTitle({ kind: "incoming", ...parentIrc }, currentTheme())
+					: undefined,
 		};
 	}
 	const images = imageContent(message.content);

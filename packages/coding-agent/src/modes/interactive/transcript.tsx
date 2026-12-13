@@ -780,7 +780,7 @@ export class TranscriptPresenter {
 				running: () => false,
 				failed: () => 0,
 				failedJobs: () => face.failedJobs ?? 0,
-				latest: () => undefined,
+				latest: () => face.latest?.(),
 				completions: face.completions,
 				messages: face.messages,
 				messageLabel: face.messageLabel,
@@ -1123,8 +1123,7 @@ export class TranscriptPresenter {
 			running: () => call.facts.running(),
 			failed: () => (call.facts.result()?.isError === true && !call.facts.partial() ? 1 : 0),
 			failedJobs: () => call.activity().failedJobs ?? 0,
-			latest: () =>
-				sanitizeDisplaySingleLine(activitySummary(toolCallSummary(call.name, call.facts.args()))) || undefined,
+			latest: () => call.summary() || undefined,
 		});
 		const settleIfFinal = (result: ToolCallResult, partial: boolean): void => {
 			if (partial) return;

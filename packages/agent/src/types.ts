@@ -774,6 +774,8 @@ export interface ToolCallContext {
 	index: number;
 	total: number;
 	toolCalls: Array<{ id: string; name: string }>;
+	/** Original tool-call intent, retained only for display metadata after `i` is removed from tool arguments. */
+	displayIntent?: string;
 	/** Provider-native metadata for the current call, when present. */
 	providerMetadata?: ToolCallProviderMetadata;
 	/**

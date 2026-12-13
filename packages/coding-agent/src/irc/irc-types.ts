@@ -13,6 +13,8 @@ export interface IrcMessage {
 	/** Recipient agent id (resolved; "all" is expanded by the tool, not stored). */
 	to: string;
 	body: string;
+	/** Sender tool-call intent for transcript display only; never added to agent-facing content. */
+	displayIntent?: string;
 	ts: number;
 	/** Message id being answered. */
 	replyTo?: string;

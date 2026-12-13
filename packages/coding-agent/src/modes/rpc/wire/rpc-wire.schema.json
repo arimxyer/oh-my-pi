@@ -1274,6 +1274,10 @@
 				"body": {
 					"type": "string",
 					"description": "Message body as the parent wrote it."
+				},
+				"displayIntent": {
+					"type": "string",
+					"description": "Sender tool-call intent for transcript display only."
 				}
 			},
 			"required": [

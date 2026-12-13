@@ -8,7 +8,7 @@
  * rules around the header and the footer, the transcript scrolled between
  * them (j/k, g/G, PgUp/PgDn, the wheel) and following its end.
  */
-import { type Accessor, For, type JSXNode, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
+import { type Accessor, effect, For, type JSXNode, onCleanup, signal, untrack } from "@oh-my-pi/pi-tui";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
 import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
@@ -19,7 +19,8 @@ import { DEFAULT_USAGE_ITEMS, requestUsage } from "../../../modes/view-model/ove
 import { formatContextUsage } from "../../status/format";
 import "../../styles/panels/agent-transcript-viewer";
 import { AssistantMessageBlock } from "../../transcript/messages/assistant-message";
-import { ParentIrcMessage } from "../../transcript/messages/async-cards";
+import { IrcMessageBlock, ParentIrcMessage } from "../../transcript/messages/async-cards";
+import { cfgDisplayIrcPreview } from "../../../modes/settings";
 import { TranscriptBlocks } from "../../transcript/messages/panel";
 import { IdleCompactionMarker } from "../../transcript/messages/markers";
 import { BranchSummaryBlock, CompactionSummaryBlock, HandoffSummaryBlock } from "../../transcript/messages/summaries";
@@ -45,8 +46,10 @@ function Block(props: {
 	readonly model: AgentTranscriptViewerModel;
 	readonly block: ViewerBlock;
 	readonly showTimestamps: Accessor<boolean>;
+	readonly ircPreview: Accessor<boolean>;
 }): JSXNode {
 	const { model, block } = props;
+	const preview = props.ircPreview;
 	// The session's transcript controls: shown (and run) as on the session's own blocks.
 	const actions = model.deps.actions;
 	switch (block.kind) {
@@ -68,7 +71,16 @@ function Block(props: {
 				/>
 			);
 		case "parentIrc":
-			return <ParentIrcMessage parentIrc={block.parentIrc} timestamp={block.timestamp} expanded={model.expanded} />;
+			return (
+				<ParentIrcMessage
+					parentIrc={block.parentIrc}
+					timestamp={block.timestamp}
+					expanded={model.expanded}
+					preview={preview}
+				/>
+			);
+		case "irc":
+			return <IrcMessageBlock message={block.message} expanded={model.expanded} visible={true} preview={preview} />;
 		case "assistant": {
 			const usage = requestUsage(
 				block.message,
@@ -94,6 +106,12 @@ function Block(props: {
 			);
 		}
 		case "tool":
+			if (block.call.name === "write") {
+				effect(() => {
+					const ircPreview = preview();
+					untrack(() => block.call.setRenderContext({ ircPreview }));
+				});
+			}
 			return <ToolBlock call={block.call} />;
 		case "compaction":
 			return <CompactionSummaryBlock message={block} frameCount={block.frameCount} expanded={model.expanded} />;
@@ -147,11 +165,13 @@ export function AgentTranscriptViewer(props: { readonly model: AgentTranscriptVi
 	const settings = model.deps.settings;
 	const showTimestamps = signal(settings ? cfgDisplaySentMessageTimestamps.get(settings) : true);
 	if (settings) onCleanup(cfgDisplaySentMessageTimestamps.listen(settings, showTimestamps.set));
+	const ircPreview = signal(settings ? cfgDisplayIrcPreview.get(settings) : false);
+	if (settings) onCleanup(cfgDisplayIrcPreview.listen(settings, ircPreview.set));
 	const transcript = (
 		<col key="transcript" grow={1}>
 			<TranscriptBlocks>
 				<For each={model.blocks}>
-					{block => <Block model={model} block={block} showTimestamps={showTimestamps} />}
+					{block => <Block model={model} block={block} showTimestamps={showTimestamps} ircPreview={ircPreview} />}
 				</For>
 			</TranscriptBlocks>
 		</col>

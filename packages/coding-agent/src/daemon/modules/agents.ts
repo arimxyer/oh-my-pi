@@ -132,6 +132,7 @@ class RoomUnit implements ModuleUnit {
 					from: message.from,
 					to,
 					body: message.body,
+					...(typeof message.displayIntent === "string" ? { displayIntent: message.displayIntent } : {}),
 					...(message.progress ? { progress: true } : {}),
 				});
 				return;

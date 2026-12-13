@@ -153,7 +153,7 @@ test("streamed sends keep bounded message previews through receipts and manual f
 	expect(text()).toContain("send ➤ Reviewer pending");
 	expect(text()).toContain("FIRST");
 	expect(text()).not.toContain("LAST");
-	expect(text()).not.toContain("Checking findings");
+	expect(text()).toContain("Checking findings");
 	call.setExecutionStarted();
 	call.updateResult(
 		{ content: [], details: { message: { receipts: [{ to: "Reviewer", outcome: "queued" }] } } },
@@ -170,6 +170,7 @@ test("streamed sends keep bounded message previews through receipts and manual f
 	call.toggle(false);
 	expect(text()).toContain("LAST");
 	expect(text()).toContain("Checking findings");
+	expect(text().split("Checking findings")).toHaveLength(2);
 	call.toggle(true);
 	expect(text()).not.toContain("LAST");
 	expect(text()).toContain("FIRST");
@@ -198,4 +199,29 @@ test("failed sends retain the full body and error evidence when expanded", () =>
 	const expanded = plainToolRows(call, env).join("\n");
 	expect(expanded).toContain("LAST_BODY");
 	expect(expanded).toContain("LAST_ERROR");
+});
+
+test("sent intents use the same safe brief label as received cards without exposing disabled bodies", () => {
+	const env = staticEnvironment(loadThemeSync("dark", { symbolPreset: "ascii" }));
+	const call = new ToolCall({
+		id: "intent-message",
+		name: "write",
+		presenter: writePresenter,
+		args: {
+			path: "agent://Reviewer",
+			content: "BODY_ONLY\n\n  preserved indentation",
+			i: "Review\tfiles\u001b[31m\nsafely: private implementation detail",
+		},
+	});
+	call.setRenderContext({ ircPreview: false });
+	const text = () => plainToolRows(call, env).join("\n");
+	expect(text()).toContain("files safely");
+	expect(text()).not.toContain("BODY_ONLY");
+	expect(text()).not.toContain("private implementation detail");
+	expect(text()).not.toMatch(/[\t\u001b]/);
+	call.toggle(false);
+	const opened = text();
+	expect(opened.split("files safely")).toHaveLength(2);
+	expect(opened.indexOf("files safely")).toBeLessThan(opened.indexOf("BODY_ONLY"));
+	expect(opened).toContain("  preserved indentation");
 });

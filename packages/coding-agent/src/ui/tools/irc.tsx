@@ -8,10 +8,11 @@
  * Terminal look: `omp.irc.*` cards (`src/ui/styles/tools/irc.ts`); the
  * transcript's expand state reaches it as `term.expanded`.
  */
-import type { TspSpan } from "@oh-my-pi/pi-wire";
+import { toolIntentLabel, type TspSpan } from "@oh-my-pi/pi-wire";
 import type { JSXNode } from "@oh-my-pi/pi-tui";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { sanitizeDisplayLine } from "../../extensibility/inventory/display-text";
 import { cardExpansion } from "../transcript/expansion";
 import { messageActivityLabel } from "../transcript/activity-label";
 import { cleanText } from "./agent-common";
@@ -21,6 +22,7 @@ export interface IrcMessage {
 	readonly from?: string;
 	readonly to?: string;
 	readonly body?: string;
+	readonly displayIntent?: string;
 	readonly replyTo?: string;
 	/** When the message was sent (ms since epoch). */
 	readonly timestamp?: number;
@@ -28,9 +30,20 @@ export interface IrcMessage {
 	readonly mode?: string;
 }
 
+/** The sender's existing tool intent as one safe, brief display line. */
+export function messageIntent(intent: unknown): string | undefined {
+	if (typeof intent !== "string") return undefined;
+	return sanitizeDisplayLine(toolIntentLabel(intent)) || undefined;
+}
+
 /** Shared directional heading for received and explicitly sent messages. */
 export function messageTitle(direction: "send" | "receive", peer: string, theme: Theme): string {
-	return `${direction} ${theme.symbols.symbol(direction === "receive" ? "nav.back" : "nav.selected")} ${cleanText(peer.trim() || "?")}`;
+	return `${direction} ${theme.symbols.symbol(direction === "receive" ? "nav.back" : "nav.selected")} ${sanitizeDisplayLine(peer) || "?"}`;
+}
+
+/** An expanded message's intent stays above its unchanged body. */
+export function MessageIntent(props: { readonly intent: string }): JSXNode {
+	return <text role="omp.irc.intent" spans={[{ s: "muted", t: props.intent }]} wrap="word" />;
 }
 
 /** The same semantic body in native received and outgoing cards. */
@@ -39,20 +52,27 @@ export function MessageBody(props: { readonly body: string }): JSXNode {
 }
 
 /** An IRC heading with the given preset's directional glyph. */
-export function ircTitle(card: IrcMessage, theme: Theme): string {
-	const from = cleanText(card.from?.trim() || "?");
-	const to = cleanText(card.to?.trim() || "?");
+export function ircTitle(card: IrcMessage, theme: Theme, expanded = false): string {
+	const from = sanitizeDisplayLine(card.from ?? "") || "?";
+	const to = sanitizeDisplayLine(card.to ?? "") || "?";
 	const label = messageActivityLabel(card.kind);
+	let title: string;
 	switch (card.kind) {
 		case "incoming":
-			return `${messageTitle("receive", from, theme)}${card.to ? ` ${theme.symbols.symbol("nav.selected")} ${to}` : ""}`;
+			title = `${messageTitle("receive", from, theme)}${card.to ? ` ${theme.symbols.symbol("nav.selected")} ${to}` : ""}`;
+			break;
 		case "autoreply":
-			return messageTitle("send", to, theme);
+			title = messageTitle("send", to, theme);
+			break;
 		case "workpool":
-			return `${label} ${cleanText(card.pool?.trim() || "?")} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			title = `${label} ${sanitizeDisplayLine(card.pool ?? "") || "?"} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			break;
 		case "relay":
-			return `${label} ${from} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			title = `${label} ${from} ${theme.symbols.symbol("nav.selected")} ${to}`;
+			break;
 	}
+	const intent = !expanded && messageIntent(card.displayIntent);
+	return intent ? `${title} · ${intent}` : title;
 }
 
 /** One IRC message as a card. Its title toggles its local fold; global expansion resets it. */
@@ -65,6 +85,7 @@ export function IrcMessageCard(props: {
 }): JSXNode {
 	const card = props.message;
 	const body = card.body ?? "";
+	const intent = messageIntent(card.displayIntent);
 	const tail: TspSpan[] = [];
 	if (card.kind === "autoreply") tail.push({ s: "muted", t: " auto" });
 	if (card.kind === "workpool" && card.mode) tail.push({ s: "muted", t: ` ${cleanText(card.mode)}` });
@@ -76,7 +97,7 @@ export function IrcMessageCard(props: {
 			role={`omp.irc.${card.kind}`}
 			chatPart="note"
 			tone="info"
-			head={() => [{ s: "toolTitle strong", t: ircTitle(card, currentTheme()) }, ...tail]}
+			head={() => [{ s: "toolTitle strong", t: ircTitle(card, currentTheme(), expanded()) }, ...tail]}
 			collapsible={collapsible}
 			collapsed={() => (collapsible ? !expanded() : undefined)}
 			preview={{ lines: 3 }}
@@ -89,6 +110,7 @@ export function IrcMessageCard(props: {
 					<text spans={[{ s: "dim", t: "ago" }]} />
 				</row>
 			) : undefined}
+			{() => (expanded() && intent ? <MessageIntent intent={intent} /> : undefined)}
 			{() => (expanded() || props.preview?.() !== false ? <MessageBody body={body} /> : undefined)}
 		</card>
 	);

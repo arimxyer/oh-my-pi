@@ -51,7 +51,7 @@ import { readImageHeaderDimensions } from "../../utils/image-resize";
 import { readMediaPath } from "../../session/transcript/tool-execution";
 import { type ShellInspectorSource, shellVizEventAction } from "../apps/shell-visualizer/model";
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
-import { recentActivityLine } from "../overlays/pickers/agent-hub-model";
+import { activitySummary, recentActivityLine } from "../overlays/pickers/agent-hub-model";
 import type { HubRecentLine } from "../styles/pickers/agent-hub";
 import type { ToolTerm } from "../styles/tools/look";
 import type { ToolActivity, ToolPresenter, ToolResult, ToolView, ToolViewState } from "../tools/contract";
@@ -717,6 +717,12 @@ export class ToolCall {
 		return running ? { label: this.label, detail: "running" } : { label: this.label };
 	};
 
+	/** The same intent and presenter facts in compact rows and the latest group summary. */
+	readonly summary = (): string => {
+		const args = this.#displayArgs();
+		return activityDetail(activitySummary(toolCallSummary(this.name, args)), args, this.view()?.activity);
+	};
+
 	/** The call's status. */
 	readonly status = (): TspCardStatus => {
 		const result = this.#result();
@@ -1047,7 +1053,7 @@ export function toolNodeProps(input: ToolNodeInput): ToolNodeProps {
 		expired: view?.expired === true ? true : undefined,
 		hidden: input.hidden || presentation === "hidden" ? true : undefined,
 		tools: view?.tools,
-		intent: callIntent(input.args),
+		intent: view?.presentation === "message" ? undefined : callIntent(input.args),
 		access: view?.access,
 		term: {
 			args: input.args,
@@ -1155,7 +1161,10 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 				!facts.activityVisible() ||
 				(call.name === "wait" && result !== undefined && !facts.partial() && isInterruptSkip(result)),
 			presentation: facts.presentation(),
-			activity: facts.activity(),
+			activity:
+				facts.presentation() !== "full" && call.view()?.activity
+					? { ...facts.activity(), detail: call.summary() }
+					: facts.activity(),
 			activityLine: activityLine(),
 			running: facts.running(),
 			hasBody: bodyNodes().length > 0,
@@ -1251,6 +1260,7 @@ export interface ConciseCall {
 	readonly error?: string;
 	readonly result?: ToolCallResult;
 	readonly partial?: boolean;
+	readonly activity?: ToolActivity;
 }
 
 /**
@@ -1268,6 +1278,7 @@ export function conciseActivityLine(call: ConciseCall): HubRecentLine {
 		toolName: label,
 		...toolCallSummary(call.name, providerDisplayData(call.args)),
 	});
+	const summary = activityDetail(line.summary, call.args, call.activity);
 	const receipt =
 		label === "send"
 			? messageActivityStatus(call.result, call.partial)
@@ -1280,7 +1291,7 @@ export function conciseActivityLine(call: ConciseCall): HubRecentLine {
 	return {
 		...line,
 		summary: sanitizeDisplaySingleLine(
-			[gist ? `${truncate(line.summary, CONCISE_ERROR_SUMMARY_WIDTH)} — ${gist}` : line.summary, receipt]
+			[gist ? `${truncate(summary, CONCISE_ERROR_SUMMARY_WIDTH)} — ${gist}` : summary, receipt]
 				.filter(Boolean)
 				.join(" · "),
 		),
@@ -1298,12 +1309,17 @@ function conciseLine(call: ToolCall): HubRecentLine {
 		status,
 		result,
 		partial: call.facts.partial(),
+		activity: call.view()?.activity,
 		...(status === "error" && result ? { error: resultTextOnly(result) } : {}),
 	});
-	const activity = call.view()?.activity;
-	return activity?.detail
-		? { ...line, summary: sanitizeDisplaySingleLine(`${activity.detail} · ${line.summary}`) }
-		: line;
+	return line;
+}
+
+/** Only explicit view facts augment an intent; generic argument and output fallbacks stay folded. */
+function activityDetail(summary: string, args: unknown, activity: ToolActivity | undefined): string {
+	const detail = activity?.detail && sanitizeDisplaySingleLine(activity.detail).trim();
+	if (!detail) return sanitizeDisplaySingleLine(summary);
+	return callIntent(args) && detail !== summary ? `${detail} · ${sanitizeDisplaySingleLine(summary)}` : detail;
 }
 
 /** The call's intent line (`i` arg), if it gave one: its brief label (`README` of `README: reflow the intro`). */

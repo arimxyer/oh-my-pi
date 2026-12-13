@@ -12,7 +12,11 @@ import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-ag
 import { cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
 import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
 import { type AgentKind, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { cfgDisplaySentMessageTimestamps, cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import {
+	cfgDisplayIrcPreview,
+	cfgDisplaySentMessageTimestamps,
+	cfgDisplayUsageItems,
+} from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -420,4 +424,142 @@ it("shows a backgrounded call's output and files from the session's record of it
 	const bash = blocks[1]!;
 	if (bash.kind !== "tool") throw new Error("Expected the bash card");
 	expect(bash.call.facts.result()?.content).toEqual([{ type: "text", text: "Generated the notes file." }]);
+});
+
+it("replays received, parent and sent intents without showing folded message bodies", async () => {
+	const sessionFile = tempDir.join("irc-intent-session.jsonl");
+	const body = "BODY_ONLY\n\n  preserved indentation";
+	const entries = [
+		{
+			role: "custom",
+			customType: "irc:relay",
+			content: body,
+			details: { from: "Scout", to: "Reviewer", body, displayIntent: "Relaying findings: private detail" },
+			display: true,
+			timestamp: 1,
+		},
+		{
+			role: "user",
+			content: body,
+			parentIrc: { from: "Main", body, displayIntent: "Checking findings: private detail" },
+			timestamp: 2,
+		},
+		{
+			...createAssistantMessage(""),
+			content: [
+				{
+					type: "toolCall",
+					id: "sent-irc",
+					name: "write",
+					arguments: { path: "agent://Reviewer", content: body, i: "Sending findings: private detail" },
+				},
+			],
+			stopReason: "toolUse",
+			timestamp: 3,
+		},
+		{
+			role: "toolResult",
+			toolName: "write",
+			toolCallId: "sent-irc",
+			content: [],
+			details: { message: { to: "Reviewer", receipts: [{ to: "Reviewer", outcome: "delivered" }] } },
+			timestamp: 4,
+		},
+	];
+	const saved = entries
+		.map((message, index) =>
+			JSON.stringify({
+				type: "message",
+				id: `irc-${index}`,
+				parentId: null,
+				timestamp: new Date(index).toISOString(),
+				message,
+			}),
+		)
+		.join("\n");
+	await Bun.write(sessionFile, `${saved}\n`);
+	const { model } = viewerModel("sub", 40, sessionFile);
+	const viewer = mountLayer(() => AgentTranscriptViewer({ model }), { columns: 100, rows: 40 });
+	teardown.push(() => viewer.dispose());
+	const closed = viewer.text();
+	for (const subject of ["Relaying findings", "Checking findings", "Sending findings"])
+		expect(closed).toContain(subject);
+	expect(closed).not.toContain("BODY_ONLY");
+	expect(closed).not.toContain("private detail");
+	model.toggleExpanded();
+	const opened = viewer.text();
+	for (const subject of ["Relaying findings", "Checking findings", "Sending findings"])
+		expect(opened.split(subject)).toHaveLength(2);
+	expect(opened).toContain("BODY_ONLY");
+	expect(await Bun.file(sessionFile).text()).toBe(`${saved}\n`);
+});
+
+it("updates a mounted viewer send's preview setting without changing its topic or local fold", async () => {
+	const sessionFile = tempDir.join("irc-preview-setting-session.jsonl");
+	const assistant = createAssistantMessage("");
+	assistant.content = [
+		{
+			type: "toolCall",
+			id: "preview-send",
+			name: "write",
+			arguments: {
+				path: "agent://Reviewer",
+				content: "PREVIEW_FIRST\nsecond\nthird\nEXPANDED_LAST",
+				i: "Sending findings: private detail",
+			},
+		},
+	];
+	assistant.stopReason = "toolUse";
+	const messages = [
+		assistant,
+		{
+			role: "toolResult",
+			toolName: "write",
+			toolCallId: "preview-send",
+			content: [],
+			details: { message: { to: "Reviewer", receipts: [{ to: "Reviewer", outcome: "delivered" }] } },
+			timestamp: 4,
+		},
+	];
+	await Bun.write(
+		sessionFile,
+		messages
+			.map((message, index) =>
+				JSON.stringify({
+					type: "message",
+					id: `preview-${index}`,
+					parentId: null,
+					timestamp: new Date(index).toISOString(),
+					message,
+				}),
+			)
+			.join("\n") + "\n",
+	);
+	const { model } = viewerModel("sub", 24, sessionFile);
+	const viewer = mountLayer(() => AgentTranscriptViewer({ model }), { columns: 100, rows: 24 });
+	teardown.push(() => viewer.dispose());
+	const tool = model.blocks().find(block => block.kind === "tool");
+	if (!tool || tool.kind !== "tool") throw new Error("The saved send has no tool card");
+	expect(viewer.text()).toContain("Sending findings");
+	expect(viewer.text()).not.toContain("PREVIEW_FIRST");
+	cfgDisplayIrcPreview.set(settings, true);
+	await Promise.resolve();
+	expect(viewer.text()).toContain("PREVIEW_FIRST");
+	expect(viewer.text()).not.toContain("EXPANDED_LAST");
+	cfgDisplayIrcPreview.set(settings, false);
+	await Promise.resolve();
+	expect(viewer.text()).not.toContain("PREVIEW_FIRST");
+	expect(viewer.text()).toContain("Sending findings");
+	tool.call.toggle(false);
+	expect(viewer.text()).toContain("EXPANDED_LAST");
+	for (const preview of [true, false]) {
+		cfgDisplayIrcPreview.set(settings, preview);
+		await Promise.resolve();
+		expect(viewer.text()).toContain("EXPANDED_LAST");
+		expect(viewer.text().split("Sending findings")).toHaveLength(2);
+	}
+	tool.call.toggle(true);
+	expect(viewer.text()).not.toContain("PREVIEW_FIRST");
+	expect(viewer.text()).toContain("Sending findings");
+	expect(viewer.text()).not.toContain("private detail");
 });

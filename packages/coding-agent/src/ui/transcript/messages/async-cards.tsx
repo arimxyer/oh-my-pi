@@ -389,6 +389,7 @@ export interface IrcMessageDetails {
 	readonly message?: string;
 	/** The body of the other kinds. */
 	readonly body?: string;
+	readonly displayIntent?: string;
 	readonly replyTo?: string;
 	readonly pool?: string;
 	readonly mode?: string;
@@ -412,6 +413,7 @@ export function ircMessage(
 		from: details?.fromLabel || details?.from,
 		to: details?.to,
 		body: kind === "incoming" ? details?.message : details?.body,
+		displayIntent: details?.displayIntent,
 		replyTo: details?.replyTo,
 		timestamp,
 		pool: details?.pool,
@@ -450,7 +452,7 @@ export function IrcMessageBlock(props: {
 
 /** A parent's steer the session consumed (a user message's `parentIrc`): an incoming IRC card, shown with tool activity off too. */
 export function ParentIrcMessage(props: {
-	parentIrc: { readonly from: string; readonly body: string };
+	parentIrc: { readonly from: string; readonly body: string; readonly displayIntent?: string };
 	timestamp: number;
 	expanded: Reactive<boolean>;
 	onToggle?: (expanded: boolean) => void;
@@ -460,6 +462,7 @@ export function ParentIrcMessage(props: {
 		kind: "incoming",
 		from: props.parentIrc.from,
 		body: props.parentIrc.body,
+		displayIntent: props.parentIrc.displayIntent,
 		timestamp: props.timestamp,
 	};
 	return (
