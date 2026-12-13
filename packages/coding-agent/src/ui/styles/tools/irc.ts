@@ -61,10 +61,19 @@ function paintIrcCard(node: UiNode, cx: PaintContext): Block {
 		const ms = elapsedAt(elapsed, elapsed.props() as TspElapsedProps, cx.now());
 		meta.push(formatAge(Math.max(1, Math.round(ms / 1000))));
 	}
-	const title = props.term?.message ? ircTitle(props.term.message, theme) : (head[0]?.t ?? "");
+	const title = props.term?.message ? ircTitle(props.term.message, theme, props.term.expanded) : (head[0]?.t ?? "");
 	let line = `${activityMarker(cx, "message", "info")} ${marker(theme, props.collapsible, props.collapsed)}${theme.fg("accent", title)}`;
 	if (meta.length > 0) line += ` ${theme.fg("dim", meta.join(" · "))}`;
 	const rows = [line];
+	const intent = children.find(child => {
+		const props = child.props();
+		return "role" in props && props.role === "omp.irc.intent";
+	});
+	if (intent) {
+		const props = intent.props() as { spans?: readonly TspSpan[] };
+		for (const row of wrap((props.spans ?? []).map(span => span.t).join(""), Math.max(1, cx.width - INDENT.length)))
+			rows.push(`${INDENT}${theme.fg("muted", row)}`);
+	}
 	const md = children.find(child => child.kind === "md");
 	if (md)
 		rows.push(...messageBodyRows(cx, (md.props() as { text?: string }).text ?? "", props.term?.expanded === true));

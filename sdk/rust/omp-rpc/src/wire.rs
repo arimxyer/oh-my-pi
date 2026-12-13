@@ -882,6 +882,8 @@ pub struct ParentIrc {
 	pub from: Option<String>,
 	/// Message body as the parent wrote it.
 	pub body: Option<String>,
+	/// Sender tool-call intent for transcript display only.
+	pub display_intent: Option<String>,
 	/// Every key not decoded into a declared field.
 	pub extra: Map<String, Value>,
 }
@@ -895,10 +897,14 @@ impl Serialize for ParentIrc {
 		if let Some(value) = &self.body {
 			map.serialize_entry("body", value)?;
 		}
+		if let Some(value) = &self.display_intent {
+			map.serialize_entry("displayIntent", value)?;
+		}
 		for (key, value) in &self.extra {
 			match key.as_str() {
 				"from" if self.from.is_some() => continue,
 				"body" if self.body.is_some() => continue,
+				"displayIntent" if self.display_intent.is_some() => continue,
 				_ => {}
 			}
 			map.serialize_entry(key, value)?;
@@ -913,6 +919,7 @@ impl<'de> Deserialize<'de> for ParentIrc {
 		Ok(Self {
 			from: take(&mut extra, "from"),
 			body: take(&mut extra, "body"),
+			display_intent: take(&mut extra, "displayIntent"),
 			extra,
 		})
 	}

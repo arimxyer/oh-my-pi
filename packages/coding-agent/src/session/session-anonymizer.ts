@@ -364,6 +364,7 @@ const FIELD_RULES: Record<string, Rule> = {
 		"label",
 		"injectedRules",
 		"intent",
+		"displayIntent",
 		"emoji",
 		"nf",
 		"skills",

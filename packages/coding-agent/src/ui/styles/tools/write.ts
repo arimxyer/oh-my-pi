@@ -24,7 +24,7 @@ import { diagnosticsRows, fileLink, sectionDiagnostics, wrapGutterRow } from "./
 import { bracketed, expandHint, frameInner, frameRows, isActive, statusIcon } from "./frame";
 import { defineToolLook, type ToolProps, toolProps } from "./look";
 import { marker } from "@oh-my-pi/pi-tui/term/painters/card";
-import { messageTitle } from "../../tools/irc";
+import { messageIntent, messageTitle } from "../../tools/irc";
 import { messageBodyRows } from "./irc";
 import { activityLead, activityMarker, activityState, toolActivityState } from "../activity-marker";
 
@@ -170,6 +170,7 @@ interface CardTerm {
 	readonly card?: {
 		readonly icon: "pending" | "error" | "success" | "warning" | "aborted" | "irc";
 		readonly title: string;
+		readonly displayIntent?: string;
 		readonly description?: string;
 		readonly meta?: readonly TspSpan[];
 		readonly badges?: readonly {
@@ -291,6 +292,8 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	const { card } = term;
 	if (!card) return EMPTY_BLOCK;
 	const message = term.message === true;
+	const expanded = props.term?.expanded === true;
+	const intent = messageIntent(card.displayIntent);
 	const title = message ? messageTitle("send", card.title, theme) : card.title;
 	const state =
 		card.icon === "error"
@@ -307,17 +310,18 @@ function paintCard(node: UiNode, cx: PaintContext): Block {
 	const meta = (card.meta ?? []).map(span => theme.style(span.s, span.t));
 	if (meta.length > 0) head += ` ${theme.fg("dim", meta.join(theme.fg("dim", " · ")))}`;
 	for (const badge of card.badges ?? []) head += ` ${theme.fg(badge.color, bracketed(theme, badge.label))}`;
+	if (message && !expanded && intent) head += theme.fg("muted", ` · ${intent}`);
 	const rows = [head];
-	// The transcript's expand state: a live call stays unfolded natively while its body streams.
-	const expanded = props.term?.expanded === true;
-	if (message && expanded && props.intent)
-		rows.push(...wrap(`  ${theme.fg("muted", replaceTabs(props.intent))}`, cx.width));
 	const spine = node.children().some(child => child.kind === "list");
 	for (const child of node.children()) {
 		const childProps = child.props() as {
 			role?: string;
 			spans?: readonly TspSpan[];
 		};
+		if (childProps.role === "omp.irc.intent") {
+			for (const row of wrap(nodePlain(child), Math.max(1, cx.width - 2))) rows.push(`  ${theme.fg("muted", row)}`);
+			continue;
+		}
 		if (child.kind === "list" && childProps.role === "omp.tool.proc.cancelled")
 			rows.push(...cancelledRows(cx, child));
 		else if (child.kind === "list") {

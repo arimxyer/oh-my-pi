@@ -1763,7 +1763,7 @@ export interface UserMessage {
 	/** Structured prompt; projected to provider content only at the request boundary. */
 	richText?: readonly RichTextPart[];
 	/** Original sender and body of a parent-agent IRC steer, for transcript presentation only. */
-	parentIrc?: { from: string; body: string };
+	parentIrc?: { from: string; body: string; displayIntent?: string };
 	/** True if the message was injected by the system (e.g., auto-continue). */
 	synthetic?: boolean;
 	/** True when injected mid-turn as a steer; consumed by the agent's pre-LLM transform to wrap it for emphasis. Never rendered. */

@@ -331,12 +331,19 @@ describe("agent bridging across subagent workers", () => {
 		await probe.open("W1", {});
 		const remote = mirrorOf(liveRef("W1").session);
 
-		const receipt = await IrcBus.global().send({ from: "Main", to: "W1", body: "ping from main" });
+		const displayIntent = "Reviewing worker parser";
+		const receipt = await IrcBus.global().send({ from: "Main", to: "W1", body: "ping from main", displayIntent });
 		expect(["injected", "woken"]).toContain(receipt.outcome);
 		await waitFor(async () => (await probe.localCustomTypes("W1")).includes("irc:incoming"));
 		await waitFor(() =>
 			remote.messages.some(message => message.role === "custom" && message.customType === "irc:incoming"),
 		);
+		const incoming = remote.messages.find(
+			message => message.role === "custom" && message.customType === "irc:incoming",
+		);
+		expect(incoming).toMatchObject({ details: { message: "ping from main", displayIntent } });
+		expect(JSON.stringify(convertToLlm(incoming ? [incoming] : []))).not.toContain(displayIntent);
+		expect(JSON.stringify(convertToLlm(incoming ? [incoming] : []))).not.toContain("displayIntent");
 	});
 
 	it("routes messages for a session-less agent to a worker's bus receiver, and drops it with the worker", async () => {

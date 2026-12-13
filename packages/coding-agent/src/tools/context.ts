@@ -28,6 +28,8 @@ declare module "@oh-my-pi/pi-agent-core" {
 		primarySessionToolCall?: boolean;
 		/** Cursor bridge identity of the selected call, including its emitted spelling. */
 		cursorToolCall?: { id: string; name: string; resolvedName: string };
+		/** This invocation's original intent, for display only; nested calls replace it with their own. */
+		displayIntent?: string;
 		/** Called right before a tool asks the user for approval. */
 		onApprovalPrompt?(): void;
 		/**
@@ -87,6 +89,7 @@ export class ToolContextStore {
 			toolNames: this.#toolNames,
 			toolCall,
 			primarySessionToolCall,
+			displayIntent: toolCall?.displayIntent,
 			// Direct (non-loop) executors such as the Cursor bridge install their own sink.
 			addAdditionalContext: toolCall?.addAdditionalContext,
 		};

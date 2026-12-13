@@ -1,12 +1,13 @@
 import {
 	type AgentTool,
+	type AgentToolContext,
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
+	extractIntent,
 	validateAgentToolArguments,
 } from "@oh-my-pi/pi-agent-core";
 import { type ImageContent, toolWireSchema } from "@oh-my-pi/pi-ai";
 import { formatDuration, isRecord } from "@oh-my-pi/pi-utils";
-import { INTENT_FIELD } from "@oh-my-pi/pi-wire";
 import type { ToolSession } from "../../tools";
 import { committedTodoPhases } from "../../tools/todo";
 import { parseMCPProgress } from "../../tools/mcp-progress";
@@ -408,8 +409,8 @@ async function runSessionTool(
 	// Harness `i` is dropped here exactly as `extractIntent` drops it on the direct
 	// path, so tools see identical args from both entry points.
 	const intentIsDeclared = schemaDeclaresIntentField(toolWireSchema(tool));
-	const validationArgs = isRecord(args) ? { ...args } : args;
-	if (isRecord(validationArgs) && !intentIsDeclared) delete validationArgs[INTENT_FIELD];
+	const { intent: displayIntent, strippedArgs: validationArgs } =
+		isRecord(args) && !intentIsDeclared ? extractIntent(args) : { strippedArgs: args, intent: undefined };
 	let validatedArgs: unknown;
 	try {
 		// Script-written args: `__parseError`/`__rawJson` keys are forged, so lenience strips them.
@@ -444,13 +445,12 @@ async function runSessionTool(
 			try {
 				// The script parses the result, so it gets the whole result, not the model's display of it.
 				const context = options.session.getToolContext?.();
-				return await tool.execute(
-					toolCallId,
-					validatedArgs,
-					options.signal,
-					onUpdate,
-					context && { ...context, programmatic: true, parentToolCallId: options.parentToolCallId },
-				);
+				return await tool.execute(toolCallId, validatedArgs, options.signal, onUpdate, {
+					...context,
+					displayIntent,
+					programmatic: true,
+					parentToolCallId: options.parentToolCallId,
+				} as AgentToolContext);
 			} finally {
 				settled = true;
 			}

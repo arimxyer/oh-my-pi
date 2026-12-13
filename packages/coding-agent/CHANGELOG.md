@@ -721,6 +721,11 @@
 
 - `SessionManager.persistCopy()` no longer accepts `inheritDrafts`; explicit user forks still preserve saved drafts.
 
+### Added
+
+- Sent and received IRC activity shows sender-provided intent labels without changing agent-visible messages.
+- Collapsed task activity shows the number of agents.
+
 ### Fixed
 
 - Cancelled read groups stop showing a running activity indicator.

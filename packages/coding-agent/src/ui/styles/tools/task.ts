@@ -25,7 +25,14 @@ import { agentColored } from "../../tools/agent-identity";
 import { cleanText } from "../../tools/agent-common";
 import { shortenEmbeddedPaths } from "../../../utils/render-utils";
 import type { TaskTerm } from "../../tools/task";
-import { assignmentSource, contextSource, flatAgentLabel, noticeLines, runTally } from "../../tools/task/model";
+import {
+	assignmentSource,
+	contextSource,
+	flatAgentLabel,
+	noticeLines,
+	runTally,
+	taskAgentCount,
+} from "../../tools/task/model";
 import { agentLines, callLines, type Line, nestedResultLines, type RowContext } from "../../tools/task/rows";
 import { type FrameSection, frameInner, frameRows, outcomeBg, statusGlyph, statusLine } from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
@@ -109,8 +116,8 @@ function paintTask(node: UiNode, cx: PaintContext): Block {
 		const failed = tally.aborted + tally.failed > 0;
 		outcome = facts.isPartial ? "pending" : failed ? "error" : tally.mergeFailed > 0 ? "warning" : "success";
 		if (failed) border = "error";
-		const count = details.results.length > 0 ? details.results.length : (details.progress?.length ?? 0);
-		const meta = count > 0 ? `${count} ${count === 1 ? "agent" : "agents"}` : label;
+		const count = taskAgentCount(args, details);
+		const meta = count === undefined ? label : `${count} ${count === 1 ? "agent" : "agents"}`;
 		const headGlyph = statusGlyph(node, cx);
 		head = statusLine(theme, { glyph: headGlyph, title: "Task", meta: meta ? [meta] : undefined });
 		// A live card's running agents: their rows focus the agent on click and band under the pointer.
