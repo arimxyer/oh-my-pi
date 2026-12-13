@@ -28,6 +28,19 @@ export function showsUsage(items: ReadonlySet<UsageItem>, scope: "turn" | "reque
 	return false;
 }
 
+/** Keep turn facts that the grouped terminal request totals do not already show. */
+export function groupedTurnUsageItems(items: ReadonlySet<UsageItem>): ReadonlySet<UsageItem> {
+	const cost = items.has("turn.cost") && items.has("request.cost");
+	const time = items.has("turn.time") && (items.has("request.delta") || items.has("request.duration"));
+	const tokens = items.has("turn.tokens") && items.has("request.input") && items.has("request.output");
+	if (!cost && !time && !tokens) return items;
+	const filtered = new Set(items);
+	if (cost) filtered.delete("turn.cost");
+	if (time) filtered.delete("turn.time");
+	if (tokens) filtered.delete("turn.tokens");
+	return filtered;
+}
+
 /** The billed token buckets and optional total cost that usage lines count. */
 export type UsageCounts = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "orchestration"> & {
 	readonly cost?: Pick<Usage["cost"], "total">;

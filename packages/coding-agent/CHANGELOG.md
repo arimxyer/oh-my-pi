@@ -737,6 +737,8 @@
 - Saved drafts, recalled prompts, focused-agent submissions, and Escape recovery preserve audio attachments.
 - Grouped activity respects usage-item selections and includes all billed tokens.
 - Legacy usage settings preserve turn-time choices across configuration layers.
+- Grouped activity keeps request metrics without repeating the same selected time, token, and cost details under the final answer.
+- Text selected in OMP can be pasted into terminals that request UTF-8 clipboard formats on X11.
 
 ## [19.6.0] - 2026-12-12
 

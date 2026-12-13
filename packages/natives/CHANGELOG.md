@@ -109,6 +109,9 @@
 - On X11 and Wayland, `scroll` now interprets `dx` and `dy` as pixels, matching Windows at one wheel notch per 100 pixels. Scrolls over 27,300 pixels per axis are rejected.
 - On Windows, takeover input now stops with `UserIntervened` at the user's first keystroke, click, or pointer movement and releases any held keys or buttons.
 - Stale native addon caches are now cleaned up reliably on macOS hosts running many processes.
+### Fixed
+
+- Text copied on X11 can be pasted into terminals that request UTF-8 MIME formats.
 
 ## [19.6.0] - 2026-12-12
 

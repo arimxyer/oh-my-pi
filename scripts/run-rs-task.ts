@@ -26,6 +26,8 @@ const TRUNKS = ["upstream/main", "origin/main"] as const satisfies readonly stri
 // warnings like everything else.
 const VENDORED_FORK_EXCLUDES = [
 	"--exclude",
+	"arboard",
+	"--exclude",
 	"candle-metal-kernels",
 	"--exclude",
 	"jaq-core",

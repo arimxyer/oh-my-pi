@@ -277,6 +277,7 @@ rust_shared_library(
         "//crates/vfs",
         "//crates/voice",
         "//crates/web",
+        "//crates/vendor/arboard",
         "//crates/vendor/napi",
     ],
 )
