@@ -211,6 +211,28 @@ test("a recovered turn shows a compact model and error reason without terminal f
 	}
 });
 
+test("the answer copy action stays available when no turn metrics remain", async () => {
+	await using ui = await nativeShell();
+	let copied: string | undefined;
+	ui.shell.transcript.append(() => (
+		<AssistantMessageBlock
+			model={{
+				message: assistant([{ type: "text", text: "The answer." }], 2),
+				finalized: true,
+				turnUsage: { elapsedMs: 1000, input: 100, output: 2, cost: 0.25 },
+				usageItems: new Set(["request.cost"] as const),
+				actions: true,
+				onAction: (action, text) => {
+					if (action === "copy-answer") copied = text;
+				},
+			}}
+		/>
+	));
+	expect(ui.children(ui.node("row", "turn-usage")).map(node => node.k)).toEqual(["icon"]);
+	ui.click("icon", "copy");
+	expect(copied).toBe("The answer.");
+});
+
 test("an aborted reply tells the host it was interrupted, an Esc interrupt drawing no label included", () => {
 	const interrupted = (extra: Partial<AssistantMessage>) => {
 		const node = single(

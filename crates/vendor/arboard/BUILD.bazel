@@ -1,0 +1,34 @@
+load("@crates//:defs.bzl", "aliases", "all_crate_deps")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Cargo.toml"])
+
+# Workspace member for hermetic path-patch rendering. Features mirror the
+# resolved arboard 3.7.0 set for omp-natives; all_crate_deps selects the Cargo
+# manifest's Linux (X11/Wayland), macOS and Windows dependencies per platform.
+rust_library(
+    name = "arboard",
+    srcs = glob(["src/**/*.rs"]),
+    aliases = aliases(),
+    crate_features = [
+        "core-graphics",
+        "default",
+        "image",
+        "image-data",
+        "wayland-data-control",
+        "windows-sys",
+        "wl-clipboard-rs",
+    ],
+    crate_name = "arboard",
+    edition = "2021",
+    proc_macro_deps = all_crate_deps(proc_macro = True),
+    rustc_flags = ["--cap-lints=allow"],
+    tags = [
+        "noclippy",
+        "norustfmt",
+    ],
+    version = "3.7.0",
+    deps = all_crate_deps(normal = True),
+)

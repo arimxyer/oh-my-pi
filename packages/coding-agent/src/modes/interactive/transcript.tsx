@@ -109,7 +109,7 @@ import type {
 	ToolCallSpec,
 	TranscriptEntry,
 } from "../types";
-import type { UsageItem } from "../view-model/overlays/usage-row";
+import { groupedTurnUsageItems, type UsageItem } from "../view-model/overlays/usage-row";
 import { toolCallSummary } from "../view-model/overlays/agent-activity";
 import { ToolRuns } from "./tool-runs";
 
@@ -282,9 +282,14 @@ export class TranscriptPresenter {
 	/** The newest retained card; cleared with its mount so discarded calls stay collectable. */
 	#newestTool: { readonly call: ToolCall; readonly block: Accessor<TranscriptBlock | undefined> } | undefined;
 	readonly #toolRuns: ToolRuns;
+	readonly #turnUsageItems: Accessor<ReadonlySet<UsageItem>>;
 
 	constructor(host: PresenterHost) {
 		this.#host = host;
+		this.#turnUsageItems = computed(() => {
+			const items = host.display.usageItems();
+			return !nativeRendering() && host.display.toolActivity() === "grouped" ? groupedTurnUsageItems(items) : items;
+		});
 		this.#toolRuns = new ToolRuns({
 			blocks: () => host.shell.transcript.blocks(),
 			entryOf: block => this.transcriptEntry(block),
@@ -543,7 +548,7 @@ export class TranscriptPresenter {
 			cacheInvalidation: signals.cacheInvalidation,
 			servedModelMismatch: signals.servedModelMismatch,
 			turnUsage: signals.turnUsage,
-			usageItems: display.usageItems,
+			usageItems: this.#turnUsageItems,
 			rewound: signals.rewound,
 			request: signals.request,
 			requestExpanded: display.toolOutputExpanded,

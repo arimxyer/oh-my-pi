@@ -3,11 +3,15 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import type { SessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
-import { type UiNode, untrack } from "@oh-my-pi/pi-tui";
+import { setNativeRenderingForTest, type UiNode, untrack } from "@oh-my-pi/pi-tui";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
+import {
+	DEFAULT_USAGE_ITEMS,
+	USAGE_ITEMS,
+	type UsageItem,
+} from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 
@@ -225,4 +229,55 @@ describe("rebuilt transcript turn footers", () => {
 			expect(line?.trim()).toBe(footer);
 		}
 	});
+
+	it.each([
+		{ request: [], footer: "2.0s · 505 tok · $0.25 this turn" },
+		{
+			request: ["request.stamp", "request.cache", "request.ttft", "request.rate"],
+			footer: "2.0s · 505 tok · $0.25 this turn",
+		},
+		{ request: ["request.cost"], footer: "2.0s · 505 tok this turn" },
+		{ request: ["request.delta"], footer: "505 tok · $0.25 this turn" },
+		{ request: ["request.duration"], footer: "505 tok · $0.25 this turn" },
+		{ request: ["request.input"], footer: "2.0s · 505 tok · $0.25 this turn" },
+		{ request: ["request.output"], footer: "2.0s · 505 tok · $0.25 this turn" },
+		{ request: ["request.input", "request.output"], footer: "2.0s · $0.25 this turn" },
+		{ request: USAGE_ITEMS, footer: undefined },
+	] satisfies { request: readonly UsageItem[]; footer: string | undefined }[])(
+		"deduplicates only matching grouped turn metrics: $request",
+		({ request, footer }) => {
+			const ctx = createInteractiveModeContext({
+				settings: Settings.isolated({ "display.usage.items": [...DEFAULT_USAGE_ITEMS, ...request] }),
+			});
+			const helpers = new UiHelpers(ctx);
+			ctx.addMessageToChat = (message, options) => helpers.addMessageToChat(message, options);
+			const answer = assistant("Done.", 500, 5, AT + 1_000) as AssistantMessage;
+			answer.duration = 1_000;
+			answer.usage = { ...answer.usage, cost: { ...answer.usage.cost, total: 0.25 } };
+			helpers.renderSessionContext({ messages: [user("go", AT), answer] } as unknown as SessionContext);
+			const visibleFooter = () =>
+				ctx.shell.transcript
+					.blocks()
+					.flatMap(block => withRole(block.node, "omp.turn.usage"))
+					.map(texts)
+					.join("")
+					.trim() || undefined;
+			try {
+				for (const mode of ["detailed", "concise", "hidden", "grouped"] as const) {
+					ctx.toolActivity = mode;
+					expect(visibleFooter()).toBe(mode === "grouped" ? footer : "2.0s · 505 tok · $0.25 this turn");
+				}
+				// The same retained answer follows surface and activity-setting changes without replay.
+				setNativeRenderingForTest(true);
+				expect(visibleFooter()).toBe("2.0s · 505 tok · $0.25 this turn");
+				setNativeRenderingForTest(false);
+				expect(visibleFooter()).toBe(footer);
+				ctx.toolActivity = "detailed";
+				expect(visibleFooter()).toBe("2.0s · 505 tok · $0.25 this turn");
+			} finally {
+				setNativeRenderingForTest(false);
+				ctx.shell.transcript.clear();
+			}
+		},
+	);
 });

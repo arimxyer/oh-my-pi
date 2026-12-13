@@ -17,6 +17,7 @@ members = [
    "crates/voice",
    "crates/web",
    "crates/xfs",
+   "crates/vendor/arboard",
    "crates/vendor/candle-metal-kernels",
    "crates/vendor/grep-searcher",
    "crates/vendor/jaq-core",
@@ -37,6 +38,8 @@ homepage = "https://omp.sh/"
 repository = "https://github.com/can1357/oh-my-pi"
 
 [patch.crates-io]
+# arboard 3.7.0 advertises UTF-8 MIME aliases on X11 but only serves UTF8_STRING.
+arboard = { path = "crates/vendor/arboard" }
 # Backport Metal 4.1 shader support without upgrading the Candle stack.
 candle-metal-kernels = { path = "crates/vendor/candle-metal-kernels" }
 # grep-searcher 0.1.17 (latest release) searches either a blocking `io::Read`
