@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
+import type { AudioContent } from "@oh-my-pi/pi-ai";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
-import { compactImageAtoms, obfuscateRichText, richTextToPlainCopy, shiftImageAtoms } from "../atoms";
+import {
+	compactAudioAtoms,
+	compactImageAtoms,
+	obfuscateRichText,
+	richTextToPlainCopy,
+	shiftAudioAtoms,
+	shiftImageAtoms,
+} from "../atoms";
 import type { SecretObfuscator } from "../secrets/obfuscator";
 import type { DraftImage } from "../ui/composer/attachments";
 import type { SessionEntry } from "./session-entries";
 import type { SessionManager } from "./session-manager";
 import { currentRuntimeIdentity } from "./runtime-identity";
 import { generateId } from "./session-migrations";
+import { copyPromptReceipt } from "./prompt-receipt";
 
 const STASH_ENTRY = "draft-stash";
 
@@ -15,6 +24,8 @@ export interface SavedDraftContent {
 	readonly richText: readonly RichTextPart[];
 	readonly images: readonly DraftImage[];
 	readonly imageLinks: readonly (string | undefined)[];
+	readonly audios: readonly AudioContent[];
+	readonly audioLinks: readonly (string | undefined)[];
 }
 
 export interface SavedDraft extends SavedDraftContent {
@@ -33,11 +44,20 @@ function applyStashChange(saved: Map<string, SavedDraft>, entry: SessionEntry, s
 	if (change?.sessionId !== sessionId) return false;
 	if (change.operation === "save") {
 		const draft = change.draft;
-		// JSON arrays encode missing links as null; the composer uses undefined slots.
+		// Older saves have no audio slots; JSON encodes missing links as null.
+		const audioLinks = draft.audioLinks ?? [];
 		saved.set(
 			draft.id,
-			draft.imageLinks.some(link => link === null)
-				? { ...draft, imageLinks: draft.imageLinks.map(link => link ?? undefined) }
+			!draft.audios ||
+				!draft.audioLinks ||
+				draft.imageLinks.some(link => link === null) ||
+				audioLinks.some(link => link === null)
+				? {
+						...draft,
+						imageLinks: draft.imageLinks.map(link => link ?? undefined),
+						audios: draft.audios ?? [],
+						audioLinks: audioLinks.map(link => link ?? undefined),
+					}
 				: draft,
 		);
 		return true;
@@ -51,28 +71,56 @@ export function savedDraftContent(
 	images: readonly DraftImage[] = [],
 	links: readonly (string | undefined)[] = [],
 	obfuscator?: SecretObfuscator,
+	audios: readonly AudioContent[] = [],
+	audioLinks: readonly (string | undefined)[] = [],
 ): SavedDraftContent {
 	const masked = obfuscateRichText(rich, obfuscator);
 	const compacted = compactImageAtoms(masked, images);
 	const keep = compacted?.keep ?? images.map((_, index) => index);
+	const compactedAudios = compactAudioAtoms(compacted?.richText ?? masked, audios);
+	const keepAudios = compactedAudios?.keep ?? audios.map((_, index) => index);
+	const richText = compactedAudios?.richText ?? compacted?.richText ?? masked;
+	copyPromptReceipt(typeof rich === "object" ? rich : undefined, richText);
 	return {
-		richText: compacted?.richText ?? masked,
+		richText,
 		images: keep.map(index => images[index]!),
 		imageLinks: keep.map(index => {
 			const link = links[index];
+			return link && obfuscator && obfuscator.obfuscate(link) !== link ? undefined : link;
+		}),
+		audios: keepAudios.map(index => audios[index]!),
+		audioLinks: keepAudios.map(index => {
+			const link = audioLinks[index];
 			return link && obfuscator && obfuscator.obfuscate(link) !== link ? undefined : link;
 		}),
 	};
 }
 
 export function draftHasContent(draft: SavedDraftContent): boolean {
-	return draft.images.length > 0 || draft.richText.some(part => typeof part !== "string" || part.trim() !== "");
+	return (
+		draft.images.length > 0 ||
+		draft.audios.length > 0 ||
+		draft.richText.some(part => typeof part !== "string" || part.trim() !== "")
+	);
 }
 
 export function sameSavedDraft(a: SavedDraftContent, b: SavedDraftContent): boolean {
 	return (
 		JSON.stringify(a.richText) === JSON.stringify(b.richText) &&
 		JSON.stringify(a.imageLinks) === JSON.stringify(b.imageLinks) &&
+		JSON.stringify(a.audioLinks) === JSON.stringify(b.audioLinks) &&
+		a.audios.length === b.audios.length &&
+		a.audios.every((audio, index) => {
+			const other = b.audios[index]!;
+			return (
+				audio.data === other.data &&
+				audio.mimeType === other.mimeType &&
+				audio.durationSeconds === other.durationSeconds &&
+				audio.sourcePath === other.sourcePath &&
+				audio.format?.type === other.format?.type &&
+				audio.format?.sampleRate === other.format?.sampleRate
+			);
+		}) &&
 		a.images.length === b.images.length &&
 		a.images.every(
 			(image, index) => image.data === b.images[index]!.data && image.mimeType === b.images[index]!.mimeType,
@@ -87,6 +135,8 @@ export function combineSavedDrafts(drafts: readonly SavedDraft[]): SavedDraftCon
 	const richText: RichTextPart[] = [];
 	const images: DraftImage[] = [];
 	const imageLinks: (string | undefined)[] = [];
+	const audios: AudioContent[] = [];
+	const audioLinks: (string | undefined)[] = [];
 	let pasteNumber = 0;
 	for (const draft of ordered) {
 		const numbers = new Map<number, number>();
@@ -98,11 +148,13 @@ export function combineSavedDrafts(drafts: readonly SavedDraft[]): SavedDraftCon
 				return { ...part, n, content: remap(part.content) };
 			});
 		if (richText.length) richText.push("\n\n");
-		richText.push(...remap(shiftImageAtoms(draft.richText, images.length)));
+		richText.push(...remap(shiftAudioAtoms(shiftImageAtoms(draft.richText, images.length), audios.length)));
 		images.push(...draft.images);
 		imageLinks.push(...draft.imageLinks);
+		audios.push(...draft.audios);
+		audioLinks.push(...draft.audioLinks);
 	}
-	return { richText, images, imageLinks };
+	return { richText, images, imageLinks, audios, audioLinks };
 }
 
 /** Plain-copy rendering keeps secret chips masked; the picker never expands provider text. */
@@ -113,7 +165,9 @@ export function savedDraftPreview(draft: SavedDraftContent): string {
 			.replace(/\s+/g, " ")
 			.trim()
 			.slice(0, 160) ||
-		(draft.images.length ? `${draft.images.length} attachment${draft.images.length === 1 ? "" : "s"}` : "Draft")
+		(draft.images.length + draft.audios.length
+			? `${draft.images.length + draft.audios.length} attachment${draft.images.length + draft.audios.length === 1 ? "" : "s"}`
+			: "Draft")
 	);
 }
 

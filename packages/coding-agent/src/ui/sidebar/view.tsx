@@ -796,11 +796,7 @@ export function Sidebar(props: SidebarProps): JSXNode {
 							const source = model.source();
 							const facts = source?.facts();
 							const settings = source ? effectiveStatusSettings(source.statusSettings()) : undefined;
-							const rows = quotaRows(
-								facts?.quota,
-								settings?.segmentOptions?.usage?.showResetCredits !== false,
-								facts?.model?.provider,
-							);
+							const rows = quotaRows(facts?.quota, settings?.segmentOptions?.usage?.showResetCredits !== false);
 							const account = facts?.activeAccount;
 							return (
 								<col>

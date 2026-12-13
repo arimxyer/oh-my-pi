@@ -1,4 +1,4 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import type { AgentSession } from "./agent-session";
 
@@ -9,6 +9,8 @@ export interface PromptReceipt {
 		richText: readonly RichTextPart[],
 		images: readonly ImageContent[],
 		imageLinks: readonly (string | undefined)[],
+		audios: readonly AudioContent[],
+		audioLinks: readonly (string | undefined)[],
 	): boolean;
 	accept(session: AgentSession): void | Promise<void>;
 }

@@ -1,12 +1,10 @@
 /**
- * Images attached during compaction survive the compaction queue:
- * `queueCompactionMessage` carries them (consuming the pending-image state) and
- * `flushCompactionQueue` forwards them on delivery. Restoring queued
- * image-messages into a draft that already holds images keeps the merged
- * `[Image #N]` markers aligned with the merged `pendingImages` order (#2531).
+ * Attachments queued during compaction survive delivery and return to the editor.
+ * Restoring queued media into a draft that already holds attachments keeps
+ * image and audio atoms aligned with their own pending slots (#2531).
  */
 import { beforeAll, describe, expect, test, vi } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
 import type { CompactionQueuedMessage, InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
@@ -37,9 +35,12 @@ function makeCtx(
 		clearQueue: () => ({ steering: sessionQueue[0], followUp: sessionQueue[1] }),
 		dropQueuedMessages: () => {},
 		prompt: vi.fn(
-			async (_text: string, _options?: { images?: ImageContent[]; richText?: readonly RichTextPart[] }) => {},
+			async (
+				_text: string,
+				_options?: { images?: ImageContent[]; audios?: AudioContent[]; richText?: readonly RichTextPart[] },
+			) => {},
 		),
-		followUp: vi.fn(async (_text: string, _images?: ImageContent[]) => {}),
+		followUp: vi.fn(async (_text: string, _images?: ImageContent[], _options?: { audios?: AudioContent[] }) => {}),
 	};
 	const ctx = {
 		session,
@@ -58,23 +59,37 @@ function makeCtx(
 	return { ctx, session, composer, restore };
 }
 
-describe("compaction queue image forwarding", () => {
-	test("queueCompactionMessage stores images, consumes pending-image state, and normalizes [] to undefined", () => {
+describe("compaction queue attachment forwarding", () => {
+	test("queueCompactionMessage stores attachments, consumes pending state, and normalizes empty media", () => {
 		const image = img("aGVsbG8=");
+		const audio: AudioContent = { type: "audio", data: "YXVkaW8=", mimeType: "audio/mpeg" };
 		const { ctx, composer } = makeCtx();
 		composer.pendingImages.push(image);
 		composer.pendingImageLinks.push("clipboard");
+		composer.pendingAudios.push(audio);
+		composer.pendingAudioLinks.push("/tmp/queued.mp3");
 		const helpers = new UiHelpers(ctx);
-		helpers.queueCompactionMessage("look at this screenshot", "steer", [image]);
-		helpers.queueCompactionMessage("no images here", "followUp", []);
+		helpers.queueCompactionMessage("look at this screenshot", "steer", [image], {
+			audios: [audio],
+			audioLinks: ["/tmp/queued.mp3"],
+		});
+		helpers.queueCompactionMessage("no attachments here", "followUp", [], { audios: [], audioLinks: [] });
 
 		expect(ctx.compactionQueuedMessages).toEqual([
-			{ text: "look at this screenshot", mode: "steer", images: [image] },
-			{ text: "no images here", mode: "followUp", images: undefined },
+			{
+				text: "look at this screenshot",
+				mode: "steer",
+				images: [image],
+				audios: [audio],
+				audioLinks: ["/tmp/queued.mp3"],
+			},
+			{ text: "no attachments here", mode: "followUp", images: undefined },
 		]);
-		// Pending state is consumed so the next message does not resend the image.
+		// Pending state is consumed so the next message does not resend the attachments.
 		expect(composer.pendingImages).toEqual([]);
 		expect(composer.pendingImageLinks).toEqual([]);
+		expect(composer.pendingAudios).toEqual([]);
+		expect(composer.pendingAudioLinks).toEqual([]);
 	});
 
 	test("queues safe text and still delivers an anonymous secret atom after compaction", async () => {
@@ -89,19 +104,54 @@ describe("compaction queue image forwarding", () => {
 		expect(session.prompt.mock.calls[0]?.[1]?.richText).toEqual(richText);
 	});
 
-	test("flush forwards images via session.prompt, or session.followUp on a willRetry flush", async () => {
+	test("flush forwards attachments to the prompt consumer and the willRetry follow-up consumer", async () => {
 		const image = img("d29ybGQ=");
-		const first = makeCtx([{ text: "describe this", mode: "steer", images: [image] }]);
+		const audio: AudioContent = { type: "audio", data: "YXVkaW8=", mimeType: "audio/mpeg" };
+		const first = makeCtx([{ text: "describe this", mode: "steer", images: [image], audios: [audio] }]);
 		await new UiHelpers(first.ctx).flushCompactionQueue({ willRetry: false });
 		await Promise.resolve();
 		await Promise.resolve();
 		expect(first.session.prompt).toHaveBeenCalledTimes(1);
 		expect(first.session.prompt.mock.calls[0]?.[0]).toBe("describe this");
 		expect(first.session.prompt.mock.calls[0]?.[1]?.images).toEqual([image]);
+		expect(first.session.prompt.mock.calls[0]?.[1]?.audios).toEqual([audio]);
 
-		const retry = makeCtx([{ text: "and this one", mode: "followUp", images: [image] }]);
+		const retry = makeCtx([{ text: "and this one", mode: "followUp", images: [image], audios: [audio] }]);
 		await new UiHelpers(retry.ctx).flushCompactionQueue({ willRetry: true });
 		expect(retry.session.followUp.mock.calls.map(call => call.slice(0, 2))).toEqual([["and this one", [image]]]);
+		expect(retry.session.followUp.mock.calls[0]?.[2]?.audios).toEqual([audio]);
+	});
+
+	test.each([
+		["/skill:review this", false],
+		["/skill:review this", true],
+		["/new", false],
+		["/new", true],
+	] as const)("keeps unsupported %s audio queued on a willRetry=%s flush", async (text, willRetry) => {
+		const audio: AudioContent = { type: "audio", data: "YXVkaW8=", mimeType: "audio/mpeg" };
+		const queued: CompactionQueuedMessage = {
+			text,
+			richText: [text, " ", { type: "audio", n: 1, link: "/tmp/review.mp3" }],
+			mode: "followUp",
+			audios: [audio],
+			audioLinks: ["/tmp/review.mp3"],
+		};
+		const { ctx, session } = makeCtx([queued]);
+		ctx.skillCommands = new Map([
+			["skill:review", { name: "review", description: "", filePath: "", baseDir: "", source: "test" }],
+		]);
+		ctx.isKnownSlashCommand = command => command === "/new";
+		ctx.handleNewCommand = vi.fn(async () => {});
+		const errors: string[] = [];
+		ctx.showError = error => errors.push(error);
+
+		await new UiHelpers(ctx).flushCompactionQueue({ willRetry });
+
+		expect(errors).toEqual([expect.stringContaining("Audio attachments are not supported")]);
+		expect(ctx.compactionQueuedMessages).toEqual([queued]);
+		expect(session.prompt).not.toHaveBeenCalled();
+		expect(session.followUp).not.toHaveBeenCalled();
+		expect(ctx.handleNewCommand).not.toHaveBeenCalled();
 	});
 });
 

@@ -4,6 +4,7 @@
  * branch no longer carries it, so resending cannot duplicate it.
  */
 import { describe, expect, it, vi } from "bun:test";
+import type { AudioContent } from "@oh-my-pi/pi-ai";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { AsyncJobManager } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -12,6 +13,7 @@ import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { pressKey, transcriptText } from "./helpers/mode-terminal";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createModeHarness } from "./helpers/tcodingagen19";
+import { gate, pngImage } from "./helpers/tcodingagen16";
 
 const PROMPT = "explain the build";
 
@@ -24,7 +26,7 @@ async function until(check: () => boolean, timeoutMs = 5000): Promise<void> {
 }
 
 describe("Esc before the model answers", () => {
-	it("withdraws the turn without cancelling an earlier promoted manual job or changing its result owner", async () => {
+	it("merges live attachments after abort cleanup without cancelling an earlier promoted manual job or changing its result owner", async () => {
 		// The first token never arrives: the request sits in the mock's delay until the abort.
 		const model = createMockModel({ responses: [{ delayMs: 60_000, content: ["late"] }] });
 		const jobs = new AsyncJobManager({});
@@ -53,20 +55,75 @@ describe("Esc before the model answers", () => {
 			startTerminal: true,
 			terminal: { settings: Settings.isolated({ "startup.quiet": true }) },
 		});
+		const cleanup = gate();
+		const abortForRewind = h.session.abortForRewind.bind(h.session);
+		vi.spyOn(h.session, "abortForRewind").mockImplementation(async options => {
+			await abortForRewind(options);
+			await cleanup.hold();
+		});
+		const originalImage = pngImage("b3JpZ2luYWw=");
+		const liveImage = pngImage("bGl2ZQ==");
+		const audio = (data: string): AudioContent => ({ type: "audio", data, mimeType: "audio/mpeg" });
+		const originalAudios = [audio("Zmlyc3Q="), audio("c2Vjb25k")];
+		const liveAudio = audio("bGl2ZQ==");
 		try {
 			await h.mode.init({ suppressWelcomeIntro: true });
 			const running = h.session.executeBash("private server", undefined, { excludeFromContext: true });
 			const jobId = h.session.backgroundBash()!;
 			expect(jobs.getJob(jobId)?.status).toBe("running");
-			h.mode.composer.setText(PROMPT);
+			h.mode.composer.setRichText(
+				[PROMPT, " ", { type: "image", n: 1 }, { type: "audio", n: 1 }, { type: "audio", n: 2 }],
+				[originalImage],
+				[undefined],
+				originalAudios,
+			);
 			h.mode.composer.submit();
 			await until(() => model.calls.length === 1);
+			h.mode.composer.setText("draft before cleanup");
 
 			pressKey(h.mode.shell, "escape");
-			await until(() => h.mode.composer.text() === PROMPT);
+			await cleanup.entered;
+			expect(jobs.getJob(jobId)?.status).toBe("running");
+			h.mode.composer.setRichText(
+				[
+					"live during cleanup ",
+					{ type: "image", n: 1, link: "/tmp/live.png" },
+					{ type: "audio", n: 1, link: "/tmp/live.mp3" },
+				],
+				[liveImage],
+				["/tmp/live.png"],
+				[liveAudio],
+				["/tmp/live.mp3"],
+			);
+			cleanup.release();
+			await until(() => h.mode.composer.text().startsWith(PROMPT));
 			await h.term.settle();
 
-			expect(h.mode.composer.text()).toBe(PROMPT);
+			expect(h.mode.composer.text()).toStartWith(PROMPT);
+			expect(h.mode.composer.text()).toContain("live during cleanup");
+			expect(h.mode.composer.text()).not.toContain("draft before cleanup");
+			expect(h.mode.composer.pendingImages.map(({ data, mimeType }) => ({ data, mimeType }))).toEqual(
+				[originalImage, liveImage].map(({ data, mimeType }) => ({ data, mimeType })),
+			);
+			const restoredImageLink = h.mode.composer.pendingImageLinks[0]!;
+			expect(Buffer.from(await Bun.file(restoredImageLink).arrayBuffer()).toString("base64")).toBe(
+				originalImage.data,
+			);
+			expect(h.mode.composer.pendingImageLinks[1]).toBe("/tmp/live.png");
+			expect(h.mode.composer.pendingAudios.map(({ data, mimeType }) => ({ data, mimeType }))).toEqual(
+				[...originalAudios, liveAudio].map(({ data, mimeType }) => ({ data, mimeType })),
+			);
+			expect(h.mode.composer.pendingAudioLinks[2]).toBe("/tmp/live.mp3");
+			const attachments = h.mode.composer
+				.richText()
+				.filter(part => typeof part !== "string" && (part.type === "image" || part.type === "audio"));
+			expect(attachments).toMatchObject([
+				{ type: "image", n: 1 },
+				{ type: "audio", n: 1 },
+				{ type: "audio", n: 2 },
+				{ type: "image", n: 2, link: "/tmp/live.png" },
+				{ type: "audio", n: 3, link: "/tmp/live.mp3" },
+			]);
 			const branch = h.session.sessionManager.getBranch();
 			expect(branch.some(entry => entry.type === "message" && entry.message.role === "user")).toBe(false);
 			expect(transcriptText(h.mode.shell)).not.toContain(PROMPT);
@@ -89,6 +146,7 @@ describe("Esc before the model answers", () => {
 				message: { command: "private server", output: result.output, excludeFromContext: true, cancelled: false },
 			});
 		} finally {
+			cleanup.release();
 			completion.resolve(result);
 			await h.dispose();
 		}

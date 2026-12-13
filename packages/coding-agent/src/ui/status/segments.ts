@@ -602,7 +602,7 @@ function resetSpan(value: number, unit: "m" | "h"): string {
 export function quotaRows(
 	quota: StatusFacts["quota"],
 	showResetCredits = true,
-	provider?: string,
+	monthlyAsUsed = false,
 ): readonly { readonly id: string; readonly spans: readonly TspSpan[] }[] {
 	const resets = showResetCredits ? quota?.resetCredits : undefined;
 	const limited = quota?.limitedAccounts;
@@ -622,7 +622,7 @@ export function quotaRows(
 	if (quota.fiveHour) window("5h", quota.fiveHour.percent, quota.fiveHour.resetMinutes, "m", false);
 	if (quota.daily) window("1d", quota.daily.percent, quota.daily.resetMinutes, "m", false);
 	if (quota.sevenDay) window("7d", quota.sevenDay.percent, quota.sevenDay.resetHours, "h", false);
-	if (quota.monthly && provider === "google-ai-ultra") {
+	if (quota.monthly && monthlyAsUsed) {
 		const percent = Math.round(quota.monthly.percent * 10) / 10;
 		const color = percent >= 95 ? "error" : percent >= 80 ? "warning" : "muted";
 		groups.push({ id: "mo", spans: [span(`${percent}% used`, color)] });
@@ -670,7 +670,7 @@ function usageSeg(input: SegInput): SegView | null {
 	const groups = quotaRows(
 		input.facts.quota,
 		input.options.usage?.showResetCredits !== false,
-		input.facts.model?.provider,
+		input.facts.model?.provider === "google-ai-ultra",
 	);
 	if (!groups.some(row => row.id !== "tier")) return null;
 	const spans: TspSpan[] = [];

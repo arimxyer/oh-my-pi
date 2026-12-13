@@ -58,7 +58,11 @@ import { formatDuration, formatNumber, logger } from "@oh-my-pi/pi-utils";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { RichTextTermChip, WireReferenceResolver } from "../../../atoms";
 import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
-import { DEFAULT_USAGE_ITEMS, type TurnUsageSummary, type UsageItem } from "../../../modes/view-model/overlays/usage-row";
+import {
+	DEFAULT_USAGE_ITEMS,
+	type TurnUsageSummary,
+	type UsageItem,
+} from "../../../modes/view-model/overlays/usage-row";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import type { RequestTrace } from "../../../session/request-trace";
 import type { CacheInvalidation } from "../../../session/transcript/cache-invalidation-marker";
@@ -240,6 +244,7 @@ type Part =
 	| { kind: "thinkingStatus"; start: number; tokens: number }
 	| {
 			kind: "thinking";
+			index: number;
 			text: string;
 			marks?: readonly TspSpan[];
 			termChips?: readonly RichTextTermChip[];
@@ -535,7 +540,12 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		const textRenderers = read(model.textRenderers) ?? [];
 		const thinkingRenderers = read(model.thinkingRenderers) ?? [];
 		const offset = model.contentOffset ?? 0;
-		const sections = new Map(thinkingSections(displayed.content, proseOnly).map(section => [section.start, section]));
+		const sections = new Map(
+			thinkingSections(displayed.content, proseOnly, { mergePlaceholders: native }).map(section => [
+				section.start,
+				section,
+			]),
+		);
 		let view: AssistantMessage | undefined;
 		let thinkingIndex = 0;
 		for (let i = 0; i < displayed.content.length; i++) {
@@ -646,9 +656,16 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				}
 			} else if (content.type === "thinking") {
 				const section = sections.get(i);
-				if (!section) continue;
+				if (!section) {
+					thinkingIndex++;
+					continue;
+				}
 				const thinkingLive =
-					live && section.durationMs === undefined && tail !== undefined && tail >= i && tail <= section.end;
+					live &&
+					(native || section.durationMs === undefined) &&
+					tail !== undefined &&
+					tail >= i &&
+					tail <= section.end;
 				const sectionStreaming = live && tailIndex >= i && tailIndex <= section.end;
 				const collapsed = toggles.get(i) ?? (hide || (!thinkingLive && !expand));
 				if (!folded && !hide) {
@@ -679,6 +696,7 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 						for (let at = i; at <= section.end; at++) {
 							const block = displayed.content[at]!;
 							if (block.type !== "thinking") continue;
+							const currentThinkingIndex = thinkingIndex++;
 							const raw =
 								"rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
 							const text =
@@ -687,13 +705,17 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 							out.set(`x${at}`, {
 								kind: "thinkingExtension",
 								contentIndex: offset + at,
-								thinkingIndex: thinkingIndex - 1 + at - i,
+								thinkingIndex: currentThinkingIndex,
 								text: providerDisplayText(block.thinking, obfuscator, sectionStreaming),
 							});
 						}
 					}
 				}
-				thinkingIndex += section.end - i;
+				if (hide || folded || collapsed || thinkingRenderers.length === 0) {
+					for (let at = i; at <= section.end; at++) {
+						if (displayed.content[at]!.type === "thinking") thinkingIndex++;
+					}
+				}
 				i = section.end;
 			} else if (content.type === "image" && content.data && content.mimeType && showImages) {
 				out.set(`i${i}`, { kind: "image", image: content, tool: false });

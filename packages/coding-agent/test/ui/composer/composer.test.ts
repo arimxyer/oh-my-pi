@@ -382,17 +382,42 @@ describe("history recall with attachments", () => {
 	});
 
 	test("a cleared draft recalls with its attachments; Down returns to the empty draft", () => {
+		const audio = { type: "audio", data: "c291bmQ=", mimeType: "audio/wav" } as const;
 		const { composer, type } = withImage();
 		type("look");
+		composer.insertRichText([{ type: "audio", n: 1 }], undefined, undefined, [audio], ["/tmp/voice.wav"]);
+		const rich = composer.richText();
 		composer.clearDraft();
 		expect(composer.pendingImages).toHaveLength(0);
 		type(UP);
-		expect(composer.text()).toBe(`${IMAGE_LABEL} look`);
+		expect(composer.richText()).toEqual(rich);
 		expect(composer.pendingImages).toEqual([IMAGE]);
-		expect(composer.chips()).toHaveLength(1);
+		expect(composer.chips()).toHaveLength(2);
+		expect(composer.pendingAudios).toEqual([audio]);
+		expect(composer.pendingAudioLinks).toEqual(["/tmp/voice.wav"]);
 		type("\x1b[B");
 		expect(composer.text()).toBe("");
 		expect(composer.pendingImages).toHaveLength(0);
+		expect(composer.pendingAudios).toEqual([]);
+	});
+
+	test("undo restores nested audio slots after replacement compacts them", () => {
+		const { composer, type } = make();
+		const audio = { type: "audio", data: "b2xk", mimeType: "audio/wav" } as const;
+		composer.setRichText(
+			[{ type: "paste", n: 1, wrapped: true, content: [{ type: "audio", n: 1 }] }],
+			[],
+			[],
+			[audio],
+			["/tmp/old.wav"],
+		);
+		const original = composer.richText();
+		type(SELECT_ALL);
+		composer.insertRichText([{ type: "audio", n: 1 }], [], [], [{ ...audio, data: "bmV3" }], ["/tmp/new.wav"]);
+		composer.undo();
+		expect(composer.richText()).toEqual(original);
+		expect(composer.pendingAudios).toEqual([audio]);
+		expect(composer.pendingAudioLinks).toEqual(["/tmp/old.wav"]);
 	});
 
 	test("a restored draft's images get their chip links back", async () => {

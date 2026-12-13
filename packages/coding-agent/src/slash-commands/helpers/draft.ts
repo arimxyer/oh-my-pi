@@ -1,6 +1,6 @@
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import type { RichText } from "@oh-my-pi/pi-wire";
-import { shiftImageAtoms } from "../../atoms";
+import { shiftAudioAtoms, shiftImageAtoms } from "../../atoms";
 import type { Composer } from "../../ui/composer/composer";
 import type { ParsedSlashCommand, TuiSlashCommandRuntime } from "../types";
 
@@ -19,28 +19,41 @@ export function restoreDetachedDraft(
 	rich: RichText,
 	images: readonly ImageContent[] = [],
 	imageLinks?: readonly (string | undefined)[],
+	audios: readonly AudioContent[] = [],
+	audioLinks?: readonly (string | undefined)[],
 ): void {
 	const current = composer.richText();
-	const restored = shiftImageAtoms(rich, composer.pendingImages.length, images.length);
+	const restored = shiftAudioAtoms(
+		shiftImageAtoms(rich, composer.pendingImages.length, images.length),
+		composer.pendingAudios.length,
+		audios.length,
+	);
 	const combined: RichText = [restored, restored.length && current.length ? "\n\n" : "", current];
 	composer.setRichText(
 		combined,
 		[...composer.pendingImages, ...images],
 		[...composer.pendingImageLinks, ...images.map((_, i) => imageLinks?.[i])],
+		[...composer.pendingAudios, ...audios],
+		[...composer.pendingAudioLinks, ...audios.map((_, i) => audioLinks?.[i])],
 	);
 }
 
-/** A text-only command gives a draft with images back instead of running without them; returns whether it refused. */
+/** A text-only command returns media instead of running without it; returns whether it refused. */
 export function refuseImages(command: ParsedSlashCommand, runtime: TuiSlashCommandRuntime): boolean {
 	const images = runtime.input?.images;
-	if (!images?.length) return false;
+	const audios = runtime.input?.audios;
+	if (!images?.length && !audios?.length) return false;
 	restoreDetachedDraft(
 		runtime.ctx.composer,
 		runtime.input?.richText ?? command.text,
 		images,
 		runtime.input?.imageLinks,
+		audios,
+		runtime.input?.audioLinks,
 	);
-	runtime.ctx.showWarning(`/${command.name} takes text only; remove the images to run it`);
+	runtime.ctx.showWarning(
+		`/${command.name} takes text only; remove the ${audios?.length ? "attachments" : "images"} to run it`,
+	);
 	return true;
 }
 
@@ -56,6 +69,20 @@ export async function runWithDetachedDraft(
 	options?: { restoreText?: boolean },
 ): Promise<void> {
 	const { composer } = runtime.ctx;
+	if (runtime.input?.audios?.length) {
+		if (runtime.draftDetached || !composer.richText().length) {
+			restoreDetachedDraft(
+				composer,
+				runtime.input.richText ?? command.text,
+				runtime.input.images,
+				runtime.input.imageLinks,
+				runtime.input.audios,
+				runtime.input.audioLinks,
+			);
+		}
+		runtime.ctx.showWarning(`/${command.name} does not support audio attachments. Your draft was kept.`);
+		return;
+	}
 	if (!runtime.draftDetached) composer.clearDraft();
 	try {
 		const submitted = await run();

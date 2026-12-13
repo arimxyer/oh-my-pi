@@ -28,9 +28,10 @@ export function showsUsage(items: ReadonlySet<UsageItem>, scope: "turn" | "reque
 	return false;
 }
 
-/** The token buckets usage lines count. */
-export type UsageCounts = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "orchestration"> &
-	Partial<Pick<Usage, "cost">>;
+/** The billed token buckets and optional total cost that usage lines count. */
+export type UsageCounts = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "orchestration"> & {
+	readonly cost?: Pick<Usage["cost"], "total">;
+};
 
 /** Billed prompt tokens: input, cache writes and provider orchestration input (cache reads stay apart). */
 export function billedInput(usage: UsageCounts): number {

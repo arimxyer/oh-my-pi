@@ -31,6 +31,7 @@ import {
 	cfgDisplayCacheMissMarker,
 	cfgDisplaySentMessageTimestamps,
 	cfgDisplayToolActivity,
+	cfgDisplayUsageItems,
 	cfgTuiScreen,
 	cfgTuiExitTranscript,
 	cfgTuiWheelLines,
@@ -1435,6 +1436,56 @@ describe("Settings", () => {
 	});
 
 	describe("migrations", () => {
+		it.each([
+			[false, true],
+			[true, false],
+		] as const)(
+			"retains project turn-time %s → %s across unrelated saves and reloads",
+			async (globalTime, projectTime) => {
+				await writeSettings({ display: { showTokenUsage: true, showTurnTime: globalTime } });
+				await writeYaml(projectConfigPath(), { display: { showTurnTime: projectTime } });
+				const settings = await init();
+				const items = cfgDisplayUsageItems.get(settings);
+				expect(items.includes("request.input")).toBe(true);
+				expect(items.includes("request.delta")).toBe(projectTime);
+				expect(settings.getProvenance(cfgDisplayUsageItems)).toBe("project");
+				await saveTouched(settings);
+				await settings.reloadFromDisk();
+				expect(cfgDisplayUsageItems.get(settings)).toEqual(items);
+				const sibling = await settings.cloneForCwd(tempDir.join("other-project"));
+				expect(cfgDisplayUsageItems.get(sibling).includes("request.delta")).toBe(globalTime);
+			},
+		);
+
+		it.each([
+			[{ showTokenUsage: true }, { usage: { items: ["request.cost"] }, showTokenUsage: false }, ["request.cost"]],
+			[{ usage: { items: ["request.output"] } }, { showTurnTime: true }, ["request.output", "request.delta"]],
+			[{ usage: { items: ["request.output", "request.delta"] } }, { showTurnTime: false }, ["request.output"]],
+			[{ usage: { items: ["request.output"] } }, { showTokenUsage: false }, [...DEFAULT_USAGE_ITEMS]],
+		] as const)(
+			"resolves mixed old and new usage settings in layer order: %j / %j",
+			async (globalDisplay, projectDisplay, expected) => {
+				await writeSettings({ display: globalDisplay });
+				await writeYaml(projectConfigPath(), { display: projectDisplay });
+				const settings = await init();
+				expect(cfgDisplayUsageItems.get(settings)).toEqual(expected);
+			},
+		);
+
+		it("applies overlay and runtime time flags without replacing selected request metrics", async () => {
+			await writeSettings({ display: { showTokenUsage: true } });
+			await writeYaml(projectConfigPath(), { display: { showTurnTime: false } });
+			const overlayPath = tempDir.join("usage-overlay.yml");
+			await writeYaml(overlayPath, { display: { showTurnTime: true } });
+			const settings = await init({ configFiles: [overlayPath] });
+			expect(cfgDisplayUsageItems.get(settings).includes("request.delta")).toBe(true);
+			const child = settings.overlay({ "display.showTurnTime": false });
+			expect(cfgDisplayUsageItems.get(child).includes("request.input")).toBe(true);
+			expect(cfgDisplayUsageItems.get(child).includes("request.delta")).toBe(false);
+			cfgDisplayUsageItems.override(child, ["request.cost"]);
+			expect(cfgDisplayUsageItems.get(child)).toEqual(["request.cost"]);
+		});
+
 		it("preserves current ask timeout seconds in overrides and persisted config", async () => {
 			expect(cfgAskTimeout.get(Settings.isolated({ "ask.timeout": 2000 }))).toBe(2000);
 			await writeSettings({ ask: { timeout: 2000 } });

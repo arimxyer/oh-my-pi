@@ -7,6 +7,7 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
+import { usageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { decodeStreamedToolArgs } from "../../../src/modes/controllers/tool-args-reveal";
 import { TranscriptReplica } from "../../../src/modes/interactive/transcript-replica";
 import type { InteractiveModeContext, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
@@ -16,6 +17,7 @@ import { journalCompletion } from "@oh-my-pi/pi-coding-agent/session/model-usage
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { STEP_SUMMARY_PURPOSE } from "@oh-my-pi/pi-coding-agent/step-summary/step-summarizer";
 import type { TranscriptBlock } from "../../../src/ui/shell";
+import { USAGE_ITEMS, type UsageItem } from "../../../src/modes/view-model/overlays/usage-row";
 import type { FigureCell } from "../../../src/ui/transcript/figures/svg";
 import type { ToolCall } from "../../../src/ui/transcript/tool-block";
 import { isSettled, read, signal, type UiNode } from "@oh-my-pi/pi-tui";
@@ -1066,7 +1068,11 @@ describe("grouped thinking and tools", () => {
 		bash(ctx, "one", "first-output");
 		thought(ctx, "second-thought");
 		bash(ctx, "two", "second-output");
-		ctx.presentUsage({ usage: { input: 500, output: 25, cacheRead: 0, cacheWrite: 0 }, durationMs: 500 });
+		ctx.presentUsage({
+			usage: { input: 500, output: 25, cacheRead: 0, cacheWrite: 0 },
+			durationMs: 500,
+			items: new Set(USAGE_ITEMS),
+		});
 		thought(ctx, "final-thought", "The answer stays visible.");
 		bash(ctx, "three", "separate-output");
 		const term = attachTerminal(ctx, { columns: 140, rows: 60, fullscreen: true });
@@ -1178,6 +1184,41 @@ describe("grouped thinking and tools", () => {
 });
 
 describe("nested activity details", () => {
+	it.each([
+		{ items: ["request.input", "request.output", "request.cache"] },
+		{ items: ["request.output"] },
+		{ items: [] },
+	] as { items: UsageItem[] }[])("counts billed orchestration with selected grouped metrics: %j", ({ items }) => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		for (const id of ["one", "two"]) {
+			bash(ctx, id, "tool-output");
+			ctx.presentUsage({
+				usage: {
+					input: 20,
+					output: 60,
+					cacheRead: 100,
+					cacheWrite: 5,
+					orchestration: { input: 30, output: 50, cacheRead: 65 },
+				},
+				durationMs: 1000,
+				summary: `Caption ${id}`,
+				items: new Set(items),
+			});
+		}
+		for (const open of [false, true]) {
+			if (open) ctx.toggleToolRuns();
+			const text = renderTranscript(ctx, 240).join("\n");
+			expect(text).toMatch(/Caption one[\s\S]*Caption two/);
+			expect(text.includes("2 requests")).toBe(items.length > 0);
+			expect(text.includes("110")).toBe(items.includes("request.input"));
+			expect(text.includes("220")).toBe(items.includes("request.output"));
+			expect(text.includes("330")).toBe(items.includes("request.cache"));
+			expect(text).not.toContain("/s");
+			expect(text).not.toContain("$");
+		}
+	});
+
 	it("keeps one visible usage total below the group and preserves individually opened tools", () => {
 		const ctx = createInteractiveModeContext();
 		ctx.toolActivity = "grouped";
@@ -1189,6 +1230,7 @@ describe("nested activity details", () => {
 			durationMs: 1000,
 			turnElapsedMs: 1000,
 			summary: firstCaption,
+			items: new Set(USAGE_ITEMS),
 		};
 		const firstUsage = ctx.presentUsage(firstProps);
 		const secondTool = bash(ctx, "two", "second-output");
@@ -1197,6 +1239,7 @@ describe("nested activity details", () => {
 			durationMs: 3000,
 			turnElapsedMs: 4000,
 			summary: secondCaption,
+			items: new Set(USAGE_ITEMS),
 		};
 		const secondUsage = ctx.presentUsage(secondProps);
 		const answer = reply("The answer remains visible.");
@@ -1293,7 +1336,7 @@ describe("nested activity details", () => {
 			const repairedCaption = signal("Checked the first result");
 			expect(ctx.presentUsage({ ...firstProps, summary: repairedCaption })).toBe(firstUsage);
 			expect(replayTool(secondTool, "two")).toBe(secondTool.block);
-			expect(ctx.presentUsage(secondProps)).toBe(secondUsage);
+			expect(ctx.presentUsage({ ...secondProps, items: new Set<UsageItem>(["request.cost"]) })).toBe(secondUsage);
 			ctx.presentAssistant(answer);
 			transcript.commit();
 			for (const [index, block] of mounted.entries()) expect(transcript.at(index)).toBe(block);
@@ -1310,64 +1353,83 @@ describe("nested activity details", () => {
 			expect(text).not.toContain("Discarded caption");
 			expect(term.screen().filter(line => line.includes("2 requests"))).toHaveLength(1);
 			expect(text).toContain("$0.30");
+			expect(text).not.toContain("550");
+			expect(text).not.toContain("137.5/s");
 		} finally {
 			term.dispose();
 		}
 	});
 
-	it("replays per-step captions in order above one combined request and cost total", () => {
-		const sessionManager = SessionManager.inMemory(process.cwd());
-		const messages: AgentMessage[] = [];
-		for (const [index, id] of ["one", "two"].entries()) {
-			const call: AssistantMessage = {
-				...reply(""),
-				content: [{ type: "toolCall", id, name: "bash", arguments: { command: `echo ${id}` } }],
-				stopReason: "toolUse",
-				timestamp: (index + 1) * 1000,
-				usage: {
-					input: 100,
-					output: 50,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 150,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: (index + 1) * 0.1 },
-				},
-			};
-			const result: AgentMessage = {
-				role: "toolResult",
-				toolCallId: id,
-				toolName: "bash",
-				content: [{ type: "text", text: `${id}-output` }],
-				isError: false,
-				timestamp: call.timestamp,
-			};
-			messages.push(call, result);
-			sessionManager.appendMessage(call);
-			sessionManager.appendMessage(result);
-			journalCompletion(sessionManager, { purpose: STEP_SUMMARY_PURPOSE, role: "tiny" })?.(
-				reply(`Saved caption ${id}`),
-			);
-		}
-		const ctx = createInteractiveModeContext({
-			sessionManager,
-			settings: Settings.isolated({ "display.showTokenUsage": true, "display.stepSummaries": true }),
-		});
-		ctx.toolActivity = "grouped";
-		new UiHelpers(ctx).renderSessionContext({ messages } as SessionContext);
-		for (const open of [false, true]) {
-			if (open) ctx.toggleToolRuns();
-			const rows = renderTranscript(ctx);
-			const text = rows.join("\n");
-			expect(text).toContain(`${open ? "▾" : "▸"} 2 tool calls`);
-			expect(text).toMatch(/Saved caption one[\s\S]*Saved caption two[\s\S]*2 requests/);
-			expect(text.match(/Saved caption one/g)).toHaveLength(1);
-			expect(text.match(/Saved caption two/g)).toHaveLength(1);
-			expect(rows.filter(line => line.includes("2 requests"))).toHaveLength(1);
-			expect(text).toContain("$0.30");
-			expect(text).not.toContain("$0.10");
-			expect(text).not.toContain("$0.20");
-		}
-	});
+	it.each([
+		{ enabled: true, items: USAGE_ITEMS },
+		{ enabled: true, items: ["request.output"] },
+		{ enabled: false, items: USAGE_ITEMS },
+	] as { enabled: boolean; items: readonly UsageItem[] }[])(
+		"replays ordered captions only with selected and enabled request metrics: %j",
+		({ enabled, items }) => {
+			const sessionManager = SessionManager.inMemory(process.cwd());
+			const messages: AgentMessage[] = [];
+			for (const [index, id] of ["one", "two"].entries()) {
+				const call: AssistantMessage = {
+					...reply(""),
+					content: [{ type: "toolCall", id, name: "bash", arguments: { command: `echo ${id}` } }],
+					stopReason: "toolUse",
+					timestamp: (index + 1) * 1000,
+					usage: {
+						input: 100,
+						output: 50,
+						cacheRead: 0,
+						cacheWrite: 0,
+						totalTokens: 150,
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: (index + 1) * 0.1 },
+					},
+				};
+				const result: AgentMessage = {
+					role: "toolResult",
+					toolCallId: id,
+					toolName: "bash",
+					content: [{ type: "text", text: `${id}-output` }],
+					isError: false,
+					timestamp: call.timestamp,
+				};
+				messages.push(call, result);
+				sessionManager.appendMessage(call);
+				sessionManager.appendMessage(result);
+				journalCompletion(sessionManager, { purpose: STEP_SUMMARY_PURPOSE, role: "tiny" })?.(
+					reply(`Saved caption ${id}`),
+				);
+			}
+			const ctx = createInteractiveModeContext({
+				sessionManager,
+				settings: Settings.isolated({
+					"display.usage.enabled": enabled,
+					"display.usage.items": items,
+					"display.stepSummaries": true,
+				}),
+			});
+			ctx.toolActivity = "grouped";
+			new UiHelpers(ctx).renderSessionContext({ messages } as SessionContext);
+			for (const open of [false, true]) {
+				if (open) ctx.toggleToolRuns();
+				const rows = renderTranscript(ctx);
+				const text = rows.join("\n");
+				expect(text).toContain(`${open ? "▾" : "▸"} 2 tool calls`);
+				if (!enabled) {
+					expect(text).not.toContain("Saved caption");
+					expect(text).not.toContain("requests");
+				} else {
+					expect(text).toMatch(/Saved caption one[\s\S]*Saved caption two[\s\S]*2 requests/);
+					expect(text.match(/Saved caption one/g)).toHaveLength(1);
+					expect(text.match(/Saved caption two/g)).toHaveLength(1);
+					expect(rows.filter(line => line.includes("2 requests"))).toHaveLength(1);
+					expect(text).toContain("100");
+					expect(text.includes("$0.30")).toBe(items.includes("request.cost"));
+				}
+				expect(text).not.toContain("$0.10");
+				expect(text).not.toContain("$0.20");
+			}
+		},
+	);
 
 	it("opens and folds read results independently without merging opened siblings", () => {
 		const ctx = createInteractiveModeContext();
@@ -1554,7 +1616,11 @@ describe("grouped background completions", () => {
 				{ jobId: "bash-done", type: "bash", durationMs: 2000 },
 			],
 		});
-		ctx.presentUsage({ usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+		ctx.presentUsage({
+			usage: { input: 12345, output: 200, cacheRead: 0, cacheWrite: 0 },
+			durationMs: 1000,
+			items: new Set(USAGE_ITEMS),
+		});
 		notice(ctx, "launch-completion", {
 			daemons: [
 				{
@@ -1810,6 +1876,7 @@ describe("synthetic file-change cards in groups", () => {
 							shellVisualization: signal(true),
 							mcpMarkdown: signal(false),
 							readPreview: signal(false),
+							usageItems: signal(usageItems(ctx.settings)),
 						},
 						messages: {
 							expanded: () => false,
@@ -1818,6 +1885,7 @@ describe("synthetic file-change cards in groups", () => {
 							renderer: () => undefined,
 							onRenderError: () => {},
 							imageLinks: () => undefined,
+							audioFile: () => undefined,
 							skillPath: () => undefined,
 							actions: () => false,
 							hour12: () => undefined,
