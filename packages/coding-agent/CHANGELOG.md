@@ -724,7 +724,7 @@
 ### Added
 
 - Sent and received IRC activity shows sender-provided intent labels without changing agent-visible messages.
-- Collapsed task activity shows the number of agents.
+- Collapsed task activity shows `agents ×N` and agent names after the task intent.
 
 ### Fixed
 

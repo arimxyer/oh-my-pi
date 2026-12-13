@@ -426,7 +426,7 @@ describe("grouped tool activity", () => {
 });
 
 describe("grouped display boundaries", () => {
-	it("keeps task agent counts and intent through streamed, grouped, concise and replayed activity", () => {
+	it("keeps task intent, count and names in order through streamed, grouped, concise and replayed activity", () => {
 		const ctx = createInteractiveModeContext();
 		const display = contextDisplay(ctx);
 		display.toolActivity.set("grouped");
@@ -434,8 +434,8 @@ describe("grouped display boundaries", () => {
 		const args = {
 			i: "Inspecting assigned files",
 			tasks: [
-				{ name: "PrivateOne", task: "First private assignment" },
-				{ name: "PrivateTwo", steps: ["Second private assignment", "Report findings", "Finish"] },
+				{ name: "Alpha", task: "First private assignment" },
+				{ name: "Beta", steps: ["Second private assignment", "Report findings", "Finish"] },
 			],
 		};
 		const term = attachTerminal(ctx, { columns: 180, rows: 60 });
@@ -459,9 +459,8 @@ describe("grouped display boundaries", () => {
 				);
 				term.render();
 				const header = term.screen().find(line => line.includes("1 tool call"));
-				expect(header).toContain(count === 1 ? "1 agent" : "2 agents");
-				expect(header).toContain(args.i);
-				expect(screen()).not.toContain("Private");
+				expect(header).toContain(`${args.i} · ${count === 1 ? "agent · Alpha" : "agents ×2 · Alpha, Beta"}`);
+				expect(screen()).not.toContain("private assignment");
 			}
 			pending.updateArgs(args, "task-count");
 			pending.setArgsComplete("task-count");
@@ -488,11 +487,13 @@ describe("grouped display boundaries", () => {
 			};
 			pending.updateResult({ content: [], details }, true, "task-count");
 			term.render();
-			expect(term.screen().find(line => line.includes("1 tool call"))).toContain("2 agents");
+			expect(term.screen().find(line => line.includes("1 tool call"))).toContain(
+				`${args.i} · agents ×2 · Alpha, Beta`,
+			);
 			click("1 tool call");
 			const child = term.screen().find(line => line.includes(args.i) && !line.includes("tool call"));
-			expect(child).toContain("2 agents");
-			expect(screen()).not.toContain("Private");
+			expect(child).toContain(`${args.i} · agents ×2 · Alpha, Beta`);
+			expect(screen()).not.toContain("private assignment");
 			click(args.i, true);
 			expect(screen()).toContain("First private assignment");
 			click("1 tool call");
@@ -502,9 +503,8 @@ describe("grouped display boundaries", () => {
 			pending.call!.setExpanded(false);
 			display.toolActivity.set("concise");
 			term.render();
-			expect(screen()).toContain("2 agents");
-			expect(screen()).toContain(args.i);
-			expect(screen()).not.toContain("Private");
+			expect(screen()).toContain(`${args.i} · agents ×2 · Alpha, Beta`);
+			expect(screen()).not.toContain("private assignment");
 			const result = {
 				content: [{ type: "text" as const, text: "Both agents completed" }],
 				details: {
@@ -515,8 +515,8 @@ describe("grouped display boundaries", () => {
 			pending.updateResult(result, false, "task-count");
 			pending.seal();
 			term.render();
-			expect(screen()).toContain("2 agents");
-			expect(screen()).not.toContain("3 agents");
+			expect(screen()).toContain(`${args.i} · agents ×2 · Alpha, Beta`);
+			expect(screen()).not.toContain("agents ×3");
 			new UiHelpers(replay).renderSessionContext({
 				messages: [
 					{
@@ -536,9 +536,8 @@ describe("grouped display boundaries", () => {
 			for (const mode of ["concise", "grouped"] as const) {
 				replay.toolActivity = mode;
 				const text = renderTranscript(replay, 180).join("\n");
-				expect(text).toContain("2 agents");
-				expect(text).toContain(args.i);
-				expect(text).not.toContain("Private");
+				expect(text).toContain(`${args.i} · agents ×2 · Alpha, Beta`);
+				expect(text).not.toContain("private assignment");
 			}
 		} finally {
 			term.dispose();

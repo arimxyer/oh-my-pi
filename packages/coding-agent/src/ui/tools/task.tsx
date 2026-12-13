@@ -31,6 +31,7 @@ import { contextStats, ErrorText, NoteText, thinkingToken } from "./agent-common
 import type { ToolActivity, ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
 import { registerToolPresenter } from "./registry";
 import {
+	COLLAPSED_AGENT_LIMIT,
 	contextSource,
 	flatAgentLabel,
 	MAX_NESTED_DEPTH,
@@ -42,6 +43,7 @@ import {
 	resultText,
 	runTally,
 	taskAgentCount,
+	taskAgentNames,
 	taskSummary,
 } from "./task/model";
 import { toolCallDetail } from "./task/rows";
@@ -298,7 +300,20 @@ function agentCount(count: number): string {
 
 function taskActivity(args: Partial<TaskParams> | undefined, details?: TaskToolDetails): ToolActivity {
 	const count = taskAgentCount(args, details);
-	return { label: "Task", detail: count === undefined ? undefined : agentCount(count) };
+	const names = taskAgentNames(args, details);
+	const shown = names.slice(0, COLLAPSED_AGENT_LIMIT);
+	const omitted = names.length - shown.length;
+	if (omitted > 0) shown.push(`… ${omitted} more ${pluralize("agent", omitted)}`);
+	return {
+		label: "Task",
+		suffix:
+			[
+				count === undefined ? undefined : count === 1 ? "agent" : `agents ×${count}`,
+				shown.length > 0 ? shown.join(", ") : undefined,
+			]
+				.filter(Boolean)
+				.join(" · ") || undefined,
+	};
 }
 
 function termFacts(
@@ -401,7 +416,8 @@ function resultView(
 		summary.push(formatDuration(details.totalDurationMs));
 	}
 	const trailer = noticeLines(text).join("\n");
-	const target = activity.detail ?? label;
+	const count = taskAgentCount(args, details);
+	const target = count === undefined ? label : agentCount(count);
 	return {
 		head: {
 			title: "Task",

@@ -10,6 +10,7 @@ import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { activityClock } from "../../../src/ui/overlays/pickers/agent-hub-model";
+import { conciseActivityLine, ToolCall as TranscriptToolCall } from "../../../src/ui/transcript/tool-block";
 import { contextDisplay, createInteractiveModeContext } from "../../helpers/interactive-mode-context";
 import { nativeShell } from "../../helpers/native-shell";
 import { useTruecolorTheme } from "../../helpers/tcodingagen30-composer";
@@ -121,6 +122,30 @@ afterEach(() => {
 });
 
 describe("concise tool activity", () => {
+	it("keeps non-task explicit detail before intent and generic arguments folded", () => {
+		expect(
+			conciseActivityLine({
+				name: "read",
+				args: { i: "Inspecting imports", path: "/hidden/source.ts" },
+				timestamp: 1,
+				status: "success",
+				activity: { label: "Read", detail: "12 lines" },
+			}).summary,
+		).toBe("12 lines · Inspecting imports");
+		const call = new TranscriptToolCall({
+			id: "private-bash",
+			name: "bash",
+			args: { i: "Checking status", command: "echo PRIVATE-ARGUMENT" },
+		});
+		try {
+			call.setExecutionStarted();
+			call.updateResult({ content: [{ type: "text", text: "PRIVATE-OUTPUT" }] }, false);
+			expect(call.summary()).toBe("Checking status");
+		} finally {
+			call.dispose();
+		}
+	});
+
 	it("draws a live turn as one status row per call: running, done and failed, without arguments or output", async () => {
 		const { ctx, controller } = await streamed(listCall, readCall, testCall);
 
