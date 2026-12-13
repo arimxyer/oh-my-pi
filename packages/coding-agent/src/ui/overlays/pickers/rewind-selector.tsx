@@ -329,7 +329,8 @@ function pageItems(replica: TranscriptReplica): PageItems {
 			if (own !== undefined) owner = own;
 			else if (items.length > first) {
 				const lastChild = node.children().findLast(child => owners.has(child));
-				owners.set(node, lastChild ? owners.get(lastChild)! : owner);
+				owner = lastChild ? owners.get(lastChild)! : owner;
+				owners.set(node, owner);
 			}
 		}
 	});
@@ -911,7 +912,6 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 					if (node) forksAt.set(head, node);
 				}
 			}
-			let after = false;
 			for (let index = from; index < (to ?? blocks.length); index++) {
 				const block = blocks[index]!;
 				const fork = forksAt.get(block);
@@ -932,9 +932,11 @@ export function RewindSelector(props: RewindSelectorProps): JSXNode {
 								if (part === picked) below = true;
 							}
 						}
-						after = true;
 					} else {
-						places.set(node, after ? { mark: "drop", column, turn: item } : { column, turn: item });
+						places.set(
+							node,
+							picked >= 0 && item > picked ? { mark: "drop", column, turn: item } : { column, turn: item },
+						);
 						for (const child of node.children()) {
 							const part = owners.get(child);
 							if (part !== undefined) places.set(child, { column, turn: part });

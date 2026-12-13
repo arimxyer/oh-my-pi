@@ -703,8 +703,7 @@ describe("#12248 completed wait turn replay", () => {
 		const rows = renderTranscript(ctx);
 		const polls = rows.flatMap((row, index) => (row.includes("waiting on") ? [index] : []));
 		expect(polls).toHaveLength(2);
-		// The turn footer also counts tokens; only the request rows carry the metrics.
-		const requestRows = rows.map(row => (row.includes("this turn") ? "" : row));
+		const requestRows = rows;
 		for (const [i, label] of ["4.2K", "2.1K"].entries()) {
 			const metrics = requestRows.findIndex(row => row.includes(label));
 			expect(metrics).toBeGreaterThan(polls[i]!);

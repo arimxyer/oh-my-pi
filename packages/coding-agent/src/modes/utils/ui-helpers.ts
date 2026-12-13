@@ -41,7 +41,6 @@ import {
 } from "../../session/transcript/tool-execution";
 import {
 	assistantHasVisibleContent,
-	assistantUsageIsBilled,
 	normalizeToolArgs,
 	resolveAssistantErrorPresentation,
 	splitAssistantMessageToolTimeline,
@@ -82,7 +81,7 @@ import type {
 	RenderSessionContextOptions,
 } from "../types";
 import { type ShowStatusOptions, statusDelivery } from "../view-model/chrome/status-notice";
-import { type RequestUsage, requestUsage, showsUsage, TurnUsageTally } from "../view-model/overlays/usage-row";
+import { type RequestUsage, requestUsage, TurnUsageTally } from "../view-model/overlays/usage-row";
 import {
 	materializeImageReferenceLinks,
 	materializeImageReferenceLinksSync,
@@ -629,9 +628,7 @@ export class UiHelpers {
 					text => obfuscator?.deobfuscate(text) ?? text,
 				)
 			: undefined;
-		// Rebuild-time mirror of the controller's turn tally: the message that ends
-		// a run gets the turn's totals, and with them the native footer under its
-		// answer (`⧉ · 12.4s · 19K tok this turn`) whose Copy copies the answer.
+		// Reconstruct the same completed-turn totals as the live controller.
 		const turnUsage = resume?.turnUsage ?? new TurnUsageTally();
 		// A clipped replay can open partway through a run: until a run starts in view, the tally would
 		// cover only the replayed part, so that run gets no totals.
@@ -882,14 +879,13 @@ export class UiHelpers {
 					);
 				}
 				const turnSummary = turnUsage.add(message);
+				const completedTurn = runStartUnseen ? undefined : turnSummary;
 				if (lastSegment) assistant.turnUsage.set(undefined);
-				(lastSegment ?? assistant).turnUsage.set(runStartUnseen ? undefined : turnSummary);
+				(lastSegment ?? assistant).turnUsage.set(completedTurn);
 				// The tally starts over after a run's last reply, so the next run counts whole even when nothing
 				// marks its start (an agent-attributed custom message resets nothing below).
 				if (message.stopReason !== "toolUse") runStartUnseen = false;
-				const request = assistantUsageIsBilled(message.usage)
-					? requestUsage(message, turnUsage.startedAt, items)
-					: undefined;
+				const request = requestUsage(message, turnUsage.startedAt, items, completedTurn);
 				// Selected items with nothing to show (no cache reads, no ttft) draw no empty row.
 				pendingUsage = request && usageMetrics(request).length > 0 ? request : undefined;
 				pendingReadUsageCallIds = pendingUsage ? groupedReadUsageCallIds(message) : undefined;
@@ -1292,7 +1288,7 @@ export class UiHelpers {
 			// A late step caption may annotate a usage row in the retained prefix rather than a new reply.
 			const lateCaptions =
 				cfgDisplayStepSummaries.get(ctx.settings) &&
-				showsUsage(usageItems(ctx.settings), "request") &&
+				usageItems(ctx.settings).size > 0 &&
 				addedEntries.some(entry => entry.type === "model_usage" && entry.purpose === STEP_SUMMARY_PURPOSE)
 					? stepSummariesFromUsage(ctx.session.sessionManager.getBranchView(), addedEntries, text => text)
 					: undefined;

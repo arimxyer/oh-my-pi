@@ -43,4 +43,13 @@ describe("TurnUsageTally turn clock", () => {
 		expect(summary?.elapsedMs).toBeUndefined();
 		expect(summary?.input).toBe(10);
 	});
+
+	it("finishes an empty unbilled turn without inventing request usage", () => {
+		const tally = new TurnUsageTally();
+		tally.observe({ role: "user", content: "go", timestamp: AT } as AgentMessage);
+		const message = reply(AT + 2_000, { input: 0, output: 0 });
+		message.content = [];
+		message.stopReason = "error";
+		expect(tally.add(message)).toEqual({ elapsedMs: 2_000, input: 0, output: 0, cost: 0 });
+	});
 });

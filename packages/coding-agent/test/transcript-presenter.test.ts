@@ -271,7 +271,7 @@ describe("extension transcript presenters", () => {
 		);
 		view.turnUsage.set({ elapsedMs: 50, input: 1, output: 2, cost: 0 });
 		await using ui = await nativeShell(mode.shell);
-		ui.click("icon", "copy");
+		ui.click("icon", "copy-answer");
 		expect(copied).toHaveBeenCalledWith("Checking the config\n\nThe config is valid.");
 	});
 

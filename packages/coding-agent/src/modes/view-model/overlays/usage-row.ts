@@ -1,8 +1,9 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, Usage } from "@oh-my-pi/pi-ai";
 import { isUserTurnInitiator } from "../../../session/transcript/messages";
+import { assistantUsageIsBilled } from "../../../session/transcript/transcript-render-helpers";
 
-/** Usage facts a reply can show: `turn.*` on the footer under a turn's last answer, `request.*` on each request's row. */
+/** Selected request facts and completed-turn facts share one usage strip. */
 export const USAGE_ITEMS = [
 	"turn.time",
 	"turn.tokens",
@@ -28,19 +29,6 @@ export function showsUsage(items: ReadonlySet<UsageItem>, scope: "turn" | "reque
 	return false;
 }
 
-/** Keep turn facts that the grouped terminal request totals do not already show. */
-export function groupedTurnUsageItems(items: ReadonlySet<UsageItem>): ReadonlySet<UsageItem> {
-	const cost = items.has("turn.cost") && items.has("request.cost");
-	const time = items.has("turn.time") && (items.has("request.delta") || items.has("request.duration"));
-	const tokens = items.has("turn.tokens") && items.has("request.input") && items.has("request.output");
-	if (!cost && !time && !tokens) return items;
-	const filtered = new Set(items);
-	if (cost) filtered.delete("turn.cost");
-	if (time) filtered.delete("turn.time");
-	if (tokens) filtered.delete("turn.tokens");
-	return filtered;
-}
-
 /** The billed token buckets and optional total cost that usage lines count. */
 export type UsageCounts = Pick<Usage, "input" | "output" | "cacheRead" | "cacheWrite" | "orchestration"> & {
 	readonly cost?: Pick<Usage["cost"], "total">;
@@ -61,9 +49,10 @@ export function billedCacheRead(usage: UsageCounts): number {
 	return usage.cacheRead + (usage.orchestration?.cacheRead ?? 0);
 }
 
-/** One request's usage row: its facts and which of them to draw. */
+/** A usage strip's selected request facts and optional completed-turn totals. */
 export interface RequestUsage {
-	readonly usage: UsageCounts;
+	readonly usage?: UsageCounts;
+	readonly completedTurn?: TurnUsageSummary;
 	/** Whole-request duration (throughput). */
 	readonly durationMs?: number;
 	/** Time to first token. */
@@ -91,24 +80,31 @@ export function turnElapsedMs(
 	return elapsed > 0 ? Math.round(elapsed) : undefined;
 }
 
-/** `message`'s usage row; undefined when `items` holds no request fact. */
+/** Build the shared strip even when only completed-turn facts are available. */
 export function requestUsage(
 	message: AssistantMessage,
 	turnStartedAt: number | undefined,
 	items: ReadonlySet<UsageItem>,
+	completedTurn?: TurnUsageSummary,
 ): RequestUsage | undefined {
-	if (!showsUsage(items, "request")) return undefined;
+	const billed = assistantUsageIsBilled(message.usage);
+	if ((!billed || !showsUsage(items, "request")) && (!completedTurn || !showsUsage(items, "turn"))) return undefined;
 	return {
-		usage: message.usage,
-		durationMs: message.duration,
-		ttftMs: message.ttft,
+		...(billed
+			? {
+					usage: message.usage,
+					durationMs: message.duration,
+					ttftMs: message.ttft,
+					turnElapsedMs: turnElapsedMs(turnStartedAt, message),
+				}
+			: {}),
 		timestamp: message.timestamp,
-		turnElapsedMs: turnElapsedMs(turnStartedAt, message),
+		completedTurn,
 		items,
 	};
 }
 
-/** A finished turn's totals, the native `omp.turn.usage` line under its last answer. */
+/** A completed turn's totals, independent of its final request's billing and answer content. */
 export interface TurnUsageSummary {
 	/** Prompt→yield wall time; undefined when either end is unknown. */
 	readonly elapsedMs: number | undefined;
@@ -183,15 +179,12 @@ export class TurnUsageTally {
 		this.#output += billedOutput(usage);
 		this.#cost += usage.cost.total;
 		if (message.stopReason === "toolUse") return undefined;
-		const summary =
-			this.#input + this.#output > 0 || this.#cost > 0
-				? {
-						elapsedMs: turnElapsedMs(this.#startedAt, message),
-						input: this.#input,
-						output: this.#output,
-						cost: this.#cost,
-					}
-				: undefined;
+		const summary = {
+			elapsedMs: turnElapsedMs(this.#startedAt, message),
+			input: this.#input,
+			output: this.#output,
+			cost: this.#cost,
+		};
 		this.#clearSums();
 		return summary;
 	}

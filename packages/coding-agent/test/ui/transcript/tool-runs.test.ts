@@ -1219,6 +1219,43 @@ describe("nested activity details", () => {
 		}
 	});
 
+	it("carries an unbilled final turn once without adding a request or summing cumulative facts", () => {
+		const ctx = createInteractiveModeContext();
+		ctx.toolActivity = "grouped";
+		for (const [index, id] of ["one", "two"].entries()) {
+			bash(ctx, id, "tool-output");
+			ctx.presentUsage({
+				usage: { input: 100, output: 10, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } },
+				durationMs: 1_000,
+				turnElapsedMs: (index + 1) * 2_000,
+				items: new Set<UsageItem>(["request.input", "turn.tokens", "turn.cost", "turn.time"]),
+			});
+		}
+		const caption = signal<string | undefined>(undefined);
+		ctx.presentUsage({
+			completedTurn: { elapsedMs: 5_000, input: 200, output: 20, cost: 0.2 },
+			summary: caption,
+			items: new Set<UsageItem>(["request.input", "turn.tokens", "turn.cost", "turn.time"]),
+		});
+		try {
+			for (const open of [false, true]) {
+				if (open) ctx.toggleToolRuns();
+				const rows = renderTranscript(ctx, 180);
+				const summary = rows.filter(row => row.includes("2 requests"));
+				expect(summary).toHaveLength(1);
+				expect(summary[0]).toContain("200");
+				expect(summary[0]).toContain("turn 220 tok");
+				expect(summary[0]).toContain("turn $0.20");
+				expect(summary[0]).toContain("turn 5.0s");
+				expect(rows.join("\n")).not.toContain("3 requests");
+			}
+			caption.set("Final caption arrived");
+			expect(renderTranscript(ctx, 180).join("\n")).toMatch(/Final caption arrived[\s\S]*2 requests/);
+		} finally {
+			ctx.shell.transcript.clear();
+		}
+	});
+
 	it("keeps one visible usage total below the group and preserves individually opened tools", () => {
 		const ctx = createInteractiveModeContext();
 		ctx.toolActivity = "grouped";
@@ -1238,6 +1275,7 @@ describe("nested activity details", () => {
 			usage: { input: 23456, output: 350, cacheRead: 0, cacheWrite: 0, cost: { total: 0.2 } },
 			durationMs: 3000,
 			turnElapsedMs: 4000,
+			completedTurn: { elapsedMs: 4_000, input: 35_801, output: 550, cost: 0.3 },
 			summary: secondCaption,
 			items: new Set(USAGE_ITEMS),
 		};
@@ -1336,7 +1374,9 @@ describe("nested activity details", () => {
 			const repairedCaption = signal("Checked the first result");
 			expect(ctx.presentUsage({ ...firstProps, summary: repairedCaption })).toBe(firstUsage);
 			expect(replayTool(secondTool, "two")).toBe(secondTool.block);
-			expect(ctx.presentUsage({ ...secondProps, items: new Set<UsageItem>(["request.cost"]) })).toBe(secondUsage);
+			expect(ctx.presentUsage({ ...secondProps, items: new Set<UsageItem>(["request.cost", "turn.tokens"]) })).toBe(
+				secondUsage,
+			);
 			ctx.presentAssistant(answer);
 			transcript.commit();
 			for (const [index, block] of mounted.entries()) expect(transcript.at(index)).toBe(block);
@@ -1355,6 +1395,7 @@ describe("nested activity details", () => {
 			expect(text).toContain("$0.30");
 			expect(text).not.toContain("550");
 			expect(text).not.toContain("137.5/s");
+			expect(text.match(/turn 36K tok/g)).toHaveLength(1);
 		} finally {
 			term.dispose();
 		}

@@ -84,7 +84,6 @@ test("the answer copy action stays available when no turn metrics remain", async
 				message: assistant([{ type: "text", text: "The answer." }], 2),
 				finalized: true,
 				turnUsage: { elapsedMs: 1000, input: 100, output: 2, cost: 0.25 },
-				usageItems: new Set(["request.cost"] as const),
 				actions: true,
 				onAction: (action, text) => {
 					if (action === "copy-answer") copied = text;
@@ -92,8 +91,12 @@ test("the answer copy action stays available when no turn metrics remain", async
 			}}
 		/>
 	));
-	expect(ui.children(ui.node("row", "turn-usage")).map(node => node.k)).toEqual(["icon"]);
-	ui.click("icon", "copy");
+	expect(ui.node("icon", "copy-answer").p.role).toBe("omp.turn.copy");
+	const copy = ui.node("icon", "copy-answer");
+	const answer = ui.get(copy.parent!);
+	expect(answer.p.role).toBe("omp.assistant");
+	expect((answer.p.actions as { hold: { id: string }[] }).hold.some(action => action.id === "copy-answer")).toBe(true);
+	ui.click("icon", "copy-answer");
 	expect(copied).toBe("The answer.");
 });
 

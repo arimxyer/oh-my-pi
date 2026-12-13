@@ -273,16 +273,21 @@ export class ToolRuns {
 		let priced = true;
 		let timestamp: number | undefined;
 		let turnElapsedMs: number | undefined;
+		let completedTurn: UsageRowProps["completedTurn"];
+		let onlyRequest: UsageRowProps | undefined;
 		let last: UsageRowProps | undefined;
 		let captions: JSXNode[] | undefined;
 		for (const entry of run) {
 			const props = members.get(entry)?.usage;
 			if (!props) continue;
 			last = props;
+			if (props.completedTurn) completedTurn = props.completedTurn;
 			if (props.summary !== undefined) {
 				const summary = props.summary;
 				(captions ??= []).push(() => StepSummary({ summary }));
 			}
+			if (!props.usage) continue;
+			onlyRequest = props;
 			requests++;
 			// Fold provider orchestration into the billed buckets before rendering the combined row.
 			usage.input += billedInput(props.usage);
@@ -299,10 +304,11 @@ export class ToolRuns {
 		if (!last) return undefined;
 		const metrics = (
 			<UsageRow
-				usage={{ ...usage, ...(priced ? { cost: { total: cost } } : {}) }}
+				usage={requests > 0 ? { ...usage, ...(priced ? { cost: { total: cost } } : {}) } : undefined}
+				completedTurn={completedTurn}
 				requests={requests}
-				durationMs={timed ? durationMs : undefined}
-				ttftMs={requests === 1 ? last.ttftMs : undefined}
+				durationMs={requests > 0 && timed ? durationMs : undefined}
+				ttftMs={requests === 1 ? onlyRequest?.ttftMs : undefined}
 				timestamp={timestamp}
 				turnElapsedMs={turnElapsedMs}
 				hour12={last.hour12}

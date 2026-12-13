@@ -25,9 +25,8 @@
  * - While the reply shows no progress, the connection line follows its
  *   provider request (`request-line.tsx`); a settled reply whose request
  *   retried or stalled keeps a request note among its markers.
- * - Markers (served model, cache miss, request), the `↺ rewound` tag and the
- *   turn's usage line close the turn; the usage line's hover adds the
- *   request's first-token time, duration and request id.
+ * - Markers (served model, cache miss, request), the `↺ rewound` tag and native
+ *   answer-copy controls close the reply. Usage belongs to the separate shared strip.
  * - A reply that opens with an emoji reacts on the prompt before it: the
  *   emoji leaves the prose (`onReaction`).
  *
@@ -55,11 +54,7 @@ import { formatDuration, formatNumber, logger } from "@oh-my-pi/pi-utils";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { RichTextTermChip, WireReferenceResolver } from "../../../atoms";
 import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
-import {
-	DEFAULT_USAGE_ITEMS,
-	type TurnUsageSummary,
-	type UsageItem,
-} from "../../../modes/view-model/overlays/usage-row";
+import type { TurnUsageSummary } from "../../../modes/view-model/overlays/usage-row";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import type { RequestTrace } from "../../../session/request-trace";
 import type { CacheInvalidation } from "../../../session/transcript/cache-invalidation-marker";
@@ -92,7 +87,7 @@ import { ImageNode } from "./image";
 import { rewriteLinkDestinations } from "./links";
 import { CacheMissMarker, ServedModelMarker } from "./markers";
 import { ReadGallery } from "./read-gallery";
-import { requestDiagnostics, requestFacts, RequestLine, RequestNote, requestNote } from "./request-line";
+import { requestDiagnostics, RequestLine, RequestNote, requestNote } from "./request-line";
 import { turnHoldEntries } from "./turn-actions";
 
 /** Wrapped rows an error keeps while collapsed. */
@@ -154,9 +149,8 @@ export interface AssistantMessageModel {
 	readonly errorPinned?: Reactive<boolean>;
 	readonly cacheInvalidation?: Reactive<CacheInvalidation | undefined>;
 	readonly servedModelMismatch?: Reactive<ServedModelMismatch | undefined>;
+	/** Marks the final answer for copy and hold actions, independently of usage visibility. */
 	readonly turnUsage?: Reactive<TurnUsageSummary | undefined>;
-	/** Usage facts to draw ({@link turnUsage}'s `turn.*` ones); the turn defaults. The copy action stays either way. */
-	readonly usageItems?: Reactive<ReadonlySet<UsageItem>>;
 	/** The provider request the reply streams from, while the connection line follows it. */
 	readonly request?: Reactive<RequestTrace | undefined>;
 	/** Show the connection line's details (the transcript-wide expand). */
@@ -319,32 +313,6 @@ function errorParts(text: string): { code?: string; detail: string } {
 	if (code) lines[0] = lines[0]!.slice(code[0].length);
 	const detail = lines.filter((line, index) => !lines.slice(index + 1).some(next => next.startsWith(line)));
 	return { code: code?.[1], detail: detail.join("\n") || "Unknown error" };
-}
-
-const DEFAULT_USAGE_ITEM_SET: ReadonlySet<UsageItem> = new Set(DEFAULT_USAGE_ITEMS);
-
-/** `12.4s · 20K tok this turn` (the selected `turn.*` items) and its exact title; undefined when none shows. */
-export function formatTurnUsage(
-	summary: TurnUsageSummary,
-	items: ReadonlySet<UsageItem> = DEFAULT_USAGE_ITEM_SET,
-): { text: string; title: string } | undefined {
-	const tokens = summary.input + summary.output;
-	const cost =
-		items.has("turn.cost") && summary.cost > 0
-			? summary.cost < 0.005
-				? "<$0.01"
-				: `$${summary.cost.toFixed(2)}`
-			: undefined;
-	const seconds =
-		items.has("turn.time") && summary.elapsedMs !== undefined ? formatDuration(summary.elapsedMs) : undefined;
-	const counted = items.has("turn.tokens");
-	const text = [seconds, counted ? `${formatNumber(tokens)} tok` : undefined, cost].filter(part => part !== undefined);
-	if (text.length === 0) return undefined;
-	const exact = counted
-		? `${tokens.toLocaleString("en-US")} tokens (${summary.input.toLocaleString("en-US")} in · ${summary.output.toLocaleString("en-US")} out)`
-		: undefined;
-	const title = [seconds, exact, cost].filter(part => part !== undefined).join(" · ");
-	return { text: `${text.join(" · ")} this turn`, title: `This turn: ${title}` };
 }
 
 /** Unknown historical durations stay omitted. */
@@ -789,37 +757,20 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				return label && <RequestNote label={label} />;
 			}}
 			{() => rewound() && <badge key="rewound" text="↺ rewound" tone="muted" role="omp.assistant.rewound-tag" />}
-			{() => {
-				const summary = usage();
-				if (!summary) return undefined;
-				const copy = answered() && actions();
-				const line = formatTurnUsage(summary, read(model.usageItems));
-				if (!line && !copy) return undefined;
-				const message = reply()?.raw;
-				const facts = line && message && requestFacts(message);
-				return (
-					<row
-						key="turn-usage"
-						role="omp.turn.usage"
-						gap="xs"
-						align="center"
-						title={facts ? `${line.title} · ${facts}` : line?.title}
-					>
-						{copy && [
-							<icon
-								key="copy"
-								name="copy"
-								role="omp.turn.copy"
-								title="Copy answer"
-								aria="Copy answer"
-								actions={{ click: "copy-answer" }}
-							/>,
-							line && <text key="dot" text="·" />,
-						]}
-						{line && <text key="text" text={line.text} />}
-					</row>
-				);
-			}}
+			{() =>
+				usage() &&
+				answered() &&
+				actions() && (
+					<icon
+						key="copy-answer"
+						name="copy"
+						role="omp.turn.copy"
+						title="Copy answer"
+						aria="Copy answer"
+						actions={{ click: "copy-answer" }}
+					/>
+				)
+			}
 		</col>
 	);
 }

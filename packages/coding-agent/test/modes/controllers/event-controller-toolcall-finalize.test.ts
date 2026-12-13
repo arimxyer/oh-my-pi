@@ -10,7 +10,7 @@ import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/eve
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
-import { createInteractiveModeContext } from "../../helpers/interactive-mode-context";
+import { createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
 import { blockText } from "../../helpers/transcript-text";
 import { assistantMessage, messageUpdate, useControllerEnv } from "../../helpers/ucodingagen14";
 
@@ -63,6 +63,38 @@ describe("EventController finalizes assistant block when tool-call args stream",
 		expect(row).not.toBe(ctx.transcriptBlocks.get(message));
 		expect(blockText(row)).toContain("03:04");
 	});
+
+	it.each(["stop", "error", "aborted"] as const)(
+		"shows completed-turn facts for an unbilled empty %s completion",
+		async stopReason => {
+			cfgDisplayUsageItems.set(settings, [...USAGE_ITEMS]);
+			const message = assistantMessage([], {
+				stopReason,
+				usage: { ...assistantMessage().usage, input: 0, output: 0, totalTokens: 0 },
+				timestamp: 2_000,
+				completedAt: 3_000,
+			});
+			const { controller, ctx } = createFixture(message);
+			try {
+				await controller.handleEvent({
+					type: "message_start",
+					message: { role: "user", content: "go", timestamp: 1_000 },
+				});
+				await controller.handleEvent({ type: "message_start", message });
+				await controller.handleEvent({ type: "message_end", message });
+				for (const mode of ["grouped", "detailed", "concise", "hidden"] as const) {
+					ctx.toolActivity = mode;
+					const rows = renderTranscript(ctx);
+					expect(rows.filter(row => row.includes("turn 2.0s"))).toHaveLength(1);
+					expect(rows.join("\n")).not.toContain("request");
+					expect(rows.join("\n")).not.toContain("$");
+				}
+			} finally {
+				controller.dispose();
+				ctx.shell.transcript.clear();
+			}
+		},
+	);
 
 	// A dropped message_end used to leave a post-tool segment unfinalized forever, blocking history retirement.
 	it("finalizes a post-tool segment whose message_end never fired at the next message_start", async () => {
