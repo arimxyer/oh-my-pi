@@ -162,7 +162,7 @@ describe("IRC tool activity visibility", () => {
 		const steer: UserMessage = {
 			role: "user",
 			content: '[Wait interrupted by message]\n<irc from="parent" agent="Main">\nPlease check the build\n</irc>',
-			parentIrc: { from: "Main", body },
+			parentIrc: { from: "Main", body, displayIntent: "Checking the build: private implementation detail" },
 			attribution: "agent",
 			steering: true,
 			timestamp: Date.now(),
@@ -173,6 +173,8 @@ describe("IRC tool activity visibility", () => {
 		const tree = JSON.stringify(describeTree(block.node, corpusEnvironment("dark"), 120));
 		expect(tree).toContain('"role":"omp.irc.incoming"');
 		expect(tree).toContain("Main");
+		expect(tree).toContain("Checking the build");
+		expect(tree).not.toContain("private implementation detail");
 		expect(tree).toContain(body);
 		expect(renderTranscript(ctx).join("\n")).toContain(body);
 	});
@@ -582,6 +584,7 @@ describe("IRC tool activity visibility", () => {
 				arguments: {
 					path: "agent://Reviewer",
 					content: "REPLAY_FIRST\nsecond\nthird\nREPLAY_LAST",
+					i: "Reviewing replayed findings: private implementation detail",
 				},
 			},
 		];
@@ -605,6 +608,8 @@ describe("IRC tool activity visibility", () => {
 		expect(text).toContain("1 tool call");
 		expect(text).toContain("queued");
 		expect(text).not.toContain("delivered");
+		expect(text).toContain("Reviewing replayed findings");
+		expect(text).not.toContain("private implementation detail");
 		expect(text).not.toContain("REPLAY_FIRST");
 		contextDisplay(ctx).ircPreview.set(true);
 		text = renderTranscript(ctx).join("\n");
@@ -626,17 +631,30 @@ describe("IRC tool activity visibility", () => {
 					? {
 							role: "user" as const,
 							content: body,
-							parentIrc: { from: "Main", body },
+							parentIrc: {
+								from: "Main",
+								body,
+								displayIntent: "Reviewing replayed findings: private implementation detail",
+							},
 							timestamp: 200,
 						}
 					: {
 							...messages.find(message => message.customType === `irc:${kind}`)!,
-							details: { from: "ReplayScout", to: "Reviewer", pool: "Review", message: body, body },
+							details: {
+								from: "ReplayScout",
+								to: "Reviewer",
+								pool: "Review",
+								message: body,
+								body,
+								displayIntent: "Reviewing replayed findings: private implementation detail",
+							},
 						};
 			helpers.renderSessionContext({ messages: [message] } as SessionContext);
 			const block = ctx.shell.transcript.blocks()[0]!;
 			const screen = () => renderTranscript(ctx).join("\n");
 			expect(screen()).not.toContain("REPLAY_FIRST");
+			expect(screen()).toContain("Reviewing replayed findings");
+			expect(screen()).not.toContain("private implementation detail");
 			expect(ctx.toggleNewestToolCard()).toBe(true);
 			expect(screen()).not.toContain("REPLAY_FIRST");
 			contextDisplay(ctx).ircPreview.set(true);
@@ -659,12 +677,15 @@ describe("IRC tool activity visibility", () => {
 				.main.flatMap(nodes)
 				.find(node => node.p.role === `omp.irc.${kind === "parent" ? "incoming" : kind}`)!;
 			expect(card.p.collapsed).toBe(true);
+			expect(JSON.stringify(card.p)).toContain("Reviewing replayed findings");
 			expect(JSON.stringify(native.tree(card.id))).not.toContain("REPLAY_FIRST");
 			contextDisplay(ctx).ircPreview.set(true);
 			expect(JSON.stringify(native.tree(card.id))).toContain("REPLAY_LAST");
 			contextDisplay(ctx).ircPreview.set(false);
 			native.send({ ev: "toggle", sf: native.sf, id: card.id, collapsed: false });
 			expect(JSON.stringify(native.tree(card.id))).toContain("REPLAY_LAST");
+			const expandedTree = JSON.stringify(native.tree(card.id));
+			expect(expandedTree.split("Reviewing replayed findings")).toHaveLength(2);
 		},
 	);
 });

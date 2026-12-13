@@ -118,6 +118,8 @@ export interface ParentIrc {
 	from: string;
 	/** Message body as the parent wrote it. */
 	body: string;
+	/** Sender tool-call intent for transcript display only. */
+	displayIntent?: string;
 }
 
 export interface UserMessage {

@@ -295,6 +295,7 @@ export class IrcBridge {
 				to: msg.to,
 				...(msg.fromLabel ? { fromLabel: msg.fromLabel } : {}),
 				message: msg.body,
+				...(msg.displayIntent ? { displayIntent: msg.displayIntent } : {}),
 				...(msg.replyTo ? { replyTo: msg.replyTo } : {}),
 				...(msg.wakeRelay ? { wakeRelay: true } : {}),
 				...(msg.broadcast ? { broadcast: true } : {}),
@@ -311,7 +312,11 @@ export class IrcBridge {
 				const steer: AgentMessage = {
 					role: "user",
 					content: prompt.render(parentIrcSteerTemplate, { from: msg.from, message: envelopeBody }),
-					parentIrc: { from: msg.from, body: msg.body },
+					parentIrc: {
+						from: msg.from,
+						body: msg.body,
+						...(msg.displayIntent ? { displayIntent: msg.displayIntent } : {}),
+					},
 					attribution: "agent",
 					timestamp: msg.ts,
 					steering: true,

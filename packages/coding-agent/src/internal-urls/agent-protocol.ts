@@ -463,7 +463,13 @@ export class AgentProtocolHandler implements ProtocolHandler {
 				? undefined
 				: session.asyncJobManager?.getJob(to);
 		if (startingJob?.agentId === to && startingJob.status === "running") {
-			IrcBus.global().park({ from: senderId, to, body: content, ...(progress ? { progress: true } : {}) });
+			IrcBus.global().park({
+				from: senderId,
+				to,
+				body: content,
+				...(context?.displayIntent ? { displayIntent: context.displayIntent } : {}),
+				...(progress ? { progress: true } : {}),
+			});
 			return {
 				content: [{ type: "text", text: `Queued for ${to} (not started yet; delivered when it starts).` }],
 				details: { message: { op: "send", from: senderId, to } },
@@ -471,7 +477,7 @@ export class AgentProtocolHandler implements ProtocolHandler {
 		}
 		const result = await executeSend(
 			{ registry, senderId, sessionFileHint: session.getSessionFile?.() },
-			{ to, message: content, progress, remote },
+			{ to, message: content, progress, remote, displayIntent: context?.displayIntent },
 		);
 		const toLabel = remote ? agentMesh()?.label(pid.address) : undefined;
 		const message = result.details;

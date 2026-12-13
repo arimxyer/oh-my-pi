@@ -140,7 +140,7 @@ describe("IRC", () => {
 
 			await send("Main", "0-A", "outbound from main");
 			await send("0-A", "Main", "inbound to main");
-			await send("0-A", "0-B", "sibling note");
+			await bus.send({ from: "0-A", to: "0-B", body: "sibling note", displayIntent: "Reviewing sibling work" });
 
 			expect(main.relayed).toHaveLength(1);
 			expect(main.relayed[0]?.details).toEqual({
@@ -148,7 +148,9 @@ describe("IRC", () => {
 				from: "0-A",
 				to: "0-B",
 				body: "sibling note",
+				displayIntent: "Reviewing sibling work",
 			});
+			expect(main.relayed[0]?.content).toBe("[IRC `0-A` → `0-B`]\n\nsibling note");
 		});
 
 		it("send to an unknown agent or a killed one without a transcript fails", async () => {

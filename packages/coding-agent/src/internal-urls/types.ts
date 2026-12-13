@@ -402,6 +402,8 @@ export interface WriteContext {
 	 * `proc://` stdin/stop/mode) require it and throw when it is absent.
 	 */
 	session?: ToolSession;
+	/** Sender tool-call intent for display only, never message content. */
+	displayIntent?: string;
 	/** The tool call dispatching this write (`write`, or a bash command redirecting into the URL). */
 	toolCall?: {
 		id: string;

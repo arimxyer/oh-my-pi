@@ -135,7 +135,13 @@ export class AgentMesh {
 	}
 
 	/** Deliver `body` from local agent `from` to a remote agent; resolves with the recipient's receipt. */
-	send(to: PeerAddress, from: string, body: string, progress?: boolean): Promise<IrcDeliveryReceipt> {
+	send(
+		to: PeerAddress,
+		from: string,
+		body: string,
+		progress?: boolean,
+		displayIntent?: string,
+	): Promise<IrcDeliveryReceipt> {
 		const address = formatPeerAddress(to);
 		const tunnel = this.#tunnel;
 		if (!tunnel)
@@ -166,6 +172,7 @@ export class AgentMesh {
 			to: to.id ?? MAIN_AGENT_ID,
 			from,
 			body,
+			...(displayIntent ? { displayIntent } : {}),
 			...(progress ? { progress } : {}),
 		});
 		return promise;
@@ -351,6 +358,7 @@ export class AgentMesh {
 					...(fromLabel ? { fromLabel } : {}),
 					to: message.to,
 					body: message.body,
+					...(message.displayIntent ? { displayIntent: message.displayIntent } : {}),
 					localOnly: true,
 					...(message.progress ? { progress: true } : {}),
 				});

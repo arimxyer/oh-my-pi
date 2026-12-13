@@ -28,7 +28,7 @@ import { stripGeneratedOutputNotice } from "../../tools/output-meta-format";
 import { AgentThreadNodes } from "../fleet/thread";
 import type { FleetView } from "../fleet/types";
 import { contextStats, ErrorText, NoteText, thinkingToken } from "./agent-common";
-import type { ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
+import type { ToolActivity, ToolPresenter, ToolResult, ToolView, ToolViewState } from "./contract";
 import { registerToolPresenter } from "./registry";
 import {
 	contextSource,
@@ -41,6 +41,7 @@ import {
 	resultOutcome,
 	resultText,
 	runTally,
+	taskAgentCount,
 	taskSummary,
 } from "./task/model";
 import { toolCallDetail } from "./task/rows";
@@ -295,6 +296,11 @@ function agentCount(count: number): string {
 	return `${count} ${pluralize("agent", count)}`;
 }
 
+function taskActivity(args: Partial<TaskParams> | undefined, details?: TaskToolDetails): ToolActivity {
+	const count = taskAgentCount(args, details);
+	return { label: "Task", detail: count === undefined ? undefined : agentCount(count) };
+}
+
 function termFacts(
 	state: ToolViewState,
 	args: Partial<TaskParams> | undefined,
@@ -332,6 +338,7 @@ function callView(args: Partial<TaskParams> | undefined, state: ToolViewState): 
 	});
 	return {
 		head: { title: "Task", target, targetKind: target ? "text" : undefined },
+		activity: taskActivity(args),
 		body: [<ContextLine args={args} />, ...agents],
 		term: termFacts(state, args, {}),
 	};
@@ -345,6 +352,7 @@ function resultView(
 	const details = result.details;
 	const text = resultText(result);
 	const label = flatAgentLabel(args);
+	const activity = taskActivity(args, isTaskToolDetails(details) ? details : undefined);
 	const term = termFacts(state, args, {
 		phase: "result",
 		details,
@@ -360,6 +368,7 @@ function resultView(
 		if (result.isError) {
 			return {
 				head: { title: "Task", target: label, targetKind: "text" },
+				activity,
 				tone: "error",
 				body: [<ContextLine args={args} />, <ErrorText message={fallback || "Task failed"} />],
 				term,
@@ -367,6 +376,7 @@ function resultView(
 		}
 		return {
 			head: { title: "Task", target: label, targetKind: label ? "text" : undefined },
+			activity,
 			body: [<ContextLine args={args} />, fallback ? <NoteText message={fallback} token="dim" /> : undefined],
 			term,
 		};
@@ -391,7 +401,7 @@ function resultView(
 		summary.push(formatDuration(details.totalDurationMs));
 	}
 	const trailer = noticeLines(text).join("\n");
-	const target = agents.length > 0 ? agentCount(agents.length) : label;
+	const target = activity.detail ?? label;
 	return {
 		head: {
 			title: "Task",
@@ -400,6 +410,7 @@ function resultView(
 			meta: summary.length > 0 ? [summary.join(" · ")] : undefined,
 			badges: !describe.frozen && describe.background ? [{ text: "background" }] : undefined,
 		},
+		activity,
 		tone: tally.aborted + tally.failed > 0 ? "error" : undefined,
 		preview: "none",
 		body: [
@@ -416,6 +427,7 @@ function resultView(
 
 export const taskPresenter: ToolPresenter<Partial<TaskParams>, TaskToolDetails> = {
 	merge: true,
+	activity: args => taskActivity(args),
 	call: (args, state) => callView(args, state),
 	result: (result, state, args) => resultView(result, state, args),
 };

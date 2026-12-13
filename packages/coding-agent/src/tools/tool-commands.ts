@@ -25,6 +25,7 @@ import {
 	type AgentToolResult,
 	type AgentToolUpdateCallback,
 	type ToolLoadMode,
+	extractIntent,
 	validateAgentToolArguments,
 } from "@oh-my-pi/pi-agent-core";
 import { toolWireSchema } from "@oh-my-pi/pi-ai";
@@ -37,6 +38,7 @@ import { renderToolHelp } from "../exec/tool-cli";
 import toolCommandCatalogPrompt from "../prompts/system/tool-command-catalog.md" with { type: "text" };
 import toolCommandDescriptionCutPrompt from "../prompts/system/tool-command-description-cut.md" with { type: "text" };
 import { resolveToolWireName } from "../utils/tool-wire-name";
+import { schemaDeclaresIntentField } from "../utils/tool-schema";
 import { resolveToolTier, type ToolTier } from "./approval";
 import type { Tool } from "./index";
 import { type MCPCommand, mcpCommands, mcpCommandTools, renderMCPCommandSummary } from "./mcp-commands";
@@ -505,7 +507,10 @@ export async function dispatchToolCommand(
 			);
 		}
 
-		const validated = validateToolCommandArgs(canonical, args, toolCallId);
+		const { intent: displayIntent, strippedArgs } = schemaDeclaresIntentField(toolWireSchema(canonical))
+			? { intent: undefined, strippedArgs: args }
+			: extractIntent(args);
+		const validated = validateToolCommandArgs(canonical, strippedArgs, toolCallId);
 		// Record the wrapped tool's approval tier so the prewalk coordinator can
 		// tell a read-only command (e.g. `lsp` navigation) from a real workspace
 		// mutation. Best-effort: a throwing approval leaves the tier absent
@@ -531,14 +536,16 @@ export async function dispatchToolCommand(
 					})
 			: undefined;
 		const executable = state.decorateExecution?.(canonical) ?? canonical;
-		const executionContext = context
-			? {
-					...context,
-					toolCommandTierResolved: (effectiveTier: ToolTier) => {
-						dispatch = { ...dispatch, tier: effectiveTier };
-					},
-				}
-			: undefined;
+		const executionContext =
+			context || displayIntent
+				? ({
+						...context,
+						displayIntent,
+						toolCommandTierResolved: (effectiveTier: ToolTier) => {
+							dispatch = { ...dispatch, tier: effectiveTier };
+						},
+					} as AgentToolContext)
+				: undefined;
 		const result = await executable.execute(toolCallId, validated, signal, innerOnUpdate, executionContext);
 		return { result, dispatch: { ...dispatch, exitCode: result.isError ? 1 : 0, inner: result.details } };
 	} catch (error) {

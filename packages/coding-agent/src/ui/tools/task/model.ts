@@ -14,6 +14,7 @@ import {
 	type SingleResult,
 	type SubmitReviewDetails,
 	type TaskParams,
+	type TaskToolDetails,
 	withoutAssignmentPreamble,
 	type YieldItem,
 } from "../../../task/task-details";
@@ -131,6 +132,23 @@ export function requestedSpawns(args: Partial<TaskParams> | undefined): Requeste
 		});
 	}
 	return spawns;
+}
+
+/** Known top-level spawns; snapshots repeat an agent's dispatch index as it settles. */
+export function taskAgentCount(args: Partial<TaskParams> | undefined, details?: TaskToolDetails): number | undefined {
+	let requested = Array.isArray(args?.tasks) ? args.tasks.length : 0;
+	if (
+		(typeof args?.name === "string" && args.name.trim()) ||
+		(typeof args?.agent === "string" && args.agent.trim()) ||
+		typeof args?.task === "string" ||
+		Array.isArray(args?.steps)
+	)
+		requested++;
+	if (!details) return requested || undefined;
+	const indices = new Set<number>();
+	for (const result of details.results) indices.add(result.index);
+	for (const progress of details.progress ?? []) indices.add(progress.index);
+	return Math.max(requested, indices.size) || undefined;
 }
 
 /** Settled agents by runtime (then dispatch order). */

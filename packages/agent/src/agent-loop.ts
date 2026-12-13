@@ -4063,6 +4063,7 @@ async function executeToolCalls(
 					index,
 					total: toolCalls.length,
 					toolCalls: toolCallInfos,
+					displayIntent: toolCall.intent,
 					earlierSettled: matches => earlierSettled(index, matches),
 					steeringSignal: steeringSoftController.signal,
 					detachSignal: config.detachSignal,
