@@ -340,6 +340,59 @@ function projectLayerForMerge(project: RawSettings): RawSettings {
 	return filteredRoles ? { ...project, modelRoles: filteredRoles } : project;
 }
 
+/**
+ * Resolve the retired usage flags in layer order. Keep them in raw layers so an unrelated
+ * save cannot freeze inherited choices; only the effective view exposes the new item list.
+ */
+function resolveLegacyUsage(raw: RawSettings, layers: readonly RawSettings[]): RawSettings {
+	let items: unknown;
+	let showTokenUsage: boolean | undefined;
+	let showTurnTime = false;
+	let legacy = false;
+	for (const layer of layers) {
+		const display = isRecord(layer.display) ? layer.display : undefined;
+		if (!display) continue;
+		const usage = isRecord(display.usage) ? display.usage : undefined;
+		if (usage?.items !== undefined) {
+			items = usage.items;
+			legacy = false;
+			showTurnTime = Array.isArray(items) && items.includes("request.delta");
+			continue;
+		}
+		if (typeof display.showTurnTime === "boolean") showTurnTime = display.showTurnTime;
+		if (typeof display.showTokenUsage === "boolean") {
+			showTokenUsage = display.showTokenUsage;
+			legacy = true;
+		}
+		if (legacy) {
+			const selected = ["turn.time", "turn.tokens", "turn.cost"];
+			if (showTokenUsage) {
+				selected.push(
+					"request.stamp",
+					"request.input",
+					"request.output",
+					"request.cache",
+					"request.ttft",
+					"request.rate",
+				);
+				if (showTurnTime) selected.push("request.delta");
+			}
+			items = selected;
+		} else if (typeof display.showTurnTime === "boolean" && Array.isArray(items)) {
+			// A higher old time flag adjusts only Δ in a lower new list; it never enables request rows.
+			const selected = items.filter(item => item !== "request.delta");
+			if (showTurnTime && selected.some(item => typeof item === "string" && item.startsWith("request.")))
+				selected.push("request.delta");
+			items = selected;
+		}
+	}
+	const display = isRecord(raw.display) ? raw.display : undefined;
+	if (!display) return raw;
+	const { showTokenUsage: _tokens, showTurnTime: _time, ...rest } = display;
+	const usage = isRecord(rest.usage) ? rest.usage : undefined;
+	return { ...raw, display: items === undefined ? rest : { ...rest, usage: { ...usage, items } } };
+}
+
 /** One instance's own layers, lowest precedence first. */
 interface OwnLayers {
 	global: RawSettings;
@@ -981,13 +1034,14 @@ export class Settings {
 			if (value !== undefined) setByPath(raw, key.split("."), value);
 		}
 		const layer = this.#migrateRawSettings(raw);
-		assertKnownSettingPaths(layer);
+		const validated = resolveLegacyUsage(layer, [layer]);
+		assertKnownSettingPaths(validated);
 		for (const setting of allSettings()) {
-			const value = getByPath(layer, setting.segments);
+			const value = getByPath(validated, setting.segments);
 			if (value === undefined || value === null) continue;
 			const normalized = setting.definition.normalize ? setting.definition.normalize(value) : value;
 			setting.assertWritable(normalized);
-			setByPath(layer, setting.segments, normalized);
+			if (getByPath(layer, setting.segments) !== undefined) setByPath(layer, setting.segments, normalized);
 		}
 		return layer;
 	}
@@ -1303,7 +1357,7 @@ export class Settings {
 	 * here, so `cfg://` session writes check it before removing record entries. `null` counts as unset.
 	 */
 	underlyingValue(setting: AnySetting): unknown {
-		const layers = this.#mergeOwnLayers({ ...this.#ownLayers(), overrides: {} });
+		const layers = { ...this.#ownLayers(), overrides: {} };
 		return configuredValue(this.#mergeOverParent(layers), setting, this.#cwd);
 	}
 
@@ -1330,6 +1384,22 @@ export class Settings {
 	getProvenance(setting: AnySetting): SettingProvenance {
 		if (!this.isConfigured(setting)) return "default";
 		const segments = setting.segments;
+		if (setting.id === "display.usage.items") {
+			for (const [source, layer] of [
+				["runtime", this.#overrides],
+				["overlay", this.#configOverlay],
+				["project", this.#project],
+				["global", this.#global],
+			] as const) {
+				const display = isRecord(layer.display) ? layer.display : undefined;
+				if (
+					getByPath(layer, segments) !== undefined ||
+					typeof display?.showTokenUsage === "boolean" ||
+					typeof display?.showTurnTime === "boolean"
+				)
+					return source;
+			}
+		}
 		if (getByPath(this.#overrides, segments) !== undefined) return "runtime";
 		if (getByPath(this.#configOverlay, segments) !== undefined) return "overlay";
 		if (getByPath(projectLayerForMerge(this.#project), segments) !== undefined) return "project";
@@ -1546,7 +1616,7 @@ export class Settings {
 	 */
 	#settlePins(layers: OwnLayers): AnySetting[] {
 		if (this.#softPins.size === 0) return [];
-		const persisted = this.#mergeOverParent(this.#mergeOwnLayers({ ...layers, overrides: {} }));
+		const persisted = this.#mergeOverParent({ ...layers, overrides: {} });
 		const settled = [...this.#softPins].filter(setting => {
 			const value = getByPath(persisted, setting.segments);
 			return value !== undefined && value !== null;
@@ -1955,7 +2025,7 @@ export class Settings {
 				}
 			}
 			const settled = this.#settlePins(layers);
-			if (!keepLastGood) this.#validateAll(this.#mergeOverParent(this.#mergeOwnLayers(layers)), this.#cwd);
+			if (!keepLastGood) this.#validateAll(this.#mergeOverParent(layers), this.#cwd);
 
 			const previous = this.#snapshot();
 			for (const refresh of adopted) refresh.commit();
@@ -2004,7 +2074,7 @@ export class Settings {
 		const committed = { ...layers };
 		this.#settlePins(committed);
 		try {
-			this.#validateAll(this.#mergeOverParent(this.#mergeOwnLayers(committed)), this.#cwd);
+			this.#validateAll(this.#mergeOverParent(committed), this.#cwd);
 			return true;
 		} catch (error) {
 			logger.warn("Settings: keeping last good config; on-disk change is invalid", {
@@ -2056,7 +2126,7 @@ export class Settings {
 			const project = read ? this.#resolveProjectRead(read, layers) : undefined;
 			const candidate: OwnLayers = { ...layers, project: project?.settings ?? this.#project };
 			const settledPins = this.#settlePins(candidate);
-			this.#validateAll(this.#mergeOverParent(this.#mergeOwnLayers(candidate)), normalized);
+			this.#validateAll(this.#mergeOverParent(candidate), normalized);
 
 			const previous = this.#snapshot();
 			this.#cwd = normalized;
@@ -2580,8 +2650,8 @@ export class Settings {
 		const view = new Settings({ inMemory: true, cwd: this.#cwd, agentDir: this.#agentDir }, { projection: true });
 		view.#storage = this.#storage;
 		view.#global = this.#mergeOverParent(
-			this.#mergeOwnLayers({ ...this.#ownLayers(), overrides }, { preset }),
-			preset !== undefined,
+			{ ...this.#ownLayers(), overrides },
+			{ preset },
 		);
 		view.#rebuildMerged();
 		return view;
@@ -3264,7 +3334,7 @@ export class Settings {
 
 	/** Provider ids `disabledProviders` resolves to for `cwd` when `layers` are merged (over the overlay parent). */
 	#disabledProviderIds(layers: OwnLayers, cwd: string): ReadonlySet<string> {
-		const value = configuredValue(this.#mergeOverParent(this.#mergeOwnLayers(layers)), cfgDisabledProviders, cwd);
+		const value = configuredValue(this.#mergeOverParent(layers), cfgDisabledProviders, cwd);
 		return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : []);
 	}
 
@@ -3724,39 +3794,26 @@ export class Settings {
 			raw.tui = target;
 		}
 
-		// display.showTokenUsage / display.showTurnTime (booleans) -> display.usage.items. The
-		// turn footer always showed, so its items stay; `showTokenUsage` added the request row's
-		// metrics and `showTurnTime` its Δ. Nested values win over quoted-dotted ones; an explicit
-		// item list wins over both.
+		// Normalize legacy usage flags, but resolve them only after all layers merge. Converting
+		// each layer separately loses a project/overlay time flag that qualifies global request rows.
 		const usageDisplayObj = isRecord(raw.display) ? raw.display : undefined;
-		const legacyUsageFlag = (leaf: string): boolean | undefined => {
+		const usageObj = isRecord(usageDisplayObj?.usage) ? usageDisplayObj.usage : undefined;
+		const explicitItems = usageObj?.items !== undefined ? usageObj.items : raw["display.usage.items"];
+		for (const leaf of ["showTokenUsage", "showTurnTime"]) {
 			const nested = usageDisplayObj?.[leaf];
 			const flat = raw[`display.${leaf}`];
+			const flag = typeof nested === "boolean" ? nested : typeof flat === "boolean" ? flat : undefined;
 			if (usageDisplayObj) delete usageDisplayObj[leaf];
 			delete raw[`display.${leaf}`];
-			return typeof nested === "boolean" ? nested : typeof flat === "boolean" ? flat : undefined;
-		};
-		const legacyShowTokenUsage = legacyUsageFlag("showTokenUsage");
-		const legacyShowTurnTime = legacyUsageFlag("showTurnTime");
-		const usageObj = isRecord(usageDisplayObj?.usage) ? usageDisplayObj.usage : undefined;
-		// An explicit `false` writes the turn defaults so it still overrides a lower layer's `true`.
-		// Without request rows, Δ never showed: `showTurnTime` alone changes nothing.
-		const hasExplicitItems = usageObj?.items !== undefined || raw["display.usage.items"] !== undefined;
-		if (legacyShowTokenUsage !== undefined && !hasExplicitItems) {
-			const items = ["turn.time", "turn.tokens", "turn.cost"];
-			if (legacyShowTokenUsage) {
-				items.push(
-					"request.stamp",
-					"request.input",
-					"request.output",
-					"request.cache",
-					"request.ttft",
-					"request.rate",
-				);
-				if (legacyShowTurnTime) items.push("request.delta");
+			if (flag !== undefined && explicitItems === undefined) {
+				raw.display ??= {};
+				(raw.display as RawSettings)[leaf] = flag;
 			}
-			raw.display = { ...usageDisplayObj, usage: { ...usageObj, items } };
 		}
+		if (explicitItems !== undefined) {
+			raw.display = { ...(isRecord(raw.display) ? raw.display : {}), usage: { ...usageObj, items: explicitItems } };
+		}
+		delete raw["display.usage.items"];
 
 		// inlineToolDescriptors: boolean -> enum (auto | on | off). The old
 		// `true`/`false` mapped directly onto inline-on/inline-off, so preserve
@@ -4864,7 +4921,7 @@ export class Settings {
 	#remerge(): void {
 		this.#revision++;
 		if (this.#parent) this.#syncedParentRevision = this.#parent.revision;
-		this.#merged = this.#mergeOverParent(this.#mergeOwnLayers(this.#ownLayers()));
+		this.#merged = this.#mergeOverParent(this.#ownLayers());
 	}
 
 	#ownLayers(): OwnLayers {
@@ -4899,14 +4956,29 @@ export class Settings {
 		return this.#deepMerge(merged, layers.overrides);
 	}
 
-	/**
-	 * `own` merged over an overlay parent's current view (itself for a root instance). On a session
-	 * preset (`onPreset`: whether one is bound, by default) the parent's view leaves out every inherited
-	 * preset: this preset replaces the parent session's rather than merging over its roles.
-	 */
-	#mergeOverParent(own: RawSettings, onPreset = this.#sessionModelPreset !== undefined): RawSettings {
-		if (!this.#parent) return own;
-		return this.#deepMerge(onPreset ? this.#parent.#presetlessView(false) : this.#parent.#mergedView(), own);
+	/** Merge `layers` over the parent, replacing inherited session presets when this view binds one. */
+	#mergeOverParent(layers: OwnLayers, options: { preset?: SessionModelPreset } = {}): RawSettings {
+		const own = this.#mergeOwnLayers(layers, options);
+		const onPreset = ("preset" in options ? options.preset : this.#sessionModelPreset) !== undefined;
+		const merged = this.#parent
+			? this.#deepMerge(onPreset ? this.#parent.#presetlessView(false) : this.#parent.#mergedView(), own)
+			: own;
+		const display = isRecord(merged.display) ? merged.display : undefined;
+		if (!display || (!("showTokenUsage" in display) && !("showTurnTime" in display))) return merged;
+		const usageLayers: RawSettings[] = [];
+		const inherit = (settings: Settings): void => {
+			if (settings.#parent) inherit(settings.#parent);
+			const inherited = settings.#ownLayers();
+			usageLayers.push(
+				inherited.global,
+				projectLayerForMerge(inherited.project),
+				inherited.configOverlay,
+				inherited.overrides,
+			);
+		};
+		if (this.#parent) inherit(this.#parent);
+		usageLayers.push(layers.global, projectLayerForMerge(layers.project), layers.configOverlay, layers.overrides);
+		return resolveLegacyUsage(merged, usageLayers);
 	}
 
 	/** Merged layers up the parent chain with no session preset applied; `operator` builds the grant view's. */

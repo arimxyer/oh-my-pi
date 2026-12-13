@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import { isFsError, isRecord, logger } from "@oh-my-pi/pi-utils";
 import type { RichText } from "@oh-my-pi/pi-wire";
 import { type LocalProtocolOptions, resolveLocalUrlToPath } from "../internal-urls/local-protocol";
@@ -8,6 +8,7 @@ import { imageAttachmentSource, tagImageAttachmentSource } from "../utils/image-
 import {
 	IMAGE_ATTACHMENT_TYPE,
 	isUserCompanionNotice,
+	readMessageAudios,
 	readMessageRichText,
 	VIDEO_ATTACHMENT_TYPE,
 } from "./queued-messages";
@@ -25,6 +26,7 @@ export interface RewoundUserTurn {
 	text: string;
 	richText: RichText | undefined;
 	images: ImageContent[];
+	audios: AudioContent[];
 }
 
 /**
@@ -81,6 +83,7 @@ export function userTurnForRewind(session: SessionManager, entry: TranscriptEntr
 		text: userTurnDraft(entry) ?? "",
 		richText: request ? readMessageRichText(request) : undefined,
 		images,
+		audios: request?.role === "user" || request?.role === "custom" ? readMessageAudios(request.content) : [],
 	};
 }
 

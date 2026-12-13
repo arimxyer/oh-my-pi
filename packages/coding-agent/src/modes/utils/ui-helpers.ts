@@ -6,7 +6,7 @@ import { getStreamingPartialJson } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { providerActiveNotice } from "@oh-my-pi/pi-catalog/compat/auth";
 import { type Accessor, batch, jsx } from "@oh-my-pi/pi-tui";
 import { logger } from "@oh-my-pi/pi-utils";
-import type { RichText, RichTextPart } from "@oh-my-pi/pi-wire";
+import type { RichText } from "@oh-my-pi/pi-wire";
 import { legacyTextToRichText, richTextToLlmText, richTextToPlainCopy } from "../../atoms";
 import { settings } from "../../config/settings";
 import { logoIcon } from "../../config/provider-icons";
@@ -1616,7 +1616,7 @@ export class UiHelpers {
 		text: string,
 		mode: "steer" | "followUp",
 		images?: ImageContent[],
-		options?: { preserveDraft?: boolean; richText?: readonly RichTextPart[] },
+		options?: Parameters<InteractiveModeContext["queueCompactionMessage"]>[3],
 	): void {
 		const queuedImages = images?.length ? images : undefined;
 		const richText = options?.richText;
@@ -1624,13 +1624,18 @@ export class UiHelpers {
 			text: richText === undefined ? text : richTextToPlainCopy(richText),
 			mode,
 			images: queuedImages,
+			...(options?.imageLinks?.length ? { imageLinks: options.imageLinks } : {}),
+			...(options?.audios?.length ? { audios: options.audios } : {}),
+			...(options?.audioLinks?.length ? { audioLinks: options.audioLinks } : {}),
 			...(richText === undefined ? {} : { richText }),
 		});
 		this.ctx.composer.addToHistory(text, richText);
 		if (!options?.preserveDraft) this.ctx.composer.clearDraft({ recall: false });
 		this.ctx.updatePendingMessagesDisplay();
 		this.ctx.showStatus(
-			queuedImages ? "Queued message with image for after compaction" : "Queued message for after compaction",
+			queuedImages || options?.audios?.length
+				? "Queued message with attachment for after compaction"
+				: "Queued message for after compaction",
 		);
 	}
 
@@ -1651,7 +1656,16 @@ export class UiHelpers {
 		const text = message.richText ? richTextToLlmText(message.richText) : message.text;
 		const builtin = await executeBuiltinSlashCommand(text, {
 			ctx: this.ctx,
-			input: message.images || message.richText ? { images: message.images, richText: message.richText } : undefined,
+			input:
+				message.images || message.audios || message.richText
+					? {
+							images: message.images,
+							imageLinks: message.imageLinks,
+							audios: message.audios,
+							audioLinks: message.audioLinks,
+							richText: message.richText,
+						}
+					: undefined,
 			draftDetached: true,
 		});
 		if (builtin === true) {
@@ -1662,6 +1676,7 @@ export class UiHelpers {
 			const forwarded = await this.ctx.session.prompt(builtin, {
 				streamingBehavior: message.mode,
 				images: message.images,
+				audios: message.audios,
 				richText: text.endsWith(builtin)
 					? stripDraftPrefix(message.richText, text.length - builtin.length)
 					: undefined,
@@ -1675,6 +1690,7 @@ export class UiHelpers {
 				propagateErrors: true,
 				queueOnly: true,
 				images: message.images,
+				imageLinks: message.imageLinks,
 				richText: message.richText,
 				onPromptQueued: onQueued,
 			})
@@ -1683,11 +1699,15 @@ export class UiHelpers {
 		}
 		if (this.ctx.isKnownSlashCommand(text)) {
 			// No `streamingBehavior`: this prompt never queues (a busy session rejects it).
-			const forwarded = await this.ctx.session.prompt(text, { richText: message.richText, images: message.images });
+			const forwarded = await this.ctx.session.prompt(text, {
+				richText: message.richText,
+				images: message.images,
+				audios: message.audios,
+			});
 			this.#parkLoopOnLocalConsume(message.text, forwarded);
 			return;
 		}
-		const options = { onPromptQueued: onQueued, richText: message.richText };
+		const options = { onPromptQueued: onQueued, richText: message.richText, audios: message.audios };
 		await this.ctx.withLocalSubmission(
 			message.text,
 			() =>
@@ -1776,6 +1796,18 @@ export class UiHelpers {
 		};
 
 		try {
+			// Validate every route before admitting any part of the batch.
+			for (const message of queuedMessages) {
+				if (!message.audios?.length) continue;
+				if (isKnownSkillCommand(this.ctx, message.text, message.richText)) {
+					throw new Error("Audio attachments are not supported for skill commands. Queued input was kept.");
+				}
+				const parsed = parseSlashCommand(message.text);
+				const command = parsed && lookupBuiltinSlashCommand(parsed.name);
+				if (command && command.name !== "queue" && command.name !== "stash") {
+					throw new Error("Audio attachments are not supported for this command. Queued input was kept.");
+				}
+			}
 			if (options?.willRetry) {
 				for (const message of queuedMessages) {
 					await this.#deliverQueuedMessage(message, onDelivered);
@@ -1892,6 +1924,7 @@ export class UiHelpers {
 					.prompt(first.text, {
 						streamingBehavior: first.mode === "followUp" ? "followUp" : "steer",
 						images: first.images,
+						audios: first.audios,
 						richText: first.richText,
 						onPromptQueued: onFirstQueued,
 						onPromptAdmitted: onFirstAdmitted,

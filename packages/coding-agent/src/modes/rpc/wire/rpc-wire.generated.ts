@@ -771,7 +771,9 @@ export interface RestoredQueuedMessage {
 	text: string;
 	richText?: unknown;
 	images?: ImageContent[];
+	imageLinks?: (string | null)[];
 	audios?: AudioContent[];
+	audioLinks?: (string | null)[];
 }
 
 /** User-authored queued input withdrawn before the abort, oldest first. */

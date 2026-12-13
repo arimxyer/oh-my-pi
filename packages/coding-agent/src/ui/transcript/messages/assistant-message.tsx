@@ -55,7 +55,11 @@ import { formatDuration, formatNumber, logger } from "@oh-my-pi/pi-utils";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import type { RichTextTermChip, WireReferenceResolver } from "../../../atoms";
 import type { AssistantTextRenderer, AssistantThinkingRenderer } from "../../../extensibility/extensions/render-types";
-import { DEFAULT_USAGE_ITEMS, type TurnUsageSummary, type UsageItem } from "../../../modes/view-model/overlays/usage-row";
+import {
+	DEFAULT_USAGE_ITEMS,
+	type TurnUsageSummary,
+	type UsageItem,
+} from "../../../modes/view-model/overlays/usage-row";
 import type { SecretObfuscator } from "../../../secrets/obfuscator";
 import type { RequestTrace } from "../../../session/request-trace";
 import type { CacheInvalidation } from "../../../session/transcript/cache-invalidation-marker";
@@ -233,6 +237,7 @@ type Part =
 	| { kind: "thinkingStatus"; start: number; tokens: number }
 	| {
 			kind: "thinking";
+			index: number;
 			text: string;
 			marks?: readonly TspSpan[];
 			termChips?: readonly RichTextTermChip[];
@@ -274,17 +279,6 @@ type ErrorPart =
 	| { kind: "recovered"; attempt: number; body: string; note: string };
 
 type ThinkingPart = Extract<Part, { kind: "thinking" }>;
-
-/** Display-only: each provider item keeps its own timing, signature and extension context. */
-interface ThinkingRun {
-	first: number;
-	last: number;
-	text: string;
-	took?: number;
-	start?: number;
-	tokens: number;
-	extensions?: Extract<Part, { kind: "thinkingExtension" }>[];
-}
 
 function hasVisibleText(content: AssistantMessage["content"][number]): boolean {
 	return content.type === "text" && canonicalizeMessage(content.text) !== "";
@@ -460,50 +454,23 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				lastVisible = i;
 			}
 		}
-		const liveThought = live && tail !== undefined ? (hide ? tail : tailIndex) : -1;
 		const toggles = toggled();
 		const tokens = answer.usage.reasoningTokens ?? answer.usage.output;
 		const textRenderers = read(model.textRenderers) ?? [];
 		const thinkingRenderers = read(model.thinkingRenderers) ?? [];
 		const offset = model.contentOffset ?? 0;
-		const sections = new Map(thinkingSections(displayed.content, proseOnly).map(section => [section.start, section]));
+		const sections = new Map(
+			thinkingSections(displayed.content, proseOnly, { mergePlaceholders: native }).map(section => [
+				section.start,
+				section,
+			]),
+		);
 		let view: AssistantMessage | undefined;
 		let thinkingIndex = 0;
-		let run: ThinkingRun | undefined;
-		let hiddenStart: number | undefined;
-		const finishThinking = () => {
-			if (!run) return;
-			// Keep the first key (and any fold choice) as the provider opens more reasoning items.
-			const { first, last, text, took, start, tokens, extensions } = run;
-			run = undefined;
-			const streaming = live && last === tailIndex;
-			const thinkingLive = last === liveThought;
-			const shown = providerTextView(text, obfuscator, streaming, wireRefs);
-			out.set(`k${first}`, {
-				kind: "thinking",
-				text: shown?.text ?? text,
-				marks: shown?.marks,
-				termChips: shown?.termChips,
-				live: thinkingLive,
-				stream: streaming,
-				collapsed: toggles.get(first) ?? (!thinkingLive && !expand),
-				tokens,
-				start,
-				took: thinkingLive ? undefined : took,
-				spaceAfter: lastVisible > last,
-			});
-			if (extensions) {
-				for (const extension of extensions) out.set(`x${extension.contentIndex - offset}`, extension);
-			}
-		};
 		for (let i = 0; i < displayed.content.length; i++) {
 			const content = displayed.content[i]!;
 			const streaming = live && i === tailIndex;
 			if (content.type === "text" && !canonicalizeMessage(content.text)) continue;
-			if (content.type !== "thinking") {
-				finishThinking();
-				hiddenStart = undefined;
-			}
 			if (content.type === "text") {
 				const rendered =
 					textRenderers.length > 0
@@ -608,9 +575,16 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 				}
 			} else if (content.type === "thinking") {
 				const section = sections.get(i);
-				if (!section) continue;
+				if (!section) {
+					thinkingIndex++;
+					continue;
+				}
 				const thinkingLive =
-					live && section.durationMs === undefined && tail !== undefined && tail >= i && tail <= section.end;
+					live &&
+					(native || section.durationMs === undefined) &&
+					tail !== undefined &&
+					tail >= i &&
+					tail <= section.end;
 				const sectionStreaming = live && tailIndex >= i && tailIndex <= section.end;
 				const collapsed = toggles.get(i) ?? (hide || (!thinkingLive && !expand));
 				if (!folded && !hide) {
@@ -629,12 +603,13 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 						elapsedMs: section.elapsedMs,
 						startedAt: section.startedAt,
 						hidden: hide,
-						spaceAfter: visibleAfter(section.end),
+						spaceAfter: lastVisible > section.end,
 					});
 					if (!hide && !collapsed && thinkingRenderers.length > 0) {
 						for (let at = i; at <= section.end; at++) {
 							const block = displayed.content[at]!;
 							if (block.type !== "thinking") continue;
+							const currentThinkingIndex = thinkingIndex++;
 							const raw =
 								"rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
 							const text =
@@ -643,19 +618,22 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 							out.set(`x${at}`, {
 								kind: "thinkingExtension",
 								contentIndex: offset + at,
-								thinkingIndex: thinkingIndex - 1 + at - i,
+								thinkingIndex: currentThinkingIndex,
 								text: providerDisplayText(block.thinking, obfuscator, sectionStreaming),
 							});
 						}
 					}
 				}
-				thinkingIndex += section.end - i;
+				if (hide || folded || collapsed || thinkingRenderers.length === 0) {
+					for (let at = i; at <= section.end; at++) {
+						if (displayed.content[at]!.type === "thinking") thinkingIndex++;
+					}
+				}
 				i = section.end;
 			} else if (content.type === "image" && content.data && content.mimeType && showImages) {
 				out.set(`i${i}`, { kind: "image", image: content, tool: false });
 			}
 		}
-		finishThinking();
 		// What the turn's reads showed the agent: a gallery on a native host, the images inline on a terminal.
 		const toolMedia = read(model.toolResultMedia);
 		if (toolMedia?.size && showImages && flag(model.showToolResultImages, true)) {

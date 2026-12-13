@@ -156,6 +156,7 @@ import {
 	parseTypedRichText,
 	maskAtoms,
 	unmaskAtoms,
+	readMessageAudios,
 	richTextToLlmText,
 	richTextToPlainCopy,
 	SessionAtomRefs,
@@ -941,6 +942,8 @@ export interface NavigateTreeResult {
 	editorRichText?: RichText;
 	/** Image attachments indexed by image and video atoms in the draft. */
 	editorImages?: ImageContent[];
+	/** Audio attachments indexed by audio atoms in the draft. */
+	editorAudios?: AudioContent[];
 	cancelled: boolean;
 	aborted?: boolean;
 	summaryEntry?: BranchSummaryEntry;
@@ -18596,6 +18599,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	async branch(entryId: string): Promise<{
 		selectedText: string;
 		selectedImages: ImageContent[];
+		selectedAudios?: AudioContent[];
 		cancelled: boolean;
 	}> {
 		const queued = this.#enterSessionTransition(() => this.branch(entryId));
@@ -18620,7 +18624,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				this.sessionManager,
 			);
 		}
-		return { selectedText: draft.text, selectedImages: draft.images, cancelled: !completed };
+		return {
+			selectedText: draft.text,
+			selectedImages: draft.images,
+			...(draft.audios.length > 0 ? { selectedAudios: draft.audios } : {}),
+			cancelled: !completed,
+		};
 	}
 
 	/**
@@ -19158,6 +19167,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		let editorText: string | undefined;
 		let editorRichText: RichText | undefined;
 		let editorImages: ImageContent[] | undefined;
+		let editorAudios: AudioContent[] | undefined;
 		// Set when the second-pass `ask` re-answer branch below actually commits a
 		// new sibling answer — the trigger for resuming the agent afterwards so the
 		// model consumes it, mirroring a live `ask` completion (issue #6483).
@@ -19165,11 +19175,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 		if (draft) {
 			// User request (plain prompt, or a user-invoked skill/collab prompt): leaf = parent
-			// before its first prelude (null if root), draft goes back to the editor with its images.
+			// before its first prelude (null if root), draft goes back to the editor with its attachments.
 			newLeafId = draft.parentId;
 			editorText = draft.text;
 			editorRichText = draft.richText;
 			if (draft.images.length > 0) editorImages = draft.images;
+			if (draft.audios.length > 0) editorAudios = draft.audios;
 		} else if (
 			targetEntry.type === "message" &&
 			targetEntry.message.role === "toolResult" &&
@@ -19287,6 +19298,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				editorText,
 				editorRichText,
 				editorImages,
+				editorAudios,
 				cancelled: false,
 				summaryEntry,
 				sessionContext: rawContext,
@@ -19297,6 +19309,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			editorText,
 			editorRichText,
 			editorImages,
+			editorAudios,
 			cancelled: false,
 			summaryEntry,
 			sessionContext: stateContext,

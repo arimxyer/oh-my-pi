@@ -448,11 +448,13 @@ const SHELL_ICONS: Record<"bash" | "python" | "btw", string> = {
 	btw: "question",
 };
 
-/** A draft's structure and the image slots it refers to. */
+/** A draft's structure and the media slots it refers to. */
 interface DraftState {
 	readonly document: AtomDocument;
 	readonly images: readonly DraftImage[];
 	readonly links: readonly (string | undefined)[];
+	readonly audios: readonly AudioContent[];
+	readonly audioLinks: readonly (string | undefined)[];
 }
 
 interface HistoryEntry {
@@ -704,21 +706,25 @@ export class Composer {
 		this.setRichText(text);
 	}
 
-	/** Replace the draft. Supplying image slots starts a new draft rather than editing this one. */
+	/** Replace the draft. Supplying media slots starts a new draft rather than editing this one. */
 	setRichText(
 		rich: RichText,
 		images?: readonly (DraftImage | undefined)[],
 		links?: readonly (string | undefined)[],
+		audios?: readonly (AudioContent | undefined)[],
+		audioLinks?: readonly (string | undefined)[],
 	): void {
 		this.#promptReceipt = undefined;
 		this.#recalledState = false;
 		this.#vimBrowse = null;
 		this.#vimEdits.clear();
 		batch(() => {
-			if (images) this.#resetDraft();
-			const content = images ? this.#appendImageSlots(rich, images, links) : rich;
-			const document = AtomDocument.fromRichText(content, this.#symbols, this.pendingImages);
-			this.#commitEdit(document, document.text.length, images ? "history" : "edit");
+			const replacing = images !== undefined || audios !== undefined;
+			if (replacing) this.#resetDraft();
+			const withImages = images ? this.#appendImageSlots(rich, images, links) : rich;
+			const content = audios ? this.#appendAudioSlots(withImages, audios, audioLinks) : withImages;
+			const document = AtomDocument.fromRichText(content, this.#symbols, this.pendingImages, this.pendingAudios);
+			this.#commitEdit(document, document.text.length, replacing ? "history" : "edit");
 			if (images) this.relinkImages();
 		});
 	}
@@ -727,7 +733,16 @@ export class Composer {
 	richText(): readonly RichTextPart[] {
 		const rich = this.#document().toRichText();
 		const receipt = this.#promptReceipt;
-		if (!receipt?.matchesDraft || receipt.matchesDraft(rich, this.pendingImages, this.pendingImageLinks)) {
+		if (
+			!receipt?.matchesDraft ||
+			receipt.matchesDraft(
+				rich,
+				this.pendingImages,
+				this.pendingImageLinks,
+				this.pendingAudios,
+				this.pendingAudioLinks,
+			)
+		) {
 			setPromptReceipt(rich, receipt);
 		}
 		return rich;
@@ -799,9 +814,18 @@ export class Composer {
 	}
 
 	#snapshotNestedMedia(document: AtomDocument): VimSnapshot["media"] {
-		// Vision chips own their bytes. Media nested inside a paste owns only a slot reference.
-		if (!this.pendingImages.length || !document.atoms.some(atom => atom.data.type === "paste")) return undefined;
-		return { images: this.pendingImages.slice(), links: this.pendingImageLinks.slice() };
+		// Media chips own their bytes. Media nested inside a paste owns only a slot reference.
+		if (
+			(!this.pendingImages.length && !this.pendingAudios.length) ||
+			!document.atoms.some(atom => atom.data.type === "paste")
+		)
+			return undefined;
+		return {
+			images: this.pendingImages.slice(),
+			links: this.pendingImageLinks.slice(),
+			audios: this.pendingAudios.slice(),
+			audioLinks: this.pendingAudioLinks.slice(),
+		};
 	}
 
 	#stepHistory(direction: "undo" | "redo"): void {
@@ -822,6 +846,8 @@ export class Composer {
 		if (snapshot.media) {
 			this.pendingImages.splice(0, this.pendingImages.length, ...snapshot.media.images);
 			this.pendingImageLinks.splice(0, this.pendingImageLinks.length, ...snapshot.media.links);
+			this.pendingAudios.splice(0, this.pendingAudios.length, ...snapshot.media.audios);
+			this.pendingAudioLinks.splice(0, this.pendingAudioLinks.length, ...snapshot.media.audioLinks);
 		}
 		if (!document.atoms.length) return { document, cursor };
 		for (let i = document.atoms.length - 1; i >= 0; i--) {
@@ -840,10 +866,18 @@ export class Composer {
 			atom => ({
 				data: { ...atom.data, ...(atom.image as LoadingDraftImage)[kAttachmentResult] },
 				image: atom.image,
+				audio: atom.audio,
 			}),
 			this.#symbols,
 		);
-		for (const { data, image } of sized.document.atoms) {
+		for (const { data, image, audio } of sized.document.atoms) {
+			if (audio && isAudioAtom(data)) {
+				const at = data.n - 1;
+				if (this.pendingAudios[at] !== audio) {
+					this.pendingAudios[at] = audio;
+					this.pendingAudioLinks[at] = data.link;
+				} else if (data.link) this.pendingAudioLinks[at] ??= data.link;
+			}
 			if (!image || !isVisionAtom(data)) continue;
 			const at = data.n - 1;
 			if (this.pendingImages[at] !== image) {
@@ -940,7 +974,7 @@ export class Composer {
 		let next = 0;
 		const updated = document.updateAtom(
 			() => true,
-			atom => ({ data: atoms[next++]!, image: atom.image }),
+			atom => ({ data: atoms[next++]!, image: atom.image, audio: atom.audio }),
 			this.#symbols,
 		);
 		return { document: updated.document, cursor: updated.offset(cursor) };
@@ -1024,7 +1058,7 @@ export class Composer {
 				if (part.type !== "audio") return [part];
 				const n = slots[part.n - 1];
 				if (!n) return [];
-				const link = links?.[part.n - 1] ?? part.link;
+				const link = links?.[part.n - 1] ?? part.link ?? audios[part.n - 1]?.sourcePath;
 				if (link) this.pendingAudioLinks[n - 1] = link;
 				return n === part.n && link === part.link ? [part] : [{ ...part, n, ...(link ? { link } : {}) }];
 			});
@@ -1340,7 +1374,7 @@ export class Composer {
 	}
 
 	/** Read a legacy text-only draft from a dialog or older session. */
-	setDraft(text: string, images: readonly DraftImage[] = []): void {
+	setDraft(text: string, images: readonly DraftImage[] = [], audios: readonly AudioContent[] = []): void {
 		this.setRichText(
 			legacyTextToRichText(text, {
 				imageCount: images.length,
@@ -1348,6 +1382,8 @@ export class Composer {
 				skillPath: this.#typedRichText?.resolveSkill,
 			}),
 			images,
+			undefined,
+			audios,
 		);
 		this.#atomizeTyped(true);
 	}
@@ -1895,7 +1931,11 @@ export class Composer {
 			const safe = richTextToPlainCopy(richText).trim();
 			if (safe) this.#persistHistory?.(safe);
 			const document = AtomDocument.fromRichText(richText, this.#symbols);
-			if (document.text.trim()) this.#remember({ text: document.text, state: { document, images: [], links: [] } });
+			if (document.text.trim())
+				this.#remember({
+					text: document.text,
+					state: { document, images: [], links: [], audios: [], audioLinks: [] },
+				});
 			return;
 		}
 		if (!trimmed) return;
@@ -1914,6 +1954,8 @@ export class Composer {
 			document: this.#document.peek(),
 			images: this.pendingImages.slice(),
 			links: this.pendingImageLinks.slice(),
+			audios: this.pendingAudios.slice(),
+			audioLinks: this.pendingAudioLinks.slice(),
 		};
 	}
 
@@ -2027,6 +2069,8 @@ export class Composer {
 		this.#promptReceipt = undefined;
 		this.pendingImages.splice(0, this.pendingImages.length, ...state.images);
 		this.pendingImageLinks.splice(0, this.pendingImageLinks.length, ...state.links);
+		this.pendingAudios.splice(0, this.pendingAudios.length, ...state.audios);
+		this.pendingAudioLinks.splice(0, this.pendingAudioLinks.length, ...state.audioLinks);
 		const current = this.#restoreSnapshot({ document: state.document, cursor, text: state.document.text });
 		this.#commitEdit(current.document, current.cursor, "history");
 		this.relinkImages();

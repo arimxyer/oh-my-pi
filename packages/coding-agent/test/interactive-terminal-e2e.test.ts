@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import type { AssistantMessage, ToolResultMessage } from "@oh-my-pi/pi-ai";
+import { USAGE_ITEMS } from "../src/modes/view-model/overlays/usage-row";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { interactiveFixture } from "./helpers/ucodingagen25";
 
@@ -282,7 +283,11 @@ describe("libkitty end-to-end", () => {
 				id,
 			);
 			pending.seal();
-			mode.presentUsage({ usage: { input: 1000, output, cacheRead: 0, cacheWrite: 0 }, durationMs: 1000 });
+			mode.presentUsage({
+				usage: { input: 1000, output, cacheRead: 0, cacheWrite: 0 },
+				durationMs: 1000,
+				items: new Set(USAGE_ITEMS),
+			});
 		};
 		append("one", 20);
 		await term.waitFor(() => term.scrollback().some(row => row.includes("BODY_one")));

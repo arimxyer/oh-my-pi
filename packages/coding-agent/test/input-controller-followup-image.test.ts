@@ -107,4 +107,18 @@ describe("InputController.handleFollowUp image forwarding", () => {
 		expect(t.editor.pendingImages).toEqual([image]);
 		expect(t.editor.pendingImageLinks).toEqual(["local://draft.png"]);
 	});
+
+	it.each([false, true])(
+		"forwards audio on Ctrl+Enter and restores its links on failure (reject=%p)",
+		async reject => {
+			const audio = { type: "audio", data: "c291bmQ=", mimeType: "audio/wav" } as const;
+			const t = createInputContext({ session: { isStreaming: true } });
+			t.editor.setRichText([{ type: "audio", n: 1 }], [], [], [audio], ["/tmp/voice.wav"]);
+			if (reject) t.session.prompt.mockRejectedValueOnce(new Error("audio rejected"));
+			await new InputController(t.ctx).handleFollowUp();
+			expect(t.session.prompt.mock.calls[0]?.[1]?.audios).toEqual([audio]);
+			expect(t.editor.pendingAudios).toEqual(reject ? [audio] : []);
+			expect(t.editor.pendingAudioLinks).toEqual(reject ? ["/tmp/voice.wav"] : []);
+		},
+	);
 });

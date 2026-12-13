@@ -5,7 +5,7 @@
  * reprogrammed; `ctx` / `session` overrides merge over the defaults.
  */
 import { vi } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import { legacyTextToRichText } from "@oh-my-pi/pi-coding-agent/atoms";
 import type { KeybindingsConfig } from "@oh-my-pi/pi-coding-agent/config/keybindings/config-file";
 import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings/keybindings";
@@ -74,6 +74,7 @@ export interface PromptOptionsLike {
 	richText?: readonly RichTextPart[];
 	streamingBehavior?: "steer" | "followUp";
 	images?: ImageContent[];
+	audios?: AudioContent[];
 }
 
 type SubmissionInput = {
@@ -81,6 +82,8 @@ type SubmissionInput = {
 	richText?: readonly RichTextPart[];
 	images?: ImageContent[];
 	imageLinks?: (string | undefined)[];
+	audios?: AudioContent[];
+	audioLinks?: (string | undefined)[];
 };
 
 function stubSession() {
@@ -102,7 +105,11 @@ function stubSession() {
 		promptTemplates: [] as unknown[],
 		prompt: vi.fn(async (_text: string, _options?: PromptOptionsLike): Promise<unknown> => undefined),
 		followUp: vi.fn(
-			async (_text: string, _images?: ImageContent[], _options?: Pick<PromptOptionsLike, "richText">) => {},
+			async (
+				_text: string,
+				_images?: ImageContent[],
+				_options?: Pick<PromptOptionsLike, "richText" | "audios">,
+			) => {},
 		),
 		steer: vi.fn(async (_text: string, _images?: ImageContent[]) => {}),
 		abort: vi.fn(async (_options?: unknown) => {}),

@@ -17,6 +17,15 @@ import { MemorySessionStorage, type WriteTextAtomicOptions } from "../src/sessio
 import { useTempAgentDir } from "./helpers/session-dirs-3";
 import { createInputContext, pngImage } from "./helpers/tcodingagen16";
 
+const audio = {
+	type: "audio",
+	data: "c291bmQ=",
+	mimeType: "audio/pcm",
+	format: { type: "pcm_s16le", sampleRate: 16000 },
+	durationSeconds: 1.25,
+	sourcePath: "/tmp/voice.pcm",
+} as const;
+
 const dirs = useTempAgentDir("omp-draft-stash-");
 
 function harness(manager = SessionManager.inMemory()) {
@@ -69,11 +78,12 @@ describe("unsent session draft stash", () => {
 			{ type: "paste", n: 1, wrapped: true, content: ["block ", secret] },
 			{ type: "image", n: 1, link: "/tmp/picture.png", dims: { w: 2, h: 1 } },
 			{ type: "video", n: 2, link: "/tmp/movie.mp4", dims: { w: 3, h: 2 } },
+			{ type: "audio", n: 1, link: "/tmp/voice.pcm" },
 			" https://example.com/reference",
 		] satisfies readonly RichTextPart[];
 		const images = [pngImage("cGljdHVyZQ=="), pngImage("dmlkZW8=")];
 		const links = ["/tmp/picture.png", "/tmp/movie.mp4"];
-		t.editor.setRichText(rich, images, links);
+		t.editor.setRichText(rich, images, links, [audio], ["/tmp/voice.pcm"]);
 		await t.stash.shortcut();
 		expect(t.editor.richText()).toEqual([]);
 		expect(t.addToHistory).not.toHaveBeenCalled();
@@ -96,6 +106,8 @@ describe("unsent session draft stash", () => {
 			expect(next.editor.richText()).toEqual(rich);
 			expect(next.editor.pendingImages).toEqual(images);
 			expect(next.editor.pendingImageLinks).toEqual(links);
+			expect(next.editor.pendingAudios).toEqual([audio]);
+			expect(next.editor.pendingAudioLinks).toEqual(["/tmp/voice.pcm"]);
 			expect(next.saved()[0]?.id).toBe(saved.id);
 			await next.stash.shortcut();
 			expect(next.editor.richText()).toEqual([]);
@@ -265,9 +277,17 @@ describe("unsent session draft stash", () => {
 				manager.appendMessage({ role: "user", content: "later prompt", timestamp: 2 });
 				await store.save(
 					savedDraftContent(
-						["rich ", { type: "paste", n: 1, content: "block" }, { type: "image", n: 1 }],
+						[
+							"rich ",
+							{ type: "paste", n: 1, content: "block" },
+							{ type: "image", n: 1 },
+							{ type: "audio", n: 1 },
+						],
 						[pngImage()],
 						["/tmp/synthetic.png"],
+						undefined,
+						[audio],
+						[undefined],
 					),
 				);
 				await store.remove(removed.id);
@@ -409,12 +429,21 @@ describe("unsent session draft stash", () => {
 			dispatched = t.stash.command(args, value);
 			return dispatched;
 		};
-		t.editor.setText("/stash save local only");
+		t.editor.setRichText(["/stash save local only ", { type: "audio", n: 1 }], [], [], [audio], ["/tmp/voice.pcm"]);
 		t.editor.submit();
 		await dispatched;
-		t.editor.setText("/stash save follow-up local only");
+		t.editor.setRichText(
+			["/stash save follow-up local only ", { type: "audio", n: 1 }],
+			[],
+			[],
+			[audio],
+			["/tmp/follow-up.pcm"],
+		);
 		await input.handleFollowUp();
 		expect(t.saved().map(savedDraftPreview)).toEqual(["follow-up local only", "local only"]);
+		expect(t.saved().map(draft => draft.audios)).toEqual([[audio], [audio]]);
+		expect(t.saved().map(draft => draft.audioLinks)).toEqual([["/tmp/follow-up.pcm"], ["/tmp/voice.pcm"]]);
+		expect(t.editor.pendingAudios).toEqual([]);
 		expect(t.editor.text()).toBe("");
 		expect(emitInput).not.toHaveBeenCalled();
 		expect(t.addToHistory).not.toHaveBeenCalled();
@@ -659,6 +688,83 @@ describe("unsent session draft stash", () => {
 		expect(t.editor.text()).toBe("next draft");
 	});
 
+	it("compacts independent audio slots and keeps restore-once copies after audio metadata changes", async () => {
+		for (const change of ["none", "data", "mimeType", "format", "durationSeconds", "sourcePath", "link"] as const) {
+			const t = harness();
+			t.editor.setRichText(
+				[
+					{
+						type: "paste",
+						n: 1,
+						content: [
+							{ type: "image", n: 2 },
+							{ type: "audio", n: 3 },
+						],
+					},
+				],
+				[pngImage("unused"), pngImage()],
+				[undefined, "/tmp/image.png"],
+				[audio, audio, audio],
+				[undefined, undefined, "/tmp/voice.pcm"],
+			);
+			await t.stash.shortcut();
+			const original = t.saved()[0]!;
+			expect(original.images).toEqual([pngImage()]);
+			expect(original.audios).toEqual([audio]);
+			expect(original.audioLinks).toEqual(["/tmp/voice.pcm"]);
+			await t.stash.restore(original.id, "once");
+			if (change === "data") t.editor.pendingAudios[0] = { ...audio, data: "bmV3" };
+			if (change === "mimeType") t.editor.pendingAudios[0] = { ...audio, mimeType: "audio/wav" };
+			if (change === "format")
+				t.editor.pendingAudios[0] = { ...audio, format: { ...audio.format, sampleRate: 8000 } };
+			if (change === "durationSeconds") t.editor.pendingAudios[0] = { ...audio, durationSeconds: 2 };
+			if (change === "sourcePath") t.editor.pendingAudios[0] = { ...audio, sourcePath: "/tmp/new.pcm" };
+			if (change === "link") t.editor.pendingAudioLinks[0] = "/tmp/new.pcm";
+			// Unreferenced trailing slots must not change the accepted snapshot.
+			t.editor.pendingAudios.push(audio);
+			t.editor.pendingAudioLinks.push(undefined);
+			const captured = savedDraftContent(
+				t.editor.richText(),
+				t.editor.pendingImages,
+				t.editor.pendingImageLinks,
+				undefined,
+				t.editor.pendingAudios,
+				t.editor.pendingAudioLinks,
+			);
+			await acceptPromptReceipt(captured.richText, t.ctx.session);
+			expect(t.saved()).toEqual(change === "none" ? [] : [original]);
+		}
+	});
+
+	it("keeps an audio queue copy until every compacted item is accepted", async () => {
+		const t = harness();
+		t.session.isStreaming = true;
+		const input = new InputController(t.ctx);
+		input.setupEditorSubmitHandler();
+		t.editor.setRichText(
+			["=> 1. first ", { type: "audio", n: 1 }, "\n2. second ", { type: "audio", n: 2 }],
+			[],
+			[],
+			[audio, { ...audio, data: "bmV3" }],
+			["/tmp/first.pcm", "/tmp/second.pcm"],
+		);
+		await t.stash.shortcut();
+		await t.stash.restore(t.saved()[0]!.id, "once");
+		t.editor.submit();
+		await input.waitForSubmissionDispatches();
+		expect(t.session.followUp.mock.calls).toHaveLength(2);
+		const first = t.session.followUp.mock.calls[0]?.[2]?.richText;
+		const second = t.session.followUp.mock.calls[1]?.[2]?.richText;
+		expect(t.session.followUp.mock.calls.map(call => call[2]?.audios)).toEqual([
+			[audio],
+			[{ ...audio, data: "bmV3" }],
+		]);
+		await acceptPromptReceipt(first!, t.ctx.session);
+		expect(t.saved()).toHaveLength(1);
+		await acceptPromptReceipt(second!, t.ctx.session);
+		expect(t.saved()).toEqual([]);
+	});
+
 	it("retains the original after ordinary edits or whole-text replacement, even if later input matches", async () => {
 		for (const replace of [false, true]) {
 			const t = harness();
@@ -783,12 +889,16 @@ describe("unsent session draft stash", () => {
 						content: [
 							{ type: "secret", id: "deploy" },
 							{ type: "image", n: 1 },
+							{ type: "audio", n: 1 },
+							{ type: "audio", n: 2 },
 						],
 					},
 				],
 				[pngImage("b2xk")],
 				["/synthetic/old.png"],
 				obfuscator,
+				[audio, { ...audio, data: "b2xkMg==" }],
+				["/tmp/old.pcm", "/tmp/old2.pcm"],
 			),
 		);
 		const second = await store.save(
@@ -799,11 +909,24 @@ describe("unsent session draft stash", () => {
 						type: "paste",
 						n: 1,
 						wrapped: true,
-						content: [{ type: "paste", n: 2, wrapped: true, content: [{ type: "video", n: 1 }] }],
+						content: [
+							{
+								type: "paste",
+								n: 2,
+								wrapped: true,
+								content: [
+									{ type: "video", n: 1 },
+									{ type: "audio", n: 2 },
+								],
+							},
+						],
 					},
 				],
 				[pngImage("bmV3")],
 				["/synthetic/new.mp4"],
+				undefined,
+				[audio, { ...audio, data: "bmV3" }],
+				[undefined, "/tmp/new.pcm"],
 			),
 		);
 		t.editor.setText("occupied");
@@ -817,6 +940,8 @@ describe("unsent session draft stash", () => {
 				content: [
 					{ type: "secret", id: "deploy" },
 					{ type: "image", n: 1, link: "/synthetic/old.png" },
+					{ type: "audio", n: 1, link: "/tmp/old.pcm" },
+					{ type: "audio", n: 2, link: "/tmp/old2.pcm" },
 				],
 			},
 			"\n\nnewest ",
@@ -825,12 +950,22 @@ describe("unsent session draft stash", () => {
 				n: 2,
 				wrapped: true,
 				content: [
-					{ type: "paste", n: 3, wrapped: true, content: [{ type: "video", n: 2, link: "/synthetic/new.mp4" }] },
+					{
+						type: "paste",
+						n: 3,
+						wrapped: true,
+						content: [
+							{ type: "video", n: 2, link: "/synthetic/new.mp4" },
+							{ type: "audio", n: 3, link: "/tmp/new.pcm" },
+						],
+					},
 				],
 			},
 		]);
 		expect(t.editor.pendingImages.map(image => image.data)).toEqual(["b2xk", "bmV3"]);
 		expect(t.editor.pendingImageLinks).toEqual(["/synthetic/old.png", "/synthetic/new.mp4"]);
+		expect(t.editor.pendingAudios).toEqual([audio, { ...audio, data: "b2xkMg==" }, { ...audio, data: "bmV3" }]);
+		expect(t.editor.pendingAudioLinks).toEqual(["/tmp/old.pcm", "/tmp/old2.pcm", "/tmp/new.pcm"]);
 		expect(JSON.stringify(t.editor.richText())).not.toContain("private-batch-secret");
 		const parts = [{}, {}];
 		splitPromptReceipt(t.editor.richText(), parts);
@@ -915,7 +1050,7 @@ describe("restore-once live dispatch", () => {
 		// The fixture's default view is its stub; real dispatch uses this exact session identity.
 		Object.defineProperty(t.ctx, "viewSession", { value: created.session, configurable: true, writable: true });
 		if (typeof draft === "string") t.editor.setText(draft);
-		else t.editor.setRichText(draft.richText, draft.images, draft.imageLinks);
+		else t.editor.setRichText(draft.richText, draft.images, draft.imageLinks, draft.audios, draft.audioLinks);
 		await t.stash.shortcut();
 		await t.stash.restore(t.saved()[0]!.id, "once");
 		const input = new InputController(t.ctx);

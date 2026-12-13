@@ -2905,7 +2905,12 @@ export class EventController {
 					const summary = signal<string | undefined>(undefined);
 					this.ctx.presentUsage({ ...request, summary });
 					const owner = this.ctx.viewSession;
-					this.#stepCaption = { timestamp: event.message.timestamp, summary, owner, sessionId: owner.sessionManager.getSessionId() };
+					this.#stepCaption = {
+						timestamp: event.message.timestamp,
+						summary,
+						owner,
+						sessionId: owner.sessionManager.getSessionId(),
+					};
 				}
 			}
 			if (displayMessage === event.message) this.ctx.transcriptBlocks.set(event.message, streaming.block);

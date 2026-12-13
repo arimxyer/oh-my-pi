@@ -274,6 +274,86 @@ describe("interactive native input ingress", () => {
 		expect(h.ctx.showError).toHaveBeenCalledWith("queue rejected");
 	});
 
+	it.each(["/queue ", "=> "])("splits %p audio independently from image slots", async prefix => {
+		const firstAudio = { type: "audio", data: "Zmlyc3Q=", mimeType: "audio/wav" } as const;
+		const secondAudio = { ...firstAudio, data: "c2Vjb25k" };
+		const t = createInputContext({ session: { isStreaming: true } });
+		const controller = new InputController(t.ctx);
+		t.ctx.handleQueueCommand = (message, detached) => controller.handleQueueCommand(message, detached);
+		controller.setupEditorSubmitHandler();
+		t.editor.setRichText(
+			[
+				`${prefix}1. first `,
+				{ type: "audio", n: 3 },
+				"\n2. second ",
+				{ type: "image", n: 2 },
+				{ type: "audio", n: 1 },
+			],
+			[newerImage, originalImage],
+			[undefined, "local://original.png"],
+			[secondAudio, firstAudio, firstAudio],
+			["/tmp/second.wav", undefined, "/tmp/first.wav"],
+		);
+		t.editor.submit();
+		await controller.waitForSubmissionDispatches();
+		expect(t.session.prompt).not.toHaveBeenCalled();
+		expect(t.session.followUp.mock.calls).toEqual([
+			[
+				'first <AUD id="1" path="/tmp/first.wav"/>',
+				undefined,
+				{
+					richText: ["first ", { type: "audio", n: 1, link: "/tmp/first.wav" }],
+					audios: [firstAudio],
+				},
+			],
+			[
+				'second <IMG id="1" path="local://original.png"/><AUD id="1" path="/tmp/second.wav"/>',
+				[originalImage],
+				{
+					richText: [
+						"second ",
+						{ type: "image", n: 1, link: "local://original.png" },
+						{ type: "audio", n: 1, link: "/tmp/second.wav" },
+					],
+					audios: [secondAudio],
+				},
+			],
+		]);
+		expect(t.editor.pendingImages).toEqual([]);
+		expect(t.editor.pendingAudios).toEqual([]);
+	});
+
+	it("keeps audio links when a split queue fails after accepting its first item", async () => {
+		const h = await createHarness(() => {});
+		const audio = { type: "audio", data: "c291bmQ=", mimeType: "audio/wav", sourcePath: "/tmp/source.wav" } as const;
+		const newer = { ...audio, data: "bmV3" };
+		const g = gate();
+		h.session.followUp.mockImplementationOnce(async () => {});
+		h.session.followUp.mockImplementationOnce(async () => {
+			await g.hold();
+			throw new Error("audio queue rejected");
+		});
+		h.editor.setRichText(
+			["/queue 1. first ", { type: "audio", n: 1 }, "\n2. second ", { type: "audio", n: 2 }],
+			[],
+			[],
+			[audio, audio],
+			["/tmp/first.wav", "/tmp/second.wav"],
+		);
+		await h.submitDuring(FOLLOW_UP, g, () =>
+			h.editor.setRichText(["newer ", { type: "audio", n: 1 }], [], [], [newer], ["/tmp/newer.wav"]),
+		);
+		expect(h.editor.pendingAudios).toEqual([newer, audio]);
+		expect(h.editor.pendingAudioLinks).toEqual(["/tmp/newer.wav", "/tmp/second.wav"]);
+		expect(h.editor.richText()).toEqual([
+			"=> second ",
+			{ type: "audio", n: 2, link: "/tmp/second.wav" },
+			"\n\nnewer ",
+			{ type: "audio", n: 1, link: "/tmp/newer.wav" },
+		]);
+		expect(h.ctx.showError).toHaveBeenCalledWith("audio queue rejected");
+	});
+
 	it("Ctrl+Enter /queue keeps a newer draft typed while its input hook ran", async () => {
 		const g = gate();
 		const h = await createHarness(holdInput(g));
@@ -656,7 +736,7 @@ describe("interactive native input ingress", () => {
 		h.draftWithImage();
 		await h.pressSubmit(FOLLOW_UP);
 
-		expect(h.ctx.compactionQueuedMessages).toEqual([
+		expect(h.ctx.compactionQueuedMessages).toMatchObject([
 			{
 				text: "/skill:review changed ",
 				richText: ["/skill:review changed ", { type: "image", n: 1 }],
@@ -664,6 +744,9 @@ describe("interactive native input ingress", () => {
 				images: [transformedImage],
 			},
 		]);
+		const link = h.ctx.compactionQueuedMessages[0]?.imageLinks?.[0];
+		expect(link).toBeDefined();
+		expect(h.blobs.get(link!)).toEqual(Buffer.from(transformedImage.data, "base64"));
 		expect(seen).toHaveLength(1);
 		expect(h.prompt).not.toHaveBeenCalled();
 		expect(h.editor.pendingImages).toEqual([]);

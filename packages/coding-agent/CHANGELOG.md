@@ -717,6 +717,26 @@
 ### Removed
 
 - Removed the `out://` mid-turn reply channel and its `out.enabled` setting. The agent now replies in its final message.
+### Breaking Changes
+
+- `SessionManager.persistCopy()` no longer accepts `inheritDrafts`; explicit user forks still preserve saved drafts.
+
+### Fixed
+
+- Cancelled read groups stop showing a running activity indicator.
+- Folded activity groups show failed background jobs and services.
+- The sidebar includes session-owned agents whose transcripts live outside the session directory, matching Agent Hub.
+- Step captions stay with their original steps when the next step starts before a caption is saved.
+- Grouped tool activity shows step captions without losing combined request counts or costs.
+- Agent message history survives preview expiry and switching between conversations.
+- Grouped activity keeps its usage totals and step captions when returning from a subagent.
+- Closing a sidebar panel after shrinking the terminal restores keyboard input to the draft.
+- Withdrawing an unanswered turn keeps existing background jobs running and preserves newer draft text and attachments.
+- Escape restores unanswered skill prompts without changing earlier replies.
+
+- Saved drafts, recalled prompts, focused-agent submissions, and Escape recovery preserve audio attachments.
+- Grouped activity respects usage-item selections and includes all billed tokens.
+- Legacy usage settings preserve turn-time choices across configuration layers.
 
 ## [19.6.0] - 2026-12-12
 
@@ -788,22 +808,6 @@
 - Removed the `read` tool's `rev` parameter; read files at a revision with `git://show/<rev>:<path>` instead.
 - `/fast` and `/ultrafast` now update the model indicator in Tern without a redundant popup. Unsupported speeds show a warning instead, with `/fast on` suggested when available.
 - Charts and SVG figures now draw their six series colors (`--c1`…`--c6`) distinct in every theme; in themes such as `mahogany` and `onyx` the first two series of a stacked bar no longer share one color ([#22605](https://github.com/can1357/oh-my-pi/issues/22605))
-### Breaking Changes
-
-- `SessionManager.persistCopy()` no longer accepts `inheritDrafts`; explicit user forks still preserve saved drafts.
-
-### Fixed
-
-- Cancelled read groups stop showing a running activity indicator.
-- Folded activity groups show failed background jobs and services.
-- The sidebar includes session-owned agents whose transcripts live outside the session directory, matching Agent Hub.
-- Step captions stay with their original steps when the next step starts before a caption is saved.
-- Grouped tool activity shows step captions without losing combined request counts or costs.
-- Agent message history survives preview expiry and switching between conversations.
-- Grouped activity keeps its usage totals and step captions when returning from a subagent.
-- Closing a sidebar panel after shrinking the terminal restores keyboard input to the draft.
-- Withdrawing an unanswered turn keeps existing background jobs running and preserves newer draft text and attachments.
-- Escape restores unanswered skill prompts without changing earlier replies.
 
 ## [19.5.1] - 2026-12-11
 

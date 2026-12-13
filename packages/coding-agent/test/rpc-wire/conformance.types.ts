@@ -101,7 +101,11 @@ type FieldFits<From, To> =
 				: false
 			: [Exclude<To, undefined | null>] extends [readonly unknown[]]
 				? IsLeaf<Element<Exclude<To, undefined | null>>> extends true
-					? [Lit<Element<Exclude<From, undefined | null>>>] extends [Lit<Element<Exclude<To, undefined | null>>>]
+					? // JSON encodes undefined array slots as null, not omitted entries.
+						[
+							| Lit<Exclude<Element<Exclude<From, undefined | null>>, undefined>>
+							| (undefined extends Element<Exclude<From, undefined | null>> ? null : never),
+						] extends [Lit<Element<Exclude<To, undefined | null>>>]
 						? true
 						: false
 					: true
