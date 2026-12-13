@@ -101,6 +101,8 @@ export interface ToolFigure {
 export interface ToolActivity {
 	readonly label: string;
 	readonly detail?: string;
+	/** Explicit facts appended after the intent, without exposing generic argument fallbacks. */
+	readonly suffix?: string;
 	/** Failed background jobs reported by the result, not failure of the tool call itself. */
 	readonly failedJobs?: number;
 }
