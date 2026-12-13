@@ -33,4 +33,81 @@ describe("InputController focused submit restore-on-error", () => {
 		expect(t.editor.pendingImages).toEqual([image]);
 		expect(t.editor.pendingImageLinks).toEqual([link]);
 	});
+
+	it.each(["enter", "followUp"] as const)(
+		"forwards compacted audio and restores it beside newer input on %s failure",
+		async via => {
+			const audio = {
+				type: "audio",
+				data: "c291bmQ=",
+				mimeType: "audio/wav",
+				sourcePath: "/tmp/voice.wav",
+			} as const;
+			const image = pngImage();
+			const entered = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const prompt = vi.fn(async (_text: string, _options?: unknown) => {
+				entered.resolve();
+				await release.promise;
+				throw new Error("audio dispatch rejected");
+			});
+			const t = createInputContext({
+				ctx: { focusedAgentId: "Worker", viewSession: { isStreaming: true, queuedMessageCount: 0, prompt } },
+				session: { isStreaming: true },
+			});
+			const controller = new InputController(t.ctx);
+			controller.setupEditorSubmitHandler();
+			t.editor.setRichText(
+				["listen ", { type: "image", n: 2 }, { type: "audio", n: 3 }],
+				[pngImage("unused"), image],
+				[undefined, "/tmp/image.png"],
+				[audio, audio, audio],
+				[undefined, undefined, "/tmp/voice.wav"],
+			);
+			if (via === "enter") t.editor.submit();
+			const sending = via === "followUp" ? controller.handleFollowUp() : controller.waitForSubmissionDispatches();
+			await entered.promise;
+			expect(prompt.mock.calls[0]?.[1]).toMatchObject({
+				images: [image],
+				audios: [audio],
+				richText: [
+					"listen ",
+					{ type: "image", n: 1, link: "/tmp/image.png" },
+					{ type: "audio", n: 1, link: "/tmp/voice.wav" },
+				],
+			});
+			const newer = { ...audio, data: "bmV3", sourcePath: "/tmp/new.wav" };
+			t.editor.setRichText(["newer ", { type: "audio", n: 1 }], [], [], [newer], ["/tmp/new.wav"]);
+			release.resolve();
+			await sending;
+			expect(t.editor.pendingImages).toEqual([image]);
+			expect(t.editor.pendingImageLinks).toEqual(["/tmp/image.png"]);
+			expect(t.editor.pendingAudios).toEqual([newer, audio]);
+			expect(t.editor.pendingAudioLinks).toEqual(["/tmp/new.wav", "/tmp/voice.wav"]);
+			expect(t.editor.richText()).toEqual([
+				"listen ",
+				{ type: "image", n: 1, link: "/tmp/image.png" },
+				{ type: "audio", n: 2, link: "/tmp/voice.wav" },
+				"\n\nnewer ",
+				{ type: "audio", n: 1, link: "/tmp/new.wav" },
+			]);
+		},
+	);
+
+	it.each(["enter", "followUp"] as const)("keeps unsupported side-route audio without dispatch on %s", async via => {
+		const audio = { type: "audio", data: "c291bmQ=", mimeType: "audio/wav" } as const;
+		const t = createInputContext({ ctx: { isBtwFocused: true } });
+		const controller = new InputController(t.ctx);
+		controller.setupEditorSubmitHandler();
+		t.editor.setRichText(["listen ", { type: "audio", n: 1 }], [], [], [audio], ["/tmp/voice.wav"]);
+		if (via === "enter") {
+			t.editor.submit();
+			await controller.waitForSubmissionDispatches();
+		} else await controller.handleFollowUp();
+		expect(t.session.prompt).not.toHaveBeenCalled();
+		expect(t.editor.pendingAudios).toEqual([audio]);
+		expect(t.editor.pendingAudioLinks).toEqual(["/tmp/voice.wav"]);
+		expect(t.editor.richText()).toEqual(["listen ", { type: "audio", n: 1, link: "/tmp/voice.wav" }]);
+		expect(t.fn.showWarning).toHaveBeenCalledWith(expect.stringContaining("not supported"));
+	});
 });

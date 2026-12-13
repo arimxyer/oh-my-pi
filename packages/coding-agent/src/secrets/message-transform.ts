@@ -441,11 +441,11 @@ export interface ToolDetailsRedaction {
 }
 
 /** Mask execution output before it crosses into hooks, events, or history. */
-export function obfuscateToolResult(
+export function obfuscateToolResult<T extends AgentToolResult<unknown>>(
 	obfuscator: SecretObfuscator,
-	result: AgentToolResult<unknown>,
+	result: T,
 	known?: ToolDetailsRedaction,
-): AgentToolResult<unknown> {
+): T {
 	return redactToolResult(obfuscator, result, known).result;
 }
 
@@ -455,11 +455,11 @@ export function obfuscateToolResult(
  * details object under the current projection, the details are not walked
  * again: pass one only when nothing can have mutated them since.
  */
-export function redactToolResult(
+export function redactToolResult<T extends AgentToolResult<unknown>>(
 	obfuscator: SecretObfuscator,
-	result: AgentToolResult<unknown>,
+	result: T,
 	known?: ToolDetailsRedaction,
-): { result: AgentToolResult<unknown>; details?: ToolDetailsRedaction } {
+): { result: T; details?: ToolDetailsRedaction } {
 	if (!obfuscator.obfuscates()) return { result };
 	return obfuscator.batch(() => {
 		const sharedRegexSecretValues = new SecretValueSet();

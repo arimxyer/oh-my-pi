@@ -343,7 +343,14 @@ export const stateDefs = {
 	},
 	PromoteQueuedMessageResult: { promoted: "boolean" },
 	RestoredQueuedMessage: doc(
-		{ text: "string", "richText?": "unknown", "images?": "ImageContent[]", "audios?": "AudioContent[]" },
+		{
+			text: "string",
+			"richText?": "unknown",
+			"images?": "ImageContent[]",
+			"imageLinks?": "(string | null)[]",
+			"audios?": "AudioContent[]",
+			"audioLinks?": "(string | null)[]",
+		},
 		"Queued user content withdrawn from the queue, as the editor would restore it.",
 	),
 	AbortAndRestoreQueueResult: doc(

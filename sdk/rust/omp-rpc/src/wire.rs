@@ -3574,8 +3574,12 @@ pub struct RestoredQueuedMessage {
 	pub rich_text: Option<Value>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub images: Option<Vec<ImageContent>>,
+	#[serde(rename = "imageLinks", default, skip_serializing_if = "Option::is_none")]
+	pub image_links: Option<Vec<Option<String>>>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub audios: Option<Vec<AudioContent>>,
+	#[serde(rename = "audioLinks", default, skip_serializing_if = "Option::is_none")]
+	pub audio_links: Option<Vec<Option<String>>>,
 }
 
 /// User-authored queued input withdrawn before the abort, oldest first.

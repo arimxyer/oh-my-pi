@@ -744,7 +744,9 @@ export type RestoredQueuedMessage = {
 	text: string;
 	richText?: RichText;
 	images?: ImageContent[];
+	imageLinks?: (string | undefined)[];
 	audios?: AudioContent[];
+	audioLinks?: (string | undefined)[];
 };
 
 /** Queue labels for legacy RPC consumers and exact documents for the editor and dock. */

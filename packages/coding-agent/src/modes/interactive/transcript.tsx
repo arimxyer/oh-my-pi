@@ -66,7 +66,7 @@ import { toolEditMode } from "../../ui/tools/edit";
 import { legacyPresenter, type LegacyToolRenderer } from "../../ui/tools/legacy";
 import { toolPresenter } from "../../ui/tools/registry";
 import type { ToolCommandMounted } from "../../ui/tools/tool-command";
-import type { UsageRowProps } from "../../ui/overlays/panels/usage-row";
+import { usageMetrics, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import { activitySummary } from "../../ui/overlays/pickers/agent-hub-model";
 import type { BlockOptions, Shell, TranscriptBlock, ViewList } from "../../ui/shell";
 import { holdSettle, mountNode } from "../../ui/shell";
@@ -835,6 +835,7 @@ export class TranscriptPresenter {
 
 	/** Request statistics stay with the activity they measure and never split its group. */
 	presentUsage(props: UsageRowProps): TranscriptBlock {
+		props = { hour12: this.#host.messages.hour12, ...props };
 		const transcript = this.#host.shell.transcript;
 		const key = `usage:${props.timestamp ?? ""}`;
 		const retained = transcript.reuse(key, block => (block as EntryTagged)[kUsageInputs] !== undefined);
@@ -853,7 +854,7 @@ export class TranscriptPresenter {
 				this.#toolRuns.watch(self);
 				this.#watchPresentation(
 					() => block,
-					() => read(inputs().summary),
+					() => [usageMetrics(inputs()), read(inputs().summary), read(inputs().hour12)],
 				);
 				onCleanup(() => this.#toolRuns.remove(untrack(self)));
 				return () => this.#toolRuns.usageRow(self(), inputs());

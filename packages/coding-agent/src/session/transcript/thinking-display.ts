@@ -352,8 +352,12 @@ export interface ThinkingSection {
 	readonly startedAt?: number;
 }
 
-/** Merge adjacent thoughts only; even an empty text or tool item ends the run. */
-export function thinkingSections(content: AssistantMessage["content"], proseOnly: boolean): ThinkingSection[] {
+/** Merge adjacent thoughts; a native host can keep its timeline across invisible template fillers. */
+export function thinkingSections(
+	content: AssistantMessage["content"],
+	proseOnly: boolean,
+	options: { readonly mergePlaceholders?: boolean } = {},
+): ThinkingSection[] {
 	const sections: ThinkingSection[] = [];
 	for (let i = 0; i < content.length; i++) {
 		const first = content[i]!;
@@ -365,11 +369,14 @@ export function thinkingSections(content: AssistantMessage["content"], proseOnly
 		let measured = true;
 		for (; i < content.length; i++) {
 			const block = content[i]!;
+			if (options.mergePlaceholders && block.type === "text" && !canonicalizeMessage(block.text)) continue;
 			if (block.type !== "thinking" || block.narration) break;
 			// Display messages already carry formatted text alongside the original.
 			const raw = "rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;
 			const text = raw !== undefined ? block.thinking : formatThinkingForDisplay(block.thinking, proseOnly);
-			if (hasDisplayableThinking(raw ?? block.thinking, text)) texts.push(text.trim());
+			const visible = hasDisplayableThinking(raw ?? block.thinking, text);
+			if (visible) texts.push(text.trim());
+			else if (options.mergePlaceholders) continue;
 			const timing = block.thinkingTiming;
 			const duration = block.duration ?? timing?.durationMs;
 			if (duration !== undefined) elapsedMs += duration;

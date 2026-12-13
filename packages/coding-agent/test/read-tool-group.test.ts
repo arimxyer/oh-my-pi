@@ -86,7 +86,7 @@ describe("read group", () => {
 		const group = new ReadGroup();
 		addRead(group, example, { text: "line 1\nline 2\nline 3\nline 4" });
 		const { rendered, plain } = paint(group);
-		expect(plain).toContain(`Read ${example}`);
+		expect(plain).toContain(example);
 		expect(plain).toContain(sym("activity.execution"));
 		expect(plain).not.toContain("line 1");
 		expect(plain.toLowerCase()).not.toContain("ctrl+o");
@@ -108,7 +108,6 @@ describe("read group", () => {
 		});
 
 		const { plain } = paint(group);
-		expect(plain).toContain("Read (3)");
 		expectChildRow(plain, one, "tree.branch");
 		expectChildRow(plain, three, "tree.last");
 		const lines = plain.split("\n");
@@ -124,7 +123,6 @@ describe("read group", () => {
 		const group = new ReadGroup();
 		addRead(group, `${one}:1-2,${two}:3-4;${three}:5-6`);
 		const { plain } = paint(group);
-		expect(plain).toContain("Read (3)");
 		expectChildRow(plain, `${one}:1-2`, "tree.branch");
 		expectChildRow(plain, `${two}:3-4`, "tree.branch");
 		expectChildRow(plain, `${three}:5-6`, "tree.last");
@@ -137,8 +135,8 @@ describe("read group", () => {
 		const group = new ReadGroup();
 		addRead(group, `${example}:${input}`);
 		const { plain } = paint(group);
-		expect(plain).toContain(`Read ${example}:${printed}`);
-		expect(plain).not.toContain("Read (2)");
+		expect(plain).toContain(`${example}:${printed}`);
+		expect(plain.split(example)).toHaveLength(2);
 		expect(plain).not.toContain("full file");
 	});
 
@@ -162,7 +160,6 @@ describe("read group", () => {
 			},
 		});
 		const { plain, rendered } = paint(group);
-		expect(plain).toContain("Read (2)");
 		expectChildRow(plain, "src/one.ts:1-5", "tree.branch");
 		expectChildRow(plain, "src/two.ts:9-12", "tree.last");
 		expect(extractLinkUris(rendered)).toEqual(
@@ -187,7 +184,7 @@ describe("read group", () => {
 		addRead(group, target, { text: "line 1\nline 2\nline 3\nline 4\nline 5" });
 		group.attachUsage(["read"], { usage, durationMs: 1_000, ttftMs: 500, timestamp: time(5), items: ALL_USAGE });
 		const { plain } = paint(group);
-		expect(plain.split(`Read ${target}`)).toHaveLength(2);
+		expect(plain.split(target)).toHaveLength(2);
 		expect(plain).toContain("line 1");
 		expect(plain).toContain("line 3");
 		expect(plain).not.toContain("line 4");
@@ -206,7 +203,7 @@ describe("read group", () => {
 			const group = new ReadGroup({ showContentPreview });
 			addRead(group, "src/example.ts:7-9", { details });
 			const { plain, rendered } = paint(group);
-			expect(plain).toContain("Read src/example.ts:7-9");
+			expect(plain).toContain("src/example.ts:7-9");
 			expect(extractLinkUris(rendered)).toContain(url.pathToFileURL(example).href);
 			expect(extractLinkTexts(rendered)).toContain("src/example.ts");
 			expect(extractLinkTexts(rendered)).not.toContain("src/example.ts:7-9");

@@ -3414,10 +3414,36 @@
 						"$ref": "#/$defs/ImageContent"
 					}
 				},
+				"imageLinks": {
+					"type": "array",
+					"items": {
+						"anyOf": [
+							{
+								"type": "string"
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
 				"audios": {
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/AudioContent"
+					}
+				},
+				"audioLinks": {
+					"type": "array",
+					"items": {
+						"anyOf": [
+							{
+								"type": "string"
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				}
 			},

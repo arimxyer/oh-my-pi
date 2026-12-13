@@ -464,7 +464,7 @@ export class ExtensionUiController {
 				this.ctx.eventController.resetTranscriptAnchors();
 				this.ctx.clearTransientSessionUi({ sessionReplaced: true });
 				await this.#reloadTranscript();
-				this.ctx.composer.setDraft(result.selectedText, result.selectedImages);
+				this.ctx.composer.setDraft(result.selectedText, result.selectedImages, result.selectedAudios);
 				return { cancelled: false };
 			},
 			navigateTree: async (targetId, options) => {
@@ -474,7 +474,16 @@ export class ExtensionUiController {
 				if (result.cancelled) return { cancelled: true };
 				await this.#reloadTranscript();
 				if (result.editorText && !this.ctx.composer.text().trim()) {
-					this.ctx.composer.setDraft(result.editorText, result.editorImages);
+					if (result.editorRichText) {
+						this.ctx.composer.setRichText(
+							result.editorRichText,
+							result.editorImages,
+							undefined,
+							result.editorAudios,
+						);
+					} else {
+						this.ctx.composer.setDraft(result.editorText, result.editorImages, result.editorAudios);
+					}
 				}
 				return { cancelled: false };
 			},

@@ -6,6 +6,7 @@
  * commands are the host's ({@link VimEditorHost}). The composer and dialog text boxes share it.
  */
 import { type Accessor, batch, type KeyEvent, type Signal, signal } from "@oh-my-pi/pi-tui";
+import type { AudioContent } from "@oh-my-pi/pi-ai";
 import { columnOf, type EditorRow, offsetAt, rowOf } from "@oh-my-pi/pi-tui/term/painters/editor";
 import { flattenRichText, type RichText } from "@oh-my-pi/pi-wire";
 import { richTextToPlainCopy } from "../../atoms";
@@ -37,7 +38,12 @@ export interface VimSnapshot {
 	readonly cursor: number;
 	readonly document?: AtomDocument;
 	/** Bytes and links for media held within a collapsed paste rather than a vision chip. */
-	readonly media?: { images: readonly DraftImage[]; links: readonly (string | undefined)[] };
+	readonly media?: {
+		images: readonly DraftImage[];
+		links: readonly (string | undefined)[];
+		audios: readonly AudioContent[];
+		audioLinks: readonly (string | undefined)[];
+	};
 }
 
 /** Undo-stack position to fold later snapshots back to; `shifts` counts snapshots evicted from the front. */

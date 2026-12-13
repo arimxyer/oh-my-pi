@@ -169,7 +169,7 @@ describe("rebuilt transcript turn footers", () => {
 					isError: false,
 					timestamp: AT + 2_000,
 				} as unknown as AgentMessage,
-				priced(assistant("One file: a.txt.", 2_000, 20, AT + 3_000), 0.45),
+				priced(assistant("One file: a.txt.", 2_000, 20, AT + 3_000), 0.454),
 			],
 		} as unknown as SessionContext);
 
@@ -179,9 +179,14 @@ describe("rebuilt transcript turn footers", () => {
 		})
 			.screen()
 			.map(line => line.trim());
-		// Each request row carries its own call's cost; the footer sums the turn.
-		expect(screen.filter(line => line === "$0.0042" || line === "$0.450")).toEqual(["$0.0042", "$0.450"]);
-		expect(screen).toContain(`${currentTheme().symbols.symbol("icon.time")} $0.45 this turn`);
+		// Group headers may add a request count; each row still bills its own call, not the turn.
+		const requestCosts = screen
+			.filter(line => !line.includes("this turn"))
+			.flatMap(line => line.match(/\$\d+(?:\.\d+)?/g) ?? [])
+			.map(cost => Number(cost.slice(1)));
+		expect(requestCosts).toEqual([0.0042, 0.454]);
+		// The small first request must also contribute to the turn's rounded total.
+		expect(screen).toContain(`${currentTheme().symbols.symbol("icon.time")} $0.46 this turn`);
 	});
 
 	it("draws no request row when the selected request items have nothing to show", () => {

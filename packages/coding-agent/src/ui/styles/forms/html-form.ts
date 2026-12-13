@@ -16,13 +16,10 @@ import type { UiNode } from "@oh-my-pi/pi-tui";
 import { type Block, type PaintContext } from "@oh-my-pi/pi-tui/term/paint";
 import { columnOf, type EditorRow, layoutText, rowOf } from "@oh-my-pi/pi-tui/term/painters/editor";
 import { paintPicture } from "@oh-my-pi/pi-tui/term/painters/image";
+import type { Widget } from "@oh-my-pi/pi-tui/term/widgets";
 import { mermaidRows } from "@oh-my-pi/pi-tui/text/markdown/mermaid";
 import { fitColumns, longestWord } from "@oh-my-pi/pi-tui/text/markdown/table";
 import { flattenLine } from "@oh-my-pi/pi-utils";
-import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
-import type { Widget } from "@oh-my-pi/pi-tui/term/widgets";
-import { activityLead } from "../activity-marker";
-import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
 import { padTo, sliceCells, spaces, truncate, visibleWidth, wrap } from "@oh-my-pi/pi-tui/text/width";
 import { fgSgr } from "@oh-my-pi/pi-tui/theme/color";
 import type { Theme } from "@oh-my-pi/pi-tui/theme/contract";
@@ -41,8 +38,6 @@ import { rasterLabel } from "../../transcript/figures/svg";
 import { activityLead } from "../activity-marker";
 import { defineAskCardLook, pillChipsLine } from "../panels/ask-dialog";
 import { bindingGlyph, boxRows, termOf } from "../panels/common";
-import { getKeybindings } from "../../../config/keybindings/keybindings";
-import { actionKey, formatKeyHint, formatKeyHints } from "../../keys/hints";
 
 /** Terminal facts of the dialog card. */
 export type HtmlFormLook = {

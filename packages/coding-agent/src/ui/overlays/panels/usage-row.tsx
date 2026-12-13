@@ -9,6 +9,7 @@ import { truncate } from "@oh-my-pi/pi-tui/text/width";
 import { formatDuration, formatNumber } from "@oh-my-pi/pi-utils";
 import type { TspSpan } from "@oh-my-pi/pi-wire";
 import { sanitizeStatusText } from "../../../modes/view-model/chrome/shared";
+import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
 import {
 	billedCacheRead,
 	billedInput,
@@ -16,10 +17,8 @@ import {
 	type RequestUsage,
 } from "../../../modes/view-model/overlays/usage-row";
 import { outputRate } from "../../../utils/token-rate";
-import { formatCost } from "../../../modes/view-model/overlays/agent-hub-renderer";
 import { STEP_CAPTION_MAX_WIDTH, STEP_SUMMARY_MARKER } from "../../../utils/caption";
 import "../../styles/panels/usage-row";
-import { formatCost } from "./usage-dashboard-model";
 
 export interface UsageRowProps extends RequestUsage {
 	/** The terminal's clock; 24-hour when unset. */
@@ -52,7 +51,7 @@ function stamp(ms: number, hour12: boolean | undefined): string {
 /** Output tokens per second over the request; undefined when unselected or too short to mean anything. */
 function throughput(props: RequestUsage): number | undefined {
 	if (!props.items.has("request.rate")) return undefined;
-	return outputRate(props.usage.output, props.durationMs) ?? undefined;
+	return outputRate(billedOutput(props.usage), props.durationMs) ?? undefined;
 }
 
 function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: number } {
@@ -65,11 +64,9 @@ function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: nu
 }
 
 /** Turn time, tokens and ttft in display order: the native line prefixes `label`, the terminal strip shows `icon`. */
-function sharedMetrics(props: RequestUsage): (UsageMetric & { readonly label?: string })[] {
+function sharedMetrics(props: UsageRowProps): (UsageMetric & { readonly label?: string })[] {
 	const { usage, turnElapsedMs, ttftMs, items } = props;
 	const metrics: (UsageMetric & { readonly label?: string })[] = [];
-	if (props.requests !== undefined)
-		metrics.push({ value: `${props.requests} request${props.requests === 1 ? "" : "s"}` });
 	if (items.has("request.delta") && turnElapsedMs !== undefined && turnElapsedMs > 0)
 		metrics.push({ value: `Δ ${formatDuration(Math.round(turnElapsedMs))}` });
 	if (items.has("request.duration") && props.durationMs !== undefined && props.durationMs > 0)
@@ -85,11 +82,13 @@ function sharedMetrics(props: RequestUsage): (UsageMetric & { readonly label?: s
 		metrics.push({ label: "ttft", icon: "icon.time", value: `${(ttftMs / 1000).toFixed(1)}s` });
 	const cost = usage.cost?.total;
 	if (items.has("request.cost") && cost !== undefined && cost > 0) metrics.push({ value: formatCost(cost) });
+	if (props.requests !== undefined && (metrics.length > 0 || stamped(props) || throughput(props) !== undefined))
+		metrics.unshift({ value: `${props.requests} request${props.requests === 1 ? "" : "s"}` });
 	return metrics;
 }
 
 /** The terminal strip's metrics: the request's selected facts in display order. */
-export function usageMetrics(props: RequestUsage): UsageMetric[] {
+export function usageMetrics(props: UsageRowProps): UsageMetric[] {
 	const metrics: UsageMetric[] = stamped(props) ? [{ value: stamp(props.timestamp, false) }] : [];
 	for (const { icon, value } of sharedMetrics(props)) metrics.push(icon ? { icon, value } : { value });
 	const rate = throughput(props);
@@ -124,6 +123,7 @@ export function StepSummary(props: Pick<UsageRowProps, "summary">): JSXNode {
 function MetricsRow(props: UsageRowProps): JSXNode {
 	const rate = throughput(props);
 	const metrics = usageMetrics(props);
+	if (metrics.length === 0) return undefined;
 	const shared = sharedMetrics(props).map(({ label, value }) => (label ? `${label} ${value}` : value));
 	const line = (): string => {
 		const hour12 = read(props.hour12);

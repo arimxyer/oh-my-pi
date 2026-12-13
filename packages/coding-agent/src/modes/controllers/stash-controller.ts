@@ -1,7 +1,7 @@
 import { errorMessage } from "@oh-my-pi/pi-utils";
 import { signal } from "@oh-my-pi/pi-tui";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import type { ExtensionUISelectItem } from "../../extensibility/extensions/types";
 import {
 	assertDraftSecretsAvailable,
@@ -24,6 +24,8 @@ type StashInput = {
 	richText?: readonly RichTextPart[];
 	images?: readonly ImageContent[];
 	imageLinks?: readonly (string | undefined)[];
+	audios?: readonly AudioContent[];
+	audioLinks?: readonly (string | undefined)[];
 };
 
 type StashContext = Pick<
@@ -140,7 +142,7 @@ export class StashController {
 		await this.#run(
 			async stash => {
 				if (!args.trim() || args.trim() === "list") {
-					if (input.images?.length) {
+					if (input.images?.length || input.audios?.length) {
 						throw new Error("Use /stash save before the draft, or the stash shortcut, to save attachments.");
 					}
 					await this.#browse(stash);
@@ -150,7 +152,14 @@ export class StashController {
 				const prefix =
 					typeof source[0] === "string" ? /^\/stash(?:\s+|:)save\s*/.exec(source[0].trimStart()) : undefined;
 				const body = stripDraftPrefix(source, prefix?.[0].length ?? 0);
-				const content = savedDraftContent(body ?? [], input.images, input.imageLinks, this.ctx.session.obfuscator);
+				const content = savedDraftContent(
+					body ?? [],
+					input.images,
+					input.imageLinks,
+					this.ctx.session.obfuscator,
+					input.audios,
+					input.audioLinks,
+				);
 				if (!draftHasContent(content))
 					throw new Error("Use /stash save <draft>, or save the current input with the stash shortcut.");
 				await stash.save(content);
@@ -159,8 +168,15 @@ export class StashController {
 			},
 			() => {
 				// A browse cancellation consumes only /stash, never the draft it would have restored.
-				if (!saved && (isSave || args.trim() || input.images?.length)) {
-					restoreDetachedDraft(this.ctx.composer, source, input.images, input.imageLinks);
+				if (!saved && (isSave || args.trim() || input.images?.length || input.audios?.length)) {
+					restoreDetachedDraft(
+						this.ctx.composer,
+						source,
+						input.images,
+						input.imageLinks,
+						input.audios,
+						input.audioLinks,
+					);
 				}
 			},
 		);
@@ -213,7 +229,14 @@ export class StashController {
 		) {
 			throw new Error("Selected drafts changed during restore. All remaining saved copies were kept.");
 		}
-		if (!already) composer.setRichText(combined.richText, combined.images, combined.imageLinks);
+		if (!already)
+			composer.setRichText(
+				combined.richText,
+				combined.images,
+				combined.imageLinks,
+				combined.audios,
+				combined.audioLinks,
+			);
 		this.#setRestoreReceipt(stash, selected, this.#capture(), mode);
 		this.ctx.showStatus(
 			`${selected.length > 1 ? `${selected.length} drafts combined` : "Draft restored"}${occupied ? "; previous input saved" : ""}. ${
@@ -236,8 +259,11 @@ export class StashController {
 			mode === "keep"
 				? undefined
 				: {
-						matchesDraft: (richText, images, imageLinks) =>
-							sameSavedDraft(combined, savedDraftContent(richText, images, imageLinks, session.obfuscator)),
+						matchesDraft: (richText, images, imageLinks, audios, audioLinks) =>
+							sameSavedDraft(
+								combined,
+								savedDraftContent(richText, images, imageLinks, session.obfuscator, audios, audioLinks),
+							),
 						accept: async owner => {
 							if (
 								accepted ||
@@ -288,7 +314,7 @@ export class StashController {
 			const choice = await this.#select("Saved drafts · this session", [
 				...drafts.map((draft, index) => ({
 					label: labels[index]!,
-					description: `${new Date(draft.createdAt).toLocaleString()}${draft.images.length ? ` · ${draft.images.length} attachment(s)` : ""}`,
+					description: `${new Date(draft.createdAt).toLocaleString()}${draft.images.length + draft.audios.length ? ` · ${draft.images.length + draft.audios.length} attachment(s)` : ""}`,
 				})),
 				...(drafts.length > 1
 					? [
@@ -395,6 +421,8 @@ export class StashController {
 			composer.pendingImages,
 			composer.pendingImageLinks,
 			this.ctx.session.obfuscator,
+			composer.pendingAudios,
+			composer.pendingAudioLinks,
 		);
 	}
 

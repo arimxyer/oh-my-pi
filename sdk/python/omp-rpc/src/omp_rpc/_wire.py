@@ -918,7 +918,9 @@ class RestoredQueuedMessage:
     text: str
     rich_text: JsonValue | None = None
     images: tuple[ImageContent, ...] | None = None
+    image_links: tuple[str | None, ...] | None = None
     audios: tuple[AudioContent, ...] | None = None
+    audio_links: tuple[str | None, ...] | None = None
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -2501,7 +2503,9 @@ def parse_restored_queued_message(value: object, path: str = "RestoredQueuedMess
         text=required(payload, "text", decode_str, path),
         rich_text=optional(payload, "richText", decode_json, path),
         images=optional(payload, "images", array(parse_image_content), path),
+        image_links=optional(payload, "imageLinks", array(nullable(decode_str)), path),
         audios=optional(payload, "audios", array(parse_audio_content), path),
+        audio_links=optional(payload, "audioLinks", array(nullable(decode_str)), path),
     )
 
 

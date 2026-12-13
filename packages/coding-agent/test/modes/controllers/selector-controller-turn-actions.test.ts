@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "bun:test";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import { flattenRichText, type RichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { SelectorController } from "@oh-my-pi/pi-coding-agent/modes/controllers/selector-controller";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
@@ -36,6 +36,8 @@ function harness(draft = "", cursor = draft.length) {
 		richText: [draft] as readonly RichTextPart[],
 		images: [] as ImageContent[],
 		links: [] as (string | undefined)[],
+		audios: [] as AudioContent[],
+		audioLinks: [] as (string | undefined)[],
 		cursor,
 		submitted: [] as string[],
 	};
@@ -73,18 +75,34 @@ function harness(draft = "", cursor = draft.length) {
 			get pendingImageLinks() {
 				return editor.links;
 			},
-			setRichText: (rich: RichText, images: ImageContent[] = [], links: (string | undefined)[] = []) => {
+			get pendingAudios() {
+				return editor.audios;
+			},
+			get pendingAudioLinks() {
+				return editor.audioLinks;
+			},
+			setRichText: (
+				rich: RichText,
+				images: readonly ImageContent[] = [],
+				links: readonly (string | undefined)[] = [],
+				audios: readonly AudioContent[] = [],
+				audioLinks: readonly (string | undefined)[] = [],
+			) => {
 				editor.richText = flattenRichText(rich);
-				editor.images = images;
-				editor.links = links;
+				editor.images = [...images];
+				editor.links = [...links];
+				editor.audios = [...audios];
+				editor.audioLinks = [...audioLinks];
 				editor.text = editor.richText.filter(part => typeof part === "string").join("");
 				editor.cursor = editor.text.length;
 			},
-			setDraft: (text: string, images: ImageContent[] = []) => {
+			setDraft: (text: string, images: readonly ImageContent[] = [], audios: readonly AudioContent[] = []) => {
 				editor.text = text;
 				editor.richText = [text];
-				editor.images = images;
+				editor.images = [...images];
 				editor.links = [];
+				editor.audios = [...audios];
+				editor.audioLinks = [];
 				editor.cursor = text.length;
 			},
 			setCursor: (offset: number) => {

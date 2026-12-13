@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ImageContent, UserMessage } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent, UserMessage } from "@oh-my-pi/pi-ai";
 import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { imageAttachmentSource, tagImageAttachmentSource } from "@oh-my-pi/pi-coding-agent/utils/image-source";
@@ -250,6 +250,23 @@ describe("AgentSession branching", () => {
 
 		expect(result.editorText).toBe(editorText);
 		expect(result.editorImages).toEqual(editorImages);
+	});
+
+	it("restores audio payloads in order when editing or branching from a user prompt", async () => {
+		const first: AudioContent = { type: "audio", data: "Zmlyc3Q=", mimeType: "audio/wav" };
+		const second: AudioContent = { type: "audio", data: "c2Vjb25k", mimeType: "audio/mpeg" };
+		const { session, sessionManager } = harness.create();
+		const entryId = sessionManager.appendMessage(
+			userMessage([{ type: "text", text: "Compare these recordings" }, first, IMAGE, second]),
+		);
+		sessionManager.appendMessage(assistantMessage("ok"));
+
+		const restored = await session.navigateTree(entryId);
+		expect(restored.editorAudios).toEqual([first, second]);
+		expect(restored.editorImages).toEqual([IMAGE]);
+		const branched = await session.branch(entryId);
+		expect(branched.selectedAudios).toEqual([first, second]);
+		expect(branched.selectedImages).toEqual([IMAGE]);
 	});
 
 	it("rewinds past a user prompt that is the current leaf", async () => {

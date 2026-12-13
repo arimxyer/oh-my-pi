@@ -20,6 +20,7 @@ import type { ActivityEdge } from "../../ui/transcript/activity-tree";
 import { activityLabelSummary, messageActivityLabel } from "../../ui/transcript/activity-label";
 import { StepSummary, UsageRow, type UsageRowProps } from "../../ui/overlays/panels/usage-row";
 import type { TranscriptEntry } from "../types";
+import { billedCacheRead, billedInput, billedOutput } from "../view-model/overlays/usage-row";
 
 /** A block's contribution to its activity summary. */
 export interface ToolRunMember {
@@ -283,10 +284,10 @@ export class ToolRuns {
 				(captions ??= []).push(() => StepSummary({ summary }));
 			}
 			requests++;
-			usage.input += props.usage.input;
-			usage.output += props.usage.output;
-			usage.cacheRead += props.usage.cacheRead;
-			usage.cacheWrite += props.usage.cacheWrite;
+			// Fold provider orchestration into the billed buckets before rendering the combined row.
+			usage.input += billedInput(props.usage);
+			usage.output += billedOutput(props.usage);
+			usage.cacheRead += billedCacheRead(props.usage);
 			if (props.durationMs === undefined) timed = false;
 			else durationMs += props.durationMs;
 			if (props.usage.cost === undefined) priced = false;
@@ -305,6 +306,7 @@ export class ToolRuns {
 				timestamp={timestamp}
 				turnElapsedMs={turnElapsedMs}
 				hour12={last.hour12}
+				items={last.items}
 			/>
 		);
 		if (!captions) return metrics;
