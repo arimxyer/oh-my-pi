@@ -1,7 +1,6 @@
 /** @jsxImportSource @oh-my-pi/pi-tui */
 /**
- * A request's usage under its answer: natively one quiet line (`18:02 · Δ 6.2s · in 18K · out 640 · cache 12K ·
- * ttft 0.9s · 42.1 tok/s`); in the terminal a dim metric strip with icons (`⤵ 18K  ⤴ 640  💾 12K`).
+ * Selected request facts and completed-turn totals share one dim metric strip.
  * A step caption (`display.stepSummaries`) takes its own line above the metrics once it lands.
  */
 import { type JSXNode, type Reactive, read } from "@oh-my-pi/pi-tui";
@@ -50,12 +49,13 @@ function stamp(ms: number, hour12: boolean | undefined): string {
 
 /** Output tokens per second over the request; undefined when unselected or too short to mean anything. */
 function throughput(props: RequestUsage): number | undefined {
-	if (!props.items.has("request.rate")) return undefined;
+	if (!props.usage || !props.items.has("request.rate")) return undefined;
 	return outputRate(billedOutput(props.usage), props.durationMs) ?? undefined;
 }
 
 function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: number } {
 	return (
+		props.usage !== undefined &&
 		props.items.has("request.stamp") &&
 		props.timestamp !== undefined &&
 		Number.isFinite(props.timestamp) &&
@@ -63,31 +63,40 @@ function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: nu
 	);
 }
 
-/** Turn time, tokens and ttft in display order: the native line prefixes `label`, the terminal strip shows `icon`. */
+/** Select request facts first; only facts actually rendered replace their completed-turn counterparts. */
 function sharedMetrics(props: UsageRowProps): (UsageMetric & { readonly label?: string })[] {
-	const { usage, turnElapsedMs, ttftMs, items } = props;
+	const { usage, completedTurn, turnElapsedMs, ttftMs, items } = props;
 	const metrics: (UsageMetric & { readonly label?: string })[] = [];
-	if (items.has("request.delta") && turnElapsedMs !== undefined && turnElapsedMs > 0)
-		metrics.push({ value: `Δ ${formatDuration(Math.round(turnElapsedMs))}` });
-	if (items.has("request.duration") && props.durationMs !== undefined && props.durationMs > 0)
-		metrics.push({ value: `took ${formatDuration(Math.round(props.durationMs))}` });
-	if (items.has("request.input"))
-		metrics.push({ label: "in", icon: "icon.input", value: formatNumber(billedInput(usage)) });
-	if (items.has("request.output"))
-		metrics.push({ label: "out", icon: "icon.output", value: formatNumber(billedOutput(usage)) });
-	const cacheRead = billedCacheRead(usage);
+	const delta = usage && items.has("request.delta") && turnElapsedMs !== undefined && turnElapsedMs > 0;
+	const duration = usage && items.has("request.duration") && props.durationMs !== undefined && props.durationMs > 0;
+	const input = usage && items.has("request.input");
+	const output = usage && items.has("request.output");
+	const cost = usage?.cost?.total;
+	const requestCost = items.has("request.cost") && cost !== undefined && cost > 0;
+	if (delta) metrics.push({ value: `Δ ${formatDuration(Math.round(turnElapsedMs!))}` });
+	if (duration) metrics.push({ value: `took ${formatDuration(Math.round(props.durationMs!))}` });
+	if (input) metrics.push({ label: "in", icon: "icon.input", value: formatNumber(billedInput(usage!)) });
+	if (output) metrics.push({ label: "out", icon: "icon.output", value: formatNumber(billedOutput(usage!)) });
+	const cacheRead = usage ? billedCacheRead(usage) : 0;
 	if (items.has("request.cache") && cacheRead > 0)
 		metrics.push({ label: "cache", icon: "icon.cache", value: formatNumber(cacheRead) });
-	if (items.has("request.ttft") && ttftMs && ttftMs > 0)
+	if (usage && items.has("request.ttft") && ttftMs && ttftMs > 0)
 		metrics.push({ label: "ttft", icon: "icon.time", value: `${(ttftMs / 1000).toFixed(1)}s` });
-	const cost = usage.cost?.total;
-	if (items.has("request.cost") && cost !== undefined && cost > 0) metrics.push({ value: formatCost(cost) });
-	if (props.requests !== undefined && (metrics.length > 0 || stamped(props) || throughput(props) !== undefined))
+	if (requestCost) metrics.push({ value: formatCost(cost) });
+	if (props.requests && (metrics.length > 0 || stamped(props) || throughput(props) !== undefined))
 		metrics.unshift({ value: `${props.requests} request${props.requests === 1 ? "" : "s"}` });
+	if (completedTurn) {
+		if (items.has("turn.time") && !delta && !duration && completedTurn.elapsedMs !== undefined)
+			metrics.push({ value: `turn ${formatDuration(completedTurn.elapsedMs)}` });
+		if (items.has("turn.tokens") && !(input && output))
+			metrics.push({ value: `turn ${formatNumber(completedTurn.input + completedTurn.output)} tok` });
+		if (items.has("turn.cost") && !requestCost && completedTurn.cost > 0)
+			metrics.push({ value: `turn ${formatCost(completedTurn.cost)}` });
+	}
 	return metrics;
 }
 
-/** The terminal strip's metrics: the request's selected facts in display order. */
+/** The single strip's selected request facts and remaining completed-turn facts. */
 export function usageMetrics(props: UsageRowProps): UsageMetric[] {
 	const metrics: UsageMetric[] = stamped(props) ? [{ value: stamp(props.timestamp, false) }] : [];
 	for (const { icon, value } of sharedMetrics(props)) metrics.push(icon ? { icon, value } : { value });

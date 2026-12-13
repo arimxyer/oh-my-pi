@@ -12,7 +12,7 @@ import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-ag
 import { cfgEditModelVariants } from "@oh-my-pi/pi-coding-agent/edit/settings";
 import { agentTranscriptSource } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
 import { type AgentKind, AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import { cfgDisplaySentMessageTimestamps } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { cfgDisplaySentMessageTimestamps, cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -25,6 +25,7 @@ import { IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../src/session/compaction/l
 import { SHAKE_DELTA_TYPE } from "../src/session/compaction/types";
 import { ZERO_USAGE } from "./helpers/agent-session-9";
 import { mountLayer } from "./helpers/layer-terminal";
+import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 const AGENT_ID = "Main/agent";
 const tempDir = TempDir.createSync("omp-transcript-viewer-");
@@ -133,6 +134,90 @@ it("keeps replayed sent message times stored while their visibility changes live
 	expect(await Bun.file(sessionFile).text()).toBe(saved);
 });
 
+it.each([true, false])("shares request and completed-turn metrics in the viewer, billed final: %s", async billed => {
+	cfgDisplayUsageItems.set(settings, [
+		"turn.cost",
+		"turn.tokens",
+		"turn.time",
+		"request.input",
+		"request.output",
+		"request.duration",
+	]);
+	const first = createAssistantMessage("");
+	first.content = [{ type: "toolCall", id: "usage-call", name: "bash", arguments: { command: "ls" } }];
+	first.stopReason = "toolUse";
+	first.timestamp = 2_000;
+	first.completedAt = 3_000;
+	first.usage = {
+		...first.usage,
+		input: 1_000,
+		output: 10,
+		totalTokens: 1_010,
+		cost: { ...first.usage.cost, total: 0.15 },
+	};
+	const final = createAssistantMessage(billed ? "The answer." : "");
+	final.timestamp = 4_000;
+	final.completedAt = 5_000;
+	if (billed) {
+		final.duration = 1_000;
+		final.usage = {
+			...final.usage,
+			input: 500,
+			output: 5,
+			totalTokens: 505,
+			cost: { ...final.usage.cost, total: 0.25 },
+		};
+	} else {
+		final.stopReason = "error";
+		final.errorMessage = "Provider failed";
+	}
+	const sessionFile = tempDir.join(`unified-usage-${billed}.jsonl`);
+	const messages = [
+		{ role: "user", content: "go", timestamp: 1_000 },
+		first,
+		{
+			role: "toolResult",
+			toolCallId: "usage-call",
+			toolName: "bash",
+			content: [{ type: "text", text: "a.txt" }],
+			isError: false,
+			timestamp: 3_000,
+		},
+		final,
+	];
+	await Bun.write(
+		sessionFile,
+		messages
+			.map((message, index) =>
+				JSON.stringify({
+					type: "message",
+					id: `usage-${index}`,
+					parentId: null,
+					timestamp: new Date().toISOString(),
+					message,
+				}),
+			)
+			.join("\n") + "\n",
+	);
+	const { model } = viewerModel("sub", 40, sessionFile);
+	const viewer = mountLayer(() => AgentTranscriptViewer({ model }), { columns: 180, rows: 40 });
+	teardown.push(() => viewer.dispose());
+	const rows = viewer.render(180).map(row => Bun.stripANSI(row));
+	const costRows = rows.filter(row => row.includes(billed ? "turn $0.40" : "turn $0.15"));
+	expect(costRows).toHaveLength(1);
+	if (billed) {
+		const symbols = currentTheme().symbols;
+		expect(costRows[0]).toContain(`${symbols.symbol("icon.input")} 500`);
+		expect(costRows[0]).toContain(`${symbols.symbol("icon.output")} 5`);
+		expect(costRows[0]).toContain("took");
+		expect(costRows[0]).not.toContain("turn 1.5K tok");
+	} else {
+		expect(costRows[0]).toContain("turn 1K tok");
+		expect(costRows[0]).toContain("turn 4.0s");
+		expect(costRows[0]).not.toContain("request");
+	}
+});
+
 it("names each reply's edit target in the mode its model selects", async () => {
 	cfgEditModelVariants.set(settings, { "claude-sonnet": "hashline" });
 	const editReply = (id: string, provider: string, model: string, input: string) => ({
@@ -165,16 +250,11 @@ it("names each reply's edit target in the mode its model selects", async () => {
 	const viewer = mountLayer(() => AgentTranscriptViewer({ model }), { columns: 120, rows: 40 });
 	teardown.push(() => viewer.dispose());
 
-	const heads = viewer
-		.render(120)
-		.map(row => Bun.stripANSI(row))
-		.filter(row => row.includes("Edit:"));
-	expect(heads).toEqual([
-		expect.stringContaining("src/hashline-target.ts"),
-		expect.stringContaining("src/sloppy-target.ts"),
-		expect.stringContaining("src/archived-hunk.ts"),
-		expect.stringContaining("src/legacy.ts"),
-	]);
+	const rows = viewer.render(120).map(row => Bun.stripANSI(row));
+	const paths = ["src/hashline-target.ts", "src/sloppy-target.ts", "src/archived-hunk.ts", "src/legacy.ts"];
+	for (const path of paths) expect(rows.filter(row => row.includes(path))).toHaveLength(1);
+	const toolBlocks = model.blocks().filter(block => block.kind === "tool");
+	expect(toolBlocks).toHaveLength(paths.length);
 });
 
 it("replays compaction methods, token counts, warnings and legacy handoffs alongside idle and shake markers", async () => {

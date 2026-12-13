@@ -11,6 +11,7 @@ import { STEP_SUMMARY_PURPOSE } from "@oh-my-pi/pi-coding-agent/step-summary/ste
 import { STEP_SUMMARY_MARKER } from "@oh-my-pi/pi-coding-agent/utils/caption";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
 import { DEFAULT_USAGE_ITEMS, USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
+import { currentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { createInteractiveModeContext } from "./helpers/interactive-mode-context";
 
@@ -26,9 +27,12 @@ const SECOND_USAGE_TS_LABEL = "2026-01-02 03:04:06";
 
 type Assistant = Extract<AgentMessage, { role: "assistant" }>;
 
-/** Whether `text` holds a request usage row: the turn footer also counts tokens, so its line is skipped. */
+/** Request token buckets carry their icons; a completed-turn total alone is not a request row. */
 function hasUsageRow(text: string): boolean {
-	return text.split("\n").some(line => line.includes(USAGE_LABEL) && !line.includes("this turn"));
+	const symbols = currentTheme().symbols;
+	return (
+		text.includes(`${symbols.symbol("icon.input")} ${USAGE_LABEL}`) && text.includes(symbols.symbol("icon.output"))
+	);
 }
 
 function assistant(content: Assistant["content"], input = USAGE_INPUT, timestamp = USAGE_TS): Assistant {
@@ -90,11 +94,11 @@ describe("UiHelpers.renderSessionContext token-usage row placement", () => {
 		expect(barIndex).toBeLessThan(secondUsageIndex);
 	});
 
-	it("renders no usage row when showTokenUsage is off", () => {
+	it("keeps turn totals without request token buckets when only turn facts are selected", () => {
 		const blocks = replay(readTurn(), false);
 		expect(blocks.some(hasUsageRow)).toBe(false);
-		// Last block is the read group, not a usage row.
-		expect(blocks.at(-1)).toContain("src/foo.ts");
+		expect(blocks.join("\n")).toContain("src/foo.ts");
+		expect(blocks.filter(text => text.includes("tok"))).toHaveLength(1);
 	});
 
 	it("keeps a standalone usage row, with the turn's local timestamp, below a non-read turn", () => {

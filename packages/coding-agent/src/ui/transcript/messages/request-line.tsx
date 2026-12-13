@@ -347,12 +347,3 @@ export function RequestNote(props: { readonly label: string }): JSXNode {
 		/>
 	);
 }
-
-/** The hover facts of a settled reply's request: first token, duration, request id. */
-export function requestFacts(message: AssistantMessage): string | undefined {
-	const facts: string[] = [];
-	if (message.ttft !== undefined) facts.push(`first token ${formatDuration(message.ttft)}`);
-	if (message.duration !== undefined) facts.push(`request ${formatDuration(message.duration)}`);
-	if (message.requestId) facts.push(message.requestId);
-	return facts.length > 0 ? facts.join(" · ") : undefined;
-}

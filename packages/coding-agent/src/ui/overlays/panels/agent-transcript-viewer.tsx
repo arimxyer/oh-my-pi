@@ -15,6 +15,7 @@ import type { TspSpan, TspTone } from "@oh-my-pi/pi-wire";
 import { cfgDisplaySentMessageTimestamps } from "../../../modes/settings";
 import { sanitizeErrorLine } from "../../../modes/view-model/chrome/error-block";
 import { usageItems } from "../../../modes/settings";
+import { DEFAULT_USAGE_ITEMS, requestUsage } from "../../../modes/view-model/overlays/usage-row";
 import { formatContextUsage } from "../../status/format";
 import "../../styles/panels/agent-transcript-viewer";
 import { AssistantMessageBlock } from "../../transcript/messages/assistant-message";
@@ -26,6 +27,7 @@ import { SyntheticMessage, UserMessage } from "../../transcript/messages/user-me
 import { ToolBlock } from "../../transcript/tool-block";
 import type { AgentTranscriptViewerModel, ViewerAgentStatus, ViewerBlock } from "./agent-transcript-viewer-model";
 import { applyEdit, EscCloseButton, Hints, type KeyHint } from "./common";
+import { UsageRow } from "./usage-row";
 import { actionKbd } from "../../keys/hints";
 
 /** Width native terminals truncate notices at themselves (within the native truncate's range). */
@@ -74,21 +76,30 @@ function Block(props: {
 					obfuscator={model.deps.obfuscator}
 				/>
 			);
-		case "assistant":
-			return (
-				<AssistantMessageBlock
-					model={{
-						message: block.message,
-						obfuscator: model.deps.obfuscator,
-						finalized: true,
-						expandThinking: model.expanded,
-						turnUsage: block.usage,
-						usageItems: model.deps.settings ? usageItems(model.deps.settings) : undefined,
-						actions: actions !== undefined,
-						onAction: (act, copyText) => actions?.reply(act, block.message, copyText),
-					}}
-				/>
+		case "assistant": {
+			const usage = requestUsage(
+				block.message,
+				block.turnStartedAt,
+				model.deps.settings ? usageItems(model.deps.settings) : new Set(DEFAULT_USAGE_ITEMS),
+				block.usage,
 			);
+			return (
+				<col gap="none">
+					<AssistantMessageBlock
+						model={{
+							message: block.message,
+							obfuscator: model.deps.obfuscator,
+							finalized: true,
+							expandThinking: model.expanded,
+							turnUsage: block.usage,
+							actions: actions !== undefined,
+							onAction: (act, copyText) => actions?.reply(act, block.message, copyText),
+						}}
+					/>
+					{usage && <UsageRow {...usage} hour12={model.deps.hour12} />}
+				</col>
+			);
+		}
 		case "tool":
 			return <ToolBlock call={block.call} />;
 		case "compaction":
