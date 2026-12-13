@@ -50,7 +50,6 @@ import { textContent } from "../../session/transcript/transcript-entry";
 import {
 	assistantHasVisibleContent,
 	assistantShowsError,
-	assistantUsageIsBilled,
 	normalizeToolArgs,
 	splitAssistantMessageToolTimeline,
 } from "../../session/transcript/transcript-render-helpers";
@@ -2862,9 +2861,7 @@ export class EventController {
 			this.#lastAssistantComponent = lastAssistant;
 			const turnUsage = this.#turnUsage.add(event.message);
 			if (turnUsage) lastAssistant.turnUsage.set(turnUsage);
-			const request = assistantUsageIsBilled(event.message.usage)
-				? requestUsage(event.message, this.#turnUsage.startedAt, usageItems(settings))
-				: undefined;
+			const request = requestUsage(event.message, this.#turnUsage.startedAt, usageItems(settings), turnUsage);
 			// Selected items with nothing to show (no cache reads, no ttft) draw no empty row.
 			if (request && usageMetrics(request).length > 0) {
 				const readCallIds = groupedReadUsageCallIds(event.message);

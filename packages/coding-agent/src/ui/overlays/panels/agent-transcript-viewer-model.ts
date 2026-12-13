@@ -152,6 +152,7 @@ export type ViewerBlock =
 			readonly id: string;
 			readonly message: AssistantMessage;
 			readonly usage: TurnUsageSummary | undefined;
+			readonly turnStartedAt?: number;
 	  }
 	| { readonly kind: "tool"; readonly id: string; readonly call: ToolCall }
 	| (CompactionSummary & { readonly kind: "compaction"; readonly id: string; readonly frameCount: number })
@@ -606,7 +607,7 @@ export class AgentTranscriptViewerModel {
 				}
 				case "assistant": {
 					const usage = this.#tally.add(message);
-					added.push({ kind: "assistant", id: entry.id, message, usage });
+					added.push({ kind: "assistant", id: entry.id, message, usage, turnStartedAt: this.#tally.startedAt });
 					for (const part of message.content) {
 						if (part.type !== "toolCall") continue;
 						const call = new ToolCall({

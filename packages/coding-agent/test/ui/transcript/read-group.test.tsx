@@ -24,7 +24,13 @@ import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
 import "../../../src/ui/styles/tools";
 import "../../../src/ui/styles/transcript/read-group";
-import { ReadGroup, ReadGroupBlock, type ReadPresenter, type ReadResult } from "../../../src/ui/transcript/read-group";
+import {
+	ReadGroup,
+	ReadGroupBlock,
+	type ReadPresenter,
+	type ReadResult,
+	usageLine,
+} from "../../../src/ui/transcript/read-group";
 import { USAGE_ITEMS } from "../../../src/modes/view-model/overlays/usage-row";
 
 const ALL_USAGE = new Set(USAGE_ITEMS);
@@ -161,6 +167,22 @@ if (!Bun.env.PI_UI_SCREEN_RUNNER) {
 		group.updateResult(result("ok"), false, "a");
 		expect(block().children()[0]).toBe(row);
 		expect(propsOf(row).target).toBe("Read");
+	});
+
+	test("keeps completed-turn facts inline when an attached request lacks matching data", () => {
+		const group = new ReadGroup();
+		group.updateArgs({ path: "a.ts" }, "a");
+		group.updateResult(result("contents"), false, "a");
+		group.attachUsage(["a"], {
+			usage: { ...USAGE, cost: { total: 0 } },
+			completedTurn: { input: 100, output: 20, elapsedMs: 2_000, cost: 0.25 },
+			items: new Set(["request.input", "request.duration", "request.cost", "turn.tokens", "turn.time", "turn.cost"]),
+		});
+		const line = usageLine(group.usageOf("a")!);
+		expect(line).toContain("10");
+		expect(line).toContain("turn 120 tok");
+		expect(line).toContain("turn 2.0s");
+		expect(line).toContain("turn $0.25");
 	});
 
 	test("opening a grouped Markdown preview leaves the other read folded", async () => {

@@ -7,7 +7,7 @@ import { resetSettingsForTest, Settings, settings } from "@oh-my-pi/pi-coding-ag
 import type { ExtensionRunner } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
 import { cfgDisplayUsageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
-import { USAGE_ITEMS } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
+import { USAGE_ITEMS, type UsageItem } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/usage-row";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { UiHelpers } from "@oh-my-pi/pi-coding-agent/modes/utils/ui-helpers";
 import { AgentSession, type AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -94,6 +94,29 @@ describe("usage row turn elapsed", () => {
 		expect(values).toContain("Δ 347ms");
 		expect(values.join(" ")).not.toContain("347.28381699998863");
 	});
+
+	it.each([
+		{ request: ["request.cost"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
+		{ request: ["request.cost"], data: { cost: { total: 0 } }, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
+		{ request: ["request.cost"], data: { cost: { total: 0.1 } }, retained: ["turn 1m", "turn 300 tok"] },
+		{ request: ["request.duration"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
+		{ request: ["request.input"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
+		{ request: ["request.input", "request.output"], data: {}, retained: ["turn 1m", "turn $0.25"] },
+	] satisfies { request: UsageItem[]; data: { cost?: { total: number } }; retained: string[] }[])(
+		"replaces only facts the request actually renders: $request $data",
+		({ request, data, retained }) => {
+			const metrics = usageMetrics({
+				usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, ...data },
+				completedTurn: { elapsedMs: 60_000, input: 200, output: 100, cost: 0.25 },
+				items: new Set<UsageItem>(["turn.time", "turn.tokens", "turn.cost", ...request]),
+			});
+			const turn = metrics.filter(metric => metric.value.startsWith("turn ")).map(metric => metric.value);
+			expect(turn.filter(value => !value.includes("$"))).toEqual(retained.filter(value => !value.includes("$")));
+			expect(
+				turn.filter(value => value.includes("$")).map(value => Number(value.slice(value.indexOf("$") + 1))),
+			).toEqual(retained.filter(value => value.includes("$")).map(() => 0.25));
+		},
+	);
 });
 
 describe("transcript replay turn elapsed", () => {
