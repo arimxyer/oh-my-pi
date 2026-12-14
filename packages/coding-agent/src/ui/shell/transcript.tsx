@@ -444,7 +444,7 @@ export class Transcript {
 	settle(block: TranscriptBlock): void {
 		const holds = this.#holds.get(block.node);
 		if (!holds || block.node.disposed) {
-			settleBlock(block);
+			settleTree(block.node);
 			return;
 		}
 		if (holds.requested) return;
@@ -454,7 +454,8 @@ export class Transcript {
 		untrack(() => buildTree(block.node));
 		runWithOwner(holds.owner, () =>
 			effect(() => {
-				if (!holds.pending().some(pending => pending())) untrack(() => settleBlock(block));
+				// Follow child lists so content opened lazily after settlement is final too.
+				if (!holds.pending().some(pending => pending())) settleTree(block.node);
 			}),
 		);
 	}
@@ -865,13 +866,13 @@ function sameRange(
 	return true;
 }
 
-/** Mark `block` final: its node, and the nodes Tern receives for it. */
-function settleBlock(block: TranscriptBlock): void {
-	settle(block.node);
-	// A retired block left the transcript: no native nodes to settle (like `buildTree`, never read
-	// a disposed node's children — a list that never resolved before disposal has no value).
-	if (block.node.disposed) return;
-	for (const node of block.native()) settle(node);
+/** Mark a block's whole subtree final, not only the roots the backends receive. */
+function settleTree(node: UiNode): void {
+	// A removed block may have children that never resolved: do not read them after disposal.
+	if (!node.disposed) {
+		for (const child of node.children()) settleTree(child);
+	}
+	settle(node);
 }
 
 /** Resolve every child list under `node` (disposed nodes have none). */
