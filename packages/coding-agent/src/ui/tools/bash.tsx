@@ -415,10 +415,12 @@ export interface ShellRanIn {
 interface ShellContext {
 	readonly shellPresentation?: ShellVizPresentation;
 	/**
-	 * Set when the presentation is of the run's trace (the script after any hoisted leading `cd`, not the
-	 * raw command): where it ran, held across a later result without details (an abort).
+	 * The run's trace origin, independent of frame preparation: where the executor ran the script
+	 * after any hoisted leading `cd`, held across a later result without details (an abort).
 	 */
 	readonly shellRanIn?: ShellRanIn;
+	/** The trace's script, without the executor's hoisted `cd`, for a frame still being prepared. */
+	readonly shellScript?: string;
 	readonly shellReplayEpoch?: number;
 	readonly shellStep?: { readonly focus: readonly string[] };
 	/** Takes the `shell` node's events (its view toggle and menu: layers, split, inspect). */
@@ -461,12 +463,12 @@ function ShellInput(props: {
 
 /** A presenter for a shell-like tool. */
 export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter<TArgs, BashDetails> {
-	const line = (args: TArgs | undefined, details?: BashDetails): CommandLine => {
+	const line = (args: TArgs | undefined, details?: BashDetails, command = config.command(args)): CommandLine => {
 		const partial = argsRecord(args)?.__partialJson;
 		const streamedEnv = partialEnv(typeof partial === "string" ? partial : undefined);
 		const env = config.env?.(args);
 		return commandLine(
-			config.command(args),
+			command,
 			details?.cwd ?? config.cwd?.(args),
 			streamedEnv && env ? { ...streamedEnv, ...env } : (env ?? streamedEnv),
 			details?.cwd !== undefined ? details.cdSeparator : undefined,
@@ -479,24 +481,28 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 			const cmd = line(args);
 			const started = state.executionStarted;
 			const shell = state.renderContext as ShellContext | undefined;
-			const presentation = shell?.shellPresentation;
 			return {
 				head: shellHead(config.title(args), cmd.text, callIntent(args), undefined, false),
-				body: (
-					<RunBox nodeKey="run">
-						{presentation ? (
-							<ShellInput
-								context={shell!}
-								presentation={presentation}
-								liveOrigin={state.executionStarted}
-								stream={!state.argsComplete && state.cancelled !== true}
-							/>
-						) : (
-							<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
-						)}
-						{started && <RunFoot state={state.cancelled ? "cancelled" : "running"} elapsedMs={state.elapsedMs} />}
-					</RunBox>
-				),
+				body: () => {
+					const presentation = shell?.shellPresentation;
+					return (
+						<RunBox nodeKey="run">
+							{presentation ? (
+								<ShellInput
+									context={shell!}
+									presentation={presentation}
+									liveOrigin={state.executionStarted}
+									stream={!state.argsComplete && state.cancelled !== true}
+								/>
+							) : (
+								<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
+							)}
+							{started && (
+								<RunFoot state={state.cancelled ? "cancelled" : "running"} elapsedMs={state.elapsedMs} />
+							)}
+						</RunBox>
+					);
+				},
 				preview: "children",
 				inline: true,
 				term: {
@@ -520,11 +526,9 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 			const cmd = line(args);
 			const previewLines = context?.previewLines ?? DEFAULT_PREVIEW_LINES;
 			const shell = state.renderContext as ShellContext | undefined;
-			const presentation = shell?.shellPresentation;
 			// The traced script is the command after the executor hoisted any leading `cd`,
 			// so its directory comes from where the run ran; untraced, the raw command still carries it.
 			const ranIn = shell?.shellRanIn;
-			const scriptCwd = ranIn?.cwd ?? config.cwd?.(args);
 			const prefix = ranIn ? line(args, ranIn).prefix : cmd.prefix;
 			const frozen =
 				state.cancelled === true || context?.frozen === true || (context?.frozen !== false && !state.isPartial);
@@ -538,48 +542,61 @@ export function shellPresenter<TArgs>(config: ShellConfig<TArgs>): ToolPresenter
 			const dispatches = details?.toolCommands ?? [];
 			const only = dispatches.length === 1 ? dispatches[0] : undefined;
 			const sole = only?.mode === "execute" && isSoleInvocation(config.command(args), only.tool);
-			const commandNodes = dispatches.map((dispatch, index) => {
-				const running = live && index === dispatches.length - 1;
-				const nested: ToolViewState = {
-					expanded,
-					isPartial: running,
-					argsComplete: true,
-					executionStarted: true,
-					...(state.cancelled ? { cancelled: true } : {}),
-				};
-				return (
-					<ToolCommandNode
-						nodeKey={`tool-command-${index}`}
-						input={{ dispatch, ...(sole ? { output } : {}), resolveMounted: context?.resolveToolCommandMounted }}
-						state={nested}
-					/>
-				);
-			});
-			const body: JSXNode = (
-				<RunBox nodeKey="run" tone={RUN_BOX_TONE[runStateValue]}>
-					{presentation ? (
-						<ShellInput
-							context={shell!}
-							presentation={presentation}
-							liveOrigin={state.executionStarted}
-							cwd={displayWorkdir(scriptCwd)}
+			const body = (): JSXNode => {
+				const presentation = shell?.shellPresentation;
+				const scriptCwd = ranIn?.cwd ?? config.cwd?.(args);
+				const commandNodes = dispatches.map((dispatch, index) => {
+					const running = live && index === dispatches.length - 1;
+					const nested: ToolViewState = {
+						expanded,
+						isPartial: running,
+						argsComplete: true,
+						executionStarted: true,
+						...(state.cancelled ? { cancelled: true } : {}),
+					};
+					return (
+						<ToolCommandNode
+							nodeKey={`tool-command-${index}`}
+							input={{
+								dispatch,
+								...(sole ? { output } : {}),
+								resolveMounted: context?.resolveToolCommandMounted,
+							}}
+							state={nested}
 						/>
-					) : (
-						<RunInput source={cmd.text} role="omp.tool.bash.command" lang="bash" wrap />
-					)}
-					{commandNodes}
-					{!sole && output.trim().length > 0 && (
-						<RunOutput output={output} role="omp.tool.bash.output" previewLines={previewLines} />
-					)}
-					<RunFoot
-						state={runStateValue}
-						exitCode={details?.exitCode}
-						elapsedMs={elapsedMs}
-						facts={footFacts(details, stripped.artifactId, live)}
-						meta={meta ? { ...meta, truncation: showingFull ? undefined : meta.truncation } : undefined}
-					/>
-				</RunBox>
-			);
+					);
+				});
+				return (
+					<RunBox nodeKey="run" tone={RUN_BOX_TONE[runStateValue]}>
+						{presentation ? (
+							<ShellInput
+								context={shell!}
+								presentation={presentation}
+								liveOrigin={state.executionStarted}
+								cwd={displayWorkdir(scriptCwd)}
+							/>
+						) : (
+							<RunInput
+								source={shell?.shellScript === undefined ? cmd.text : line(args, ranIn, shell.shellScript).text}
+								role="omp.tool.bash.command"
+								lang="bash"
+								wrap
+							/>
+						)}
+						{commandNodes}
+						{!sole && output.trim().length > 0 && (
+							<RunOutput output={output} role="omp.tool.bash.output" previewLines={previewLines} />
+						)}
+						<RunFoot
+							state={runStateValue}
+							exitCode={details?.exitCode}
+							elapsedMs={elapsedMs}
+							facts={footFacts(details, stripped.artifactId, live)}
+							meta={meta ? { ...meta, truncation: showingFull ? undefined : meta.truncation } : undefined}
+						/>
+					</RunBox>
+				);
+			};
 			const timedOut = details?.timedOut === true;
 			const warning = outputNotices(
 				meta ? { ...meta, truncation: showingFull ? undefined : meta.truncation } : undefined,

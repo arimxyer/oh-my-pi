@@ -1,14 +1,21 @@
 /** A bash call's shell presentation across its result frames. */
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { executeBash } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
+import { RunTrace, Shell } from "@oh-my-pi/pi-natives";
 import { createRoot, effect } from "@oh-my-pi/pi-tui";
+import { staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
+import { PLAIN_THEME } from "@oh-my-pi/pi-tui/theme/plain";
 import { TempDir } from "@oh-my-pi/pi-utils";
-import { isShellTrace, type ShellVizPresentation } from "@oh-my-pi/pi-wire";
-import { attachedShellVisualization, persistedShellTrace } from "../../../src/tools/shell-viz";
+import { isShellTrace, type ShellTrace, type ShellVizPresentation } from "@oh-my-pi/pi-wire";
+import { SecretObfuscator } from "../../../src/secrets/obfuscator";
+import type { ShellInspectorSource } from "../../../src/ui/apps/shell-visualizer/model";
+import { attachShellTrace, attachedShellVisualization, persistedShellTrace } from "../../../src/tools/shell-viz";
 import "../../../src/ui/tools";
 import { ToolCall } from "../../../src/ui/transcript/tool-block";
 import { liveAfterGc } from "../../helpers/gc";
+import { contextDisplay, createInteractiveModeContext, renderTranscript } from "../../helpers/interactive-mode-context";
+import { plainToolRows } from "../tools/screens";
 
 /**
  * Run `command` and give its final result to a card, as a session does: the persisted trace is what
@@ -60,6 +67,215 @@ describe("a bash call's shell presentation", () => {
 	afterEach(() => {
 		tempDir.removeSync();
 		resetSettingsForTest();
+	});
+
+	it("prepares only the latest trace when a hidden activity body opens", async () => {
+		const script = "for n in 1 2 3; do printf 'lazy-row-%s\\n' \"$n\"; done";
+		const shell = new Shell({ sessionEnv: { PATH: "/nonexistent" } });
+		const live = new RunTrace(script);
+		const snapshot = (): ShellTrace => {
+			const trace: unknown = JSON.parse(live.snapshot());
+			if (!isShellTrace(trace)) throw new Error("Expected a native trace");
+			attachShellTrace(trace, live);
+			return trace;
+		};
+		const advance = async (): Promise<void> => {
+			const revision = live.version();
+			const result = await shell.run({ command: script, trace: live, timeoutMs: 500 });
+			expect(result.exitCode).toBe(0);
+			expect(live.version()).toBeGreaterThan(revision);
+		};
+		await advance();
+		const present = spyOn(live, "present");
+		const presentAsync = spyOn(live, "presentAsync");
+		const owned = createRoot(dispose => ({ dispose, ctx: createInteractiveModeContext() }));
+		try {
+			const ctx = owned.ctx;
+			contextDisplay(ctx).toolActivity.set("grouped");
+			const pending = ctx.presentToolCall({
+				id: "lazy-shell",
+				name: "bash",
+				args: { command: script, i: "Read synthetic rows" },
+				tool: undefined,
+				cwd: tempDir.path(),
+			});
+			pending.setArgsComplete("lazy-shell");
+			pending.setExecutionStarted("lazy-shell");
+			const call = pending.call;
+			if (!call) throw new Error("Expected a real tool call");
+			// Completed builtin-only runs marked partial exercise the live, synchronous presentation path
+			// without a long-running child. Reusing the run advances its native revision deterministically.
+			const publish = (): void =>
+				pending.updateResult(
+					{ content: [{ type: "text", text: "lazy-body-output\n" }], details: { trace: snapshot() } },
+					true,
+					"lazy-shell",
+				);
+			const metadata = (): string => {
+				expect(call.activity().detail).not.toContain("lazy-body-output");
+				expect(call.summary()).toBe("Read synthetic rows");
+				return renderTranscript(ctx).join("\n");
+			};
+			publish();
+			expect(metadata()).toContain("▸ 1 tool call");
+			expect(metadata()).not.toContain("lazy-body-output");
+			expect(present).not.toHaveBeenCalled();
+			expect(presentAsync).not.toHaveBeenCalled();
+
+			await advance();
+			publish();
+			metadata();
+			expect(present).not.toHaveBeenCalled();
+			expect(presentAsync).not.toHaveBeenCalled();
+
+			ctx.toggleToolRuns();
+			call.setExpanded(true);
+			expect(metadata()).toContain("lazy-body-output");
+			expect(present).toHaveBeenCalledTimes(1);
+			const first = presentationOf(call)!;
+			expect(first.timeline.length).toBeGreaterThan(0);
+			metadata();
+			expect(presentationOf(call)).toBe(first);
+			expect(present).toHaveBeenCalledTimes(1);
+
+			ctx.toggleToolRuns();
+			expect(metadata()).not.toContain("lazy-body-output");
+			await advance();
+			publish();
+			metadata();
+			expect(present).toHaveBeenCalledTimes(1);
+			expect(presentAsync).not.toHaveBeenCalled();
+
+			ctx.toggleToolRuns();
+			expect(metadata()).toContain("lazy-body-output");
+			const latest = presentationOf(call)!;
+			expect(latest).not.toBe(first);
+			expect(latest.timeline.length).toBeGreaterThan(first.timeline.length);
+			expect(present).toHaveBeenCalledTimes(2);
+			metadata();
+			expect(present).toHaveBeenCalledTimes(2);
+
+			await advance();
+			const concise = new ToolCall({ id: "concise-shell", name: "bash", args: { command: script } });
+			try {
+				concise.setExecutionStarted();
+				concise.setPresentation("concise");
+				concise.updateResult(
+					{ content: [{ type: "text", text: "lazy-body-output\n" }], details: { trace: snapshot() } },
+					true,
+				);
+				concise.activity();
+				concise.summary();
+				const env = staticEnvironment(PLAIN_THEME);
+				expect(plainToolRows(concise, env).join("\n")).not.toContain("lazy-body-output");
+				expect(present).toHaveBeenCalledTimes(2);
+				concise.setExpanded(true);
+				concise.setPresentation("full");
+				expect(plainToolRows(concise, env).join("\n")).toContain("lazy-body-output");
+				expect(present).toHaveBeenCalledTimes(3);
+				expect(presentAsync).not.toHaveBeenCalled();
+			} finally {
+				concise.dispose();
+			}
+		} finally {
+			owned.dispose();
+			present.mockRestore();
+			presentAsync.mockRestore();
+			await shell.abort();
+		}
+	});
+
+	it("keeps inspector demand independent and preserves host overrides and redaction", async () => {
+		const command = "printf 'synthetic-private-value\\n'";
+		const run = await executeBash(command, { cwd: tempDir.path(), timeout: 5000, onTrace: () => {} });
+		const trace = run.trace && persistedShellTrace(run.trace);
+		const live = trace && attachedShellVisualization(trace);
+		if (!trace || !live) throw new Error("Expected a real native trace");
+		const present = spyOn(live, "present");
+		const presentAsync = spyOn(live, "presentAsync");
+		const inspected: { source?: ShellInspectorSource } = {};
+		const owned = createRoot(dispose => {
+			const call = new ToolCall({
+				id: "inspected",
+				name: "bash",
+				args: { command },
+				inspectShell: source => {
+					inspected.source = source;
+					return { close: () => (inspected.source = undefined) };
+				},
+			});
+			call.setExecutionStarted();
+			call.setActivityVisible(false);
+			call.updateResult(
+				{ content: [{ type: "text", text: "synthetic-private-value\n" }], details: { trace } },
+				true,
+			);
+			return { dispose, call };
+		});
+		try {
+			const call = owned.call;
+			call.activity();
+			call.summary();
+			expect(present).not.toHaveBeenCalled();
+			call.setRenderContext({
+				shellPresentation: undefined,
+				shellRanIn: undefined,
+				shellReplayEpoch: undefined,
+				shellStep: undefined,
+				shellEvent: undefined,
+			});
+			const context = call.state().renderContext;
+			expect(context?.shellPresentation).toBeUndefined();
+			expect(context?.shellRanIn).toBeUndefined();
+			expect(context?.shellReplayEpoch).toBeUndefined();
+			expect(context?.shellStep).toBeUndefined();
+			expect(context?.shellEvent).toBeUndefined();
+			call.activity();
+			call.summary();
+			expect(present).not.toHaveBeenCalled();
+
+			call.shellVizAction("inspect");
+			const inspector = inspected.source;
+			if (!inspector) throw new Error("Expected the inspector source");
+			expect(inspector.presentation()?.timeline.length).toBeGreaterThan(0);
+			expect(present).toHaveBeenCalledTimes(1);
+			expect(call.facts.activityVisible()).toBe(false);
+			call.closeShellInspector();
+			expect(inspected.source).toBeUndefined();
+
+			const obfuscator = new SecretObfuscator([], "K".repeat(43));
+			const named = obfuscator.registerNamedSecret("synthetic", "synthetic-private-value");
+			const redacted = new ToolCall({
+				id: "redacted",
+				name: "bash",
+				args: { command: `printf '${named}\\n'` },
+				obfuscator: () => obfuscator,
+			});
+			try {
+				redacted.setExecutionStarted();
+				redacted.setActivityVisible(false);
+				redacted.updateResult(
+					{
+						content: [{ type: "text", text: "synthetic-private-value\n" }],
+						details: { trace, cwd: "/synthetic-private-value" },
+					},
+					true,
+				);
+				expect(redacted.summary()).not.toContain("synthetic-private-value");
+				expect(redacted.activity().detail).not.toContain("synthetic-private-value");
+				expect(redacted.state().renderContext?.shellRanIn).toBeUndefined();
+				expect(redacted.state().renderContext?.shellScript).toBeUndefined();
+				expect(presentationOf(redacted)).toBeUndefined();
+				expect(present).toHaveBeenCalledTimes(1);
+				expect(presentAsync).not.toHaveBeenCalled();
+			} finally {
+				redacted.dispose();
+			}
+		} finally {
+			owned.dispose();
+			present.mockRestore();
+			presentAsync.mockRestore();
+		}
 	});
 
 	it("keeps showing what a stopped command ran once its last result arrives without a trace", async () => {
@@ -118,19 +334,29 @@ describe("a bash call's shell presentation", () => {
 		const firstOutput = (trace.history?.findIndex(event => event.kind === "Output") ?? -1) + 1;
 		expect(firstOutput).toBeGreaterThan(0);
 
-		const call = new ToolCall({ id: "restored", name: "bash", args: { command } });
+		const rawCommand = `cd ${tempDir.path()}; ${command}`;
+		const args = { command: rawCommand, env: { LAZY_TEST: "safe" } };
+		const origin = { cwd: tempDir.path(), cdSeparator: ";" };
+		const call = new ToolCall({ id: "restored", name: "bash", args });
 		call.setArgsComplete();
-		call.updateResult({ content: [{ type: "text", text: "Stored result\n" }], details: { trace } }, false);
-		expect(call.view()?.head?.command).toBe(command);
+		call.updateResult({ content: [{ type: "text", text: "Stored result\n" }], details: { ...origin, trace } }, false);
+		expect(call.view()?.head?.command).toContain(rawCommand);
 		expect(presentationOf(call)).toBeUndefined();
+		const coldRows = plainToolRows(call, staticEnvironment(PLAIN_THEME)).join("\n");
+		expect(coldRows.match(/\bcd /g)).toHaveLength(1);
+		expect(coldRows).toContain('LAZY_TEST="safe"');
+		expect(coldRows).toContain("printf 'first\\n'");
 
 		const live = await nextPresentation(call, frame => frame.timeline.length > 0);
 		expect(live.rows.some(row => row.state === "ok")).toBe(true);
 		expect(live.output).toBe("Stored result\n");
 
-		const rebuilt = new ToolCall({ id: "rebuilt", name: "bash", args: { command } });
+		const rebuilt = new ToolCall({ id: "rebuilt", name: "bash", args });
 		rebuilt.setArgsComplete();
-		rebuilt.updateResult({ content: [{ type: "text", text: "Rebuilt result\n" }], details: { trace } }, false);
+		rebuilt.updateResult(
+			{ content: [{ type: "text", text: "Rebuilt result\n" }], details: { ...origin, trace } },
+			false,
+		);
 		expect(presentationOf(rebuilt)?.output).toBe("Rebuilt result\n");
 
 		call.shellVizAction(`seek:${firstOutput}`);

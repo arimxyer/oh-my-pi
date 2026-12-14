@@ -210,7 +210,6 @@ describe("PR 3: tool-card spinners, clocks, and historical replay", () => {
 		const bashTerm = bashReplay.term as unknown as BashTerm;
 		expect(bashTerm.liveClock).toBe(false);
 		expect(bashTerm.outcome).not.toBe("running");
-		expect(JSON.stringify(bashReplay.body)).not.toContain("In background");
 
 		// wait cancelled
 		const waitView = waitPresenter.result!(
