@@ -109,6 +109,52 @@ describe("Transcript", () => {
 		expect(transcript.separator(a.node, c1.node)).toBe(1);
 	});
 
+	it("settles nested content after its hold and follows later lazy children", () => {
+		const transcript = new Transcript();
+		const pending = signal(true);
+		const open = signal(false);
+		let built = 0;
+		let child: UiNode | undefined;
+		const block = transcript.append(() => {
+			holdSettle(pending);
+			return (
+				<col>
+					<col>
+						{() => {
+							if (!open()) return undefined;
+							built++;
+							return (child = (<text text="completed" />) as UiNode);
+						}}
+					</col>
+				</col>
+			);
+		});
+		const nested = content(block).children()[0]!;
+		transcript.settle(block);
+		expect(isSettled(block.node)).toBe(false);
+		expect(isSettled(nested)).toBe(false);
+		expect(built).toBe(0);
+
+		pending.set(false);
+		expect(isSettled(block.node)).toBe(true);
+		expect(isSettled(nested)).toBe(true);
+		open.set(true);
+		expect(isSettled(child!)).toBe(true);
+		const first = child!;
+		open.set(false);
+		expect(first.disposed).toBe(true);
+		open.set(true);
+		expect(child).not.toBe(first);
+		expect(isSettled(child!)).toBe(true);
+		expect(built).toBe(2);
+
+		transcript.remove(block);
+		open.set(false);
+		transcript.settle(block);
+		expect(child!.disposed).toBe(true);
+		expect(built).toBe(2);
+	});
+
 	it("puts an inline block's children in Tern's main region themselves", () => {
 		const transcript = new Transcript();
 		transcript.append(

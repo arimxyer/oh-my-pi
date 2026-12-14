@@ -481,7 +481,7 @@ export class Transcript {
 	settle(block: TranscriptBlock): void {
 		const holds = this.#holds.get(block.node);
 		if (!holds || block.node.disposed) {
-			settleBlock(block);
+			settleTree(block.node);
 			return;
 		}
 		if (holds.requested) return;
@@ -492,12 +492,20 @@ export class Transcript {
 		const hasPending = () => holds.pending().some(pending => pending());
 		let initial = true;
 		let queued = false;
+		let followed = false;
+		// Follow child lists so content opened lazily after settlement is final too. Its own effect never
+		// reads the holds, so a hold registered during a child read cannot re-enter it.
+		const settleAndFollow = (): void => {
+			if (followed) return;
+			followed = true;
+			runWithOwner(holds.owner, () => effect(() => settleTree(block.node)));
+		};
 		const recheck = (): void => {
 			try {
 				if (block.node.disposed || hasPending()) return;
 				// Releasing the last hold may expose content with holds of its own.
 				buildTree(block.node);
-				if (!hasPending()) settleBlock(block);
+				if (!hasPending()) settleAndFollow();
 			} finally {
 				queued = false;
 			}
@@ -506,7 +514,7 @@ export class Transcript {
 			effect(() => {
 				if (hasPending()) return;
 				if (initial) {
-					untrack(() => settleBlock(block));
+					untrack(settleAndFollow);
 				} else if (!queued) {
 					// Mounting or disposing children can change the holds during a child read.
 					queued = true;
@@ -929,13 +937,13 @@ function sameRange(
 	return true;
 }
 
-/** Mark `block` final: its node, and the nodes Tern receives for it. */
-function settleBlock(block: TranscriptBlock): void {
-	settle(block.node);
-	// A retired block left the transcript: no native nodes to settle (like `buildTree`, never read
-	// a disposed node's children — a list that never resolved before disposal has no value).
-	if (block.node.disposed) return;
-	for (const node of block.native()) settle(node);
+/** Mark a block's whole subtree final, not only the roots the backends receive. */
+function settleTree(node: UiNode): void {
+	// A removed block may have children that never resolved: do not read them after disposal.
+	if (!node.disposed) {
+		for (const child of node.children()) settleTree(child);
+	}
+	settle(node);
 }
 
 /** Resolve every child list under `node` (disposed nodes have none). */
