@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as path from "node:path";
 import { TempDir } from "@oh-my-pi/pi-utils";
 import type { SessionData } from "../src/export/html";
@@ -10,6 +10,7 @@ import {
 	shareSession,
 } from "../src/export/share";
 import { SecretObfuscator } from "../src/secrets/obfuscator";
+import { DraftStash } from "../src/session/draft-stash";
 import type { SessionEntry, SessionHeader } from "../src/session/session-entries";
 import { SessionManager } from "../src/session/session-manager";
 
@@ -52,11 +53,11 @@ function sessionData(entries: SessionEntry[], leafId: string, header: Partial<Se
 }
 
 function manager(data: SessionData): SessionManager {
-	return {
-		getHeader: () => data.header,
-		getEntries: () => data.entries,
-		getLeafId: () => data.leafId,
-	} as SessionManager;
+	const sm = SessionManager.inMemory();
+	spyOn(sm, "getHeader").mockReturnValue(data.header);
+	spyOn(sm, "getEntriesView").mockReturnValue(data.entries);
+	spyOn(sm, "getLeafId").mockReturnValue(data.leafId);
+	return sm;
 }
 
 function snapshot(entries: SessionEntry[], obfuscator?: SecretObfuscator, header?: Partial<SessionHeader>): string {
@@ -387,6 +388,138 @@ async function decodeUpload(url: string, uploaded: Uint8Array<ArrayBuffer>): Pro
 }
 
 describe("shareSession", () => {
+	test("sealed snapshots omit active and removed drafts with or without secret redaction", async () => {
+		using tempDir = TempDir.createSync("omp-share-drafts-");
+		const file = tempDir.join("session.jsonl");
+		const save = (id: string, parentId: string, text: string) =>
+			entry(
+				id,
+				{
+					type: "custom",
+					customType: "draft-stash",
+					data: {
+						sessionId: "t",
+						operation: "save",
+						draft: {
+							id: `PRIVATE_ID_${id}`,
+							createdAt: 1,
+							richText: [text],
+							images: [{ data: Buffer.from(`PRIVATE_IMAGE_${id}`).toString("base64"), mimeType: "image/png" }],
+							imageLinks: [`/PRIVATE_IMAGE_${id}.png`],
+							audios: [
+								{
+									type: "audio",
+									data: Buffer.from(`PRIVATE_AUDIO_${id}`).toString("base64"),
+									mimeType: "audio/wav",
+								},
+							],
+							audioLinks: [`/PRIVATE_AUDIO_${id}.wav`],
+						},
+					},
+				},
+				parentId,
+			);
+		const entries = [
+			messageEntry("before", null, "before stash"),
+			save("active", "before", "PRIVATE_ACTIVE_TEXT"),
+			messageEntry("accepted", "active", "submitted draft text"),
+			save("submitted", "accepted", "submitted draft text"),
+			entry(
+				"remove-submitted",
+				{
+					type: "custom",
+					customType: "draft-stash",
+					data: {
+						sessionId: "t",
+						operation: "remove",
+						id: "PRIVATE_ID_submitted",
+					},
+				},
+				"submitted",
+			),
+			save("removed", "remove-submitted", "PRIVATE_REMOVED_TEXT"),
+			entry(
+				"remove",
+				{
+					type: "custom",
+					customType: "draft-stash",
+					data: {
+						sessionId: "t",
+						operation: "remove",
+						id: "PRIVATE_ID_removed",
+					},
+				},
+				"removed",
+			),
+			entry(
+				"public",
+				{ type: "custom", customType: "extension-state", data: { keep: "public" }, activeLeafId: "active" },
+				"remove",
+			),
+			entry(
+				"notice",
+				{ type: "custom_message", customType: "notice", content: "public notice", display: true },
+				"public",
+			),
+			messageEntry("side", "before", "side branch share-redact-me"),
+			save("leaf", "notice", "PRIVATE_LEAF_TEXT"),
+			entry("probe", { type: "custom", customType: "probe", activeLeafId: "leaf" }, "side"),
+		];
+		const data = sessionData(entries, "leaf", { cwd: tempDir.path() });
+		const persisted = `${[data.header, ...entries].map(entry => JSON.stringify(entry)).join("\n")}\n`;
+		await Bun.write(file, persisted);
+		const sm = await SessionManager.open(file, undefined, undefined, { suppressBreadcrumb: true });
+		try {
+			const stash = new DraftStash(sm);
+			const saved = structuredClone(stash.list());
+			expect(saved).toHaveLength(2);
+			const originalEntries = JSON.stringify(sm.getEntriesView());
+			const key = await makeKey();
+			for (const obfuscator of [undefined, new SecretObfuscator([]), redactor("share-redact-me")]) {
+				const sealed = await sealToFit(key, buildShareSnapshot(sm, { obfuscator }), SERVER_MAX_SEALED_BYTES);
+				const opened = await open(key, sealed.sealed);
+				const flat = JSON.stringify(opened);
+				expect(flat).not.toContain("draft-stash");
+				expect(flat).not.toContain("PRIVATE_");
+				for (const id of ["active", "submitted", "removed", "leaf"]) {
+					for (const media of ["IMAGE", "AUDIO"]) {
+						expect(flat).not.toContain(Buffer.from(`PRIVATE_${media}_${id}`).toString("base64"));
+					}
+				}
+				expect(opened.leafId).toBe("notice");
+				expect(opened.entries.map(entry => entry.id)).toEqual([
+					"before",
+					"accepted",
+					"public",
+					"notice",
+					"side",
+					"probe",
+				]);
+				expect(opened.entries[1]).toMatchObject({
+					parentId: "before",
+					message: { content: [{ type: "text", text: "submitted draft text" }] },
+				});
+				expect(opened.entries[2]).toMatchObject({
+					customType: "extension-state",
+					parentId: "accepted",
+					activeLeafId: "before",
+				});
+				expect(opened.entries[3]).toMatchObject({ content: "public notice", parentId: "public" });
+				expect(opened.entries[5]).toMatchObject({ parentId: "side", activeLeafId: "notice" });
+				if (obfuscator?.hasSecrets()) expect(flat).not.toContain("share-redact-me");
+				else {
+					expect(flat).toContain("share-redact-me");
+					expect(opened.entries[2]).toHaveProperty("data", { keep: "public" });
+				}
+			}
+			expect(stash.list()).toEqual(saved);
+			expect(JSON.stringify(sm.getEntriesView())).toBe(originalEntries);
+			expect(await Bun.file(file).text()).toBe(persisted);
+		} finally {
+			await sm.close();
+		}
+	});
+
 	test("omits persisted cache-routing keys from sealed uploads regardless of secret redaction", async () => {
 		using tempDir = TempDir.createSync("omp-share-cache-keys-");
 		const file = tempDir.join("session.jsonl");
