@@ -373,7 +373,8 @@ function paintWait(node: UiNode, cx: PaintContext): Block {
 		truncate(statusLine(theme, { glyph, title: "Wait", meta: [...meta, ...runMeta] }), width);
 	if (!wait) return { rows: [line(activityLead(cx, "execution", "pending")), ...reports] };
 	if (wait.kind === "run") return { rows: [line(activityLead(cx, "execution", "running")), ...reports] };
-	if (wait.kind === "interrupted") return { rows: [line(activityLead(cx, "execution", "interrupted"), ["interrupted by message"])] };
+	if (wait.kind === "interrupted")
+		return { rows: [line(activityLead(cx, "execution", "interrupted"), ["interrupted by message"])] };
 	if (wait.kind === "empty")
 		return {
 			rows: [

@@ -14,6 +14,7 @@ import type {
 } from "./types";
 
 const DRAFT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAX_ACTION_BYTES = 64 * 1024;
 
 function targetId(url: InternalUrl): string {
 	const id = url.rawHost;
@@ -83,7 +84,7 @@ export class StashProtocolHandler implements ProtocolHandler {
 		backing: "virtual",
 		selectors: "lines",
 		immutable: false,
-		write: { via: "handler", payload: "verbatim", scope: "workspace", tier: () => "exec", maxBytes: 65536 },
+		write: { via: "handler", payload: "verbatim", scope: "workspace", tier: () => "exec" },
 	};
 
 	promptDoc(): string {
@@ -114,6 +115,9 @@ export class StashProtocolHandler implements ProtocolHandler {
 
 	async write(url: InternalUrl, content: string, context?: WriteContext): Promise<InternalWriteResult> {
 		const id = targetId(url);
+		if (Buffer.byteLength(content, "utf-8") > MAX_ACTION_BYTES) {
+			throw new Error(`Stash action exceeds ${MAX_ACTION_BYTES} bytes.`);
+		}
 		const request: unknown = JSON.parse(content);
 		if (!request || typeof request !== "object" || Array.isArray(request))
 			throw new Error("Use a JSON stash action.");

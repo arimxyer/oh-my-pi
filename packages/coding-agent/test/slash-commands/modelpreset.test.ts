@@ -3,7 +3,6 @@ import { Effort } from "@oh-my-pi/pi-ai";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
 import { saveModelPreset } from "@oh-my-pi/pi-coding-agent/config/model-presets";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { cfgDefaultThinkingLevel } from "@oh-my-pi/pi-coding-agent/session/settings";
 import type { JSXNode } from "@oh-my-pi/pi-tui";
 import { printRows } from "../../src/ui/print-rows";
 import { initTheme } from "../../src/ui/theme/service";
@@ -20,6 +19,7 @@ function savedSettings(): Settings {
 	settings.setModelRole("slow", OPUS);
 	settings.setModelRole("review", "@slow:high");
 	saveModelPreset(settings, "work");
+	settings.setSessionModelPreset({ preset: "work" });
 	return settings;
 }
 
@@ -28,7 +28,7 @@ const session = () => ({ isStreaming: false, model, configuredThinkingLevel: () 
 describe("/modelpreset status", () => {
 	beforeAll(() => initTheme());
 
-	it("reports matching roles separately from session-only model and thinking changes without changing settings", async () => {
+	it("reports the session preset separately from the live model and thinking level without changing settings", async () => {
 		const settings = savedSettings();
 		const revision = settings.revision;
 		const h = acpSlash(session(), { settings });
@@ -46,20 +46,20 @@ describe("/modelpreset status", () => {
 		expect(settings.revision).toBe(revision);
 	});
 
-	it.each(["role", "thinking"])(
-		"reports custom after the %s configuration no longer matches a saved preset",
-		async change => {
-			const settings = savedSettings();
-			if (change === "role") settings.setModelRole("slow", SONNET);
-			else cfgDefaultThinkingLevel.set(settings, Effort.Medium);
-			const h = acpSlash(session(), { settings });
+	it.each(["role", "thinking"])("reports custom after a session %s edit over its preset", async change => {
+		const settings = savedSettings();
+		settings.setSessionModelPreset(
+			change === "role"
+				? { preset: "work", roles: { slow: SONNET } }
+				: { preset: "work", defaultThinkingLevel: Effort.Medium },
+		);
+		const h = acpSlash(session(), { settings });
 
-			await h.run("/modelpreset status");
+		await h.run("/modelpreset status");
 
-			expect(h.printed()).toContain("Current preset: custom");
-			expect(h.printed()).not.toContain("Current preset: work");
-		},
-	);
+		expect(h.printed()).toContain("Current preset: custom");
+		expect(h.printed()).not.toContain("Current preset: work");
+	});
 
 	it("shows unassigned roles when no preset or live model exists", async () => {
 		const h = acpSlash(
@@ -103,11 +103,9 @@ describe("/modelpreset status", () => {
 });
 
 describe("/modelpreset list", () => {
-	it("marks the current configuration match and removes the marker after a role edit", async () => {
+	it("marks the selected session preset and removes the marker after a session role edit", async () => {
 		const settings = savedSettings();
-		settings.setModelRole("slow", SONNET);
 		saveModelPreset(settings, "fast");
-		settings.setModelRole("slow", OPUS);
 		const h = acpSlash(session(), { settings });
 
 		await h.run("/modelpreset list");
@@ -115,7 +113,7 @@ describe("/modelpreset list", () => {
 		expect(h.printed()).toContain("work (current)");
 		expect(h.printed()).not.toContain("fast (current)");
 		h.output.mockClear();
-		settings.setModelRole("review", SONNET);
+		settings.setSessionModelPreset({ preset: "work", roles: { review: SONNET } });
 		await h.run("/modelpreset list");
 		expect(h.printed()).toContain("Current preset: custom");
 		expect(h.printed()).not.toContain("(current)");
