@@ -173,6 +173,28 @@ describe("usage status-line segment", () => {
 		for (const part of ["2%", "5h", "7d"]) expect(content).not.toContain(part);
 	});
 
+	it.each([
+		["google-ai-ultra", 12.34, "12.3% used", "muted"],
+		["google-ai-ultra", 79.9, "79.9% used", "muted"],
+		["google-ai-ultra", 80, "80% used", "warning"],
+		["google-ai-ultra", 94.9, "94.9% used", "warning"],
+		["google-ai-ultra", 95, "95% used", "error"],
+		["cursor", 1.88, "1%", "muted"],
+		["cursor", 80, "80%", "error"],
+	] as const)("shares %s monthly quota text and tone at %s percent", (provider, percent, text, tone) => {
+		const facts = statusFacts({
+			model: { id: "test", provider, thinking: false },
+			quota: { monthly: { percent, resetHours: 48 } },
+		});
+		const rows = quotaRows(facts);
+		const spans = segmentView("usage", facts, effectiveStatusSettings({ preset: "custom" }))?.spans;
+		expect(rows[0]?.spans).toContainEqual({ t: text, s: tone });
+		expect(spans).toContainEqual({ t: text, s: tone });
+		const row = rows[0]?.spans.map(span => span.t).join("");
+		if (provider === "cursor") expect(row).toBe(`mo ${text} (2d)`);
+		else expect(row).toBe(text);
+	});
+
 	it("uses a distinct error color at the eighty-percent threshold", () => {
 		const percentStyle = (percent: number) =>
 			segmentView(
@@ -193,12 +215,12 @@ describe("usage status-line segment", () => {
 			resetCredits: { bankedCount: 2, redeemableCount: 0, unavailableReason: "Wait · cooldown" },
 			balances: [{ label: "Prepaid", amount: "100 credits left" }],
 		};
-		const rows = quotaRows(quota);
+		const rows = quotaRows({ quota });
 		expect(rows.map(row => row.id)).toEqual(["tier", "5h", "7d", "resets", "balance"]);
 		expect(rows[0]?.spans.map(span => span.t).join("")).toBe("Team · West");
 		expect(rows[3]?.spans.map(span => span.t).join("")).toContain("Wait · cooldown");
 		expect(rows[4]?.spans.map(span => span.t).join("")).toContain("100 credits left");
-		expect(quotaRows(quota, false).some(row => row.id === "resets")).toBe(false);
+		expect(quotaRows({ quota }, false).some(row => row.id === "resets")).toBe(false);
 		expect(quotaRows(undefined)).toEqual([]);
 	});
 
@@ -235,7 +257,7 @@ describe("usage status-line segment", () => {
 			Date.now(),
 		);
 		expect(quota).toEqual({ tier: "Team" });
-		expect(quotaRows(quota).map(row => row.id)).toEqual(["tier"]);
+		expect(quotaRows({ quota }).map(row => row.id)).toEqual(["tier"]);
 		expect(quotaText(quota)).toBeNull();
 		expect(
 			quotaFromReports(

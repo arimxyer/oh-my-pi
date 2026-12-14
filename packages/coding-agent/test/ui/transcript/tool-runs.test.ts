@@ -344,6 +344,7 @@ describe("grouped tool activity", () => {
 	it("opens the newest run with its children still folded, then folds that run on the next press", () => {
 		const ctx = createInteractiveModeContext();
 		contextDisplay(ctx).toolActivity.set("grouped");
+		expect(ctx.toggleNewestToolCard()).toBe(false);
 		bash(ctx, "one", "first-output");
 		bash(ctx, "two", Array.from({ length: 30 }, (_, i) => `second ${i}`).join("\n"));
 		expect(ctx.toggleNewestToolCard()).toBe(true);
@@ -358,6 +359,20 @@ describe("grouped tool activity", () => {
 		const folded = renderTranscript(ctx).join("\n");
 		expect(folded).toContain("▸ 2 tool calls");
 		expect(folded).not.toContain("second 29");
+	});
+
+	it.each(["detailed", "concise"] as const)("toggles only the newest card in terminal %s mode", activity => {
+		const ctx = createInteractiveModeContext();
+		contextDisplay(ctx).toolActivity.set(activity);
+		expect(ctx.toggleNewestToolCard()).toBe(false);
+		bash(ctx, "first", Array.from({ length: 40 }, (_, i) => `first row ${i}`).join("\n"));
+		bash(ctx, "second", Array.from({ length: 40 }, (_, i) => `second row ${i}`).join("\n"));
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		const open = renderTranscript(ctx).join("\n");
+		expect(open).toContain("second row 20");
+		expect(open).not.toContain("first row 20");
+		expect(ctx.toggleNewestToolCard()).toBe(true);
+		expect(renderTranscript(ctx).join("\n")).not.toContain("second row 20");
 	});
 
 	it.each([100, 34])("pins exact action and group titles at width %s, and folds each independently", columns => {

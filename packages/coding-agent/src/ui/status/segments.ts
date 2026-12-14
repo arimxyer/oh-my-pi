@@ -599,10 +599,11 @@ function resetSpan(value: number, unit: "m" | "h"): string {
 
 /** Separately readable quota rows, shared by the status bar and the provider sidebar. */
 export function quotaRows(
-	quota: StatusFacts["quota"],
+	facts: Pick<StatusFacts, "quota" | "model"> | undefined,
 	showResetCredits = true,
-	monthlyAsUsed = false,
 ): readonly { readonly id: string; readonly spans: readonly TspSpan[] }[] {
+	const quota = facts?.quota;
+	const monthlyAsUsed = facts?.model?.provider === "google-ai-ultra";
 	const resets = showResetCredits ? quota?.resetCredits : undefined;
 	const limited = quota?.limitedAccounts;
 	if (!quota) return [];
@@ -664,11 +665,7 @@ export function quotaRows(
 }
 
 function usageSeg(input: SegInput): SegView | null {
-	const groups = quotaRows(
-		input.facts.quota,
-		input.options.usage?.showResetCredits !== false,
-		input.facts.model?.provider === "google-ai-ultra",
-	);
+	const groups = quotaRows(input.facts, input.options.usage?.showResetCredits !== false);
 	if (!groups.some(row => row.id !== "tier")) return null;
 	const spans: TspSpan[] = [];
 	const pieces: LookPiece[] = [{ icon: "time" }];
