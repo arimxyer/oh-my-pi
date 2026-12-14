@@ -271,14 +271,24 @@ function withRun(view: ToolView, run: WaitRun | undefined): ToolView {
 function resultView(result: ToolResult<CoordinationDetails>, state: ToolViewState): ToolView {
 	const run = (state.renderContext as WaitContext | undefined)?.run;
 	// The job output that cut the wait short is the card's own: no "interrupted by message".
-	if (run && run.reports.length > 0 && result.details?.interrupted && !result.isError) {
-		return withRun({ label: waitHead(), tone: "info", term: { look: "wait", wait: { kind: "run" } } }, run);
+	const notified =
+		run !== undefined && run.reports.length > 0 && result.details?.interrupted === true && !result.isError;
+	if (notified && !result.details?.jobs?.length && !result.details?.agents?.length) {
+		return withRun(
+			{
+				label: waitHead(),
+				activity: { label: "Wait", detail: "Background work or peer message" },
+				tone: "info",
+				term: { look: "wait", wait: { kind: "run" } },
+			},
+			run,
+		);
 	}
-	return withRun(jobsView(result, state), run);
+	return withRun(jobsView(result, state, notified), run);
 }
 
-function jobsView(result: ToolResult<CoordinationDetails>, state: ToolViewState): ToolView {
-	const snapshot = jobsTerm(result);
+function jobsView(result: ToolResult<CoordinationDetails>, state: ToolViewState, notified: boolean): ToolView {
+	const snapshot = jobsTerm(result, notified);
 	const jobs = snapshot.kind === "jobs" ? snapshot.jobs : [];
 	const agents = snapshot.kind === "jobs" ? snapshot.agents : [];
 	const activity: ToolActivity = {
@@ -407,7 +417,10 @@ function jobsView(result: ToolResult<CoordinationDetails>, state: ToolViewState)
 }
 
 /** The snapshot the terminal draws (also for an error, whose rows still list its jobs). */
-function jobsTerm(result: ToolResult<CoordinationDetails>): WaitTerm {
+function jobsTerm(
+	result: ToolResult<CoordinationDetails>,
+	notified: boolean,
+): Exclude<WaitTerm, { readonly kind: "run" }> {
 	const details = result.details;
 	const jobs = details?.jobs ?? [];
 	const agents = details?.agents ?? [];
@@ -417,7 +430,14 @@ function jobsTerm(result: ToolResult<CoordinationDetails>): WaitTerm {
 	}
 	const counts = { completed: 0, failed: 0, cancelled: 0, running: 0 };
 	for (const job of jobs) counts[job.status]++;
-	return { kind: "jobs", jobs, agents, counts, interrupted: details?.interrupted, meta: details?.meta };
+	return {
+		kind: "jobs",
+		jobs,
+		agents,
+		counts,
+		interrupted: details?.interrupted && !notified,
+		meta: details?.meta,
+	};
 }
 
 export const waitPresenter: ToolPresenter<Record<string, unknown>, CoordinationDetails> = {

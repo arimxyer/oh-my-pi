@@ -1130,7 +1130,7 @@ When several config layers define a preset of the same name, the highest layer (
 
 On a session with no preset, saving captures the effective assignments — including any `--model` session override — and the configured `defaultThinkingLevel`, not the session's live thinking level.
 
-`/modelpreset status` shows the preset matching the effective role assignments and configured `defaultThinkingLevel`. It shows `custom` when no saved preset matches. Like the model hub, it uses the first matching preset by name, not the last preset selected.
+`/modelpreset status` shows the session's saved preset when it has no session role or default-thinking edits. It shows `custom` when the session has no preset, has edits, or names a missing preset. Like the model hub, it reports the selected preset, not a different preset with matching values.
 
 The report also shows the session's current model and thinking level separately. Session-only model or thinking changes do not rewrite the preset's role configuration. Role selectors retain aliases and thinking suffixes; unassigned roles use their normal fallback behavior.
 

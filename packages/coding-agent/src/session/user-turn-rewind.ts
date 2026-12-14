@@ -3,12 +3,12 @@ import * as path from "node:path";
 import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import { isFsError, isRecord, logger } from "@oh-my-pi/pi-utils";
 import type { RichText } from "@oh-my-pi/pi-wire";
+import { readMessageAudios } from "../atoms";
 import { type LocalProtocolOptions, resolveLocalUrlToPath } from "../internal-urls/local-protocol";
 import { imageAttachmentSource, tagImageAttachmentSource } from "../utils/image-source";
 import {
 	IMAGE_ATTACHMENT_TYPE,
 	isUserCompanionNotice,
-	readMessageAudios,
 	readMessageRichText,
 	VIDEO_ATTACHMENT_TYPE,
 } from "./queued-messages";

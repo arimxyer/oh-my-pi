@@ -49,6 +49,7 @@ import {
 import { executeBuiltinSlashCommand, lookupBuiltinSlashCommand } from "../../slash-commands/builtin-registry";
 import { parseSlashCommand } from "../../slash-commands/helpers/parse";
 import { STEP_SUMMARY_PURPOSE, stepSummariesFromUsage } from "../../step-summary/step-summarizer";
+import type { CoordinationDetails } from "../../tools/details/wait";
 import type { QueuedMessageGroup } from "../../ui/dock/queue";
 import type { Shell, TranscriptBlock } from "../../ui/shell";
 import { SpokenTurnBlock } from "../../ui/transcript/messages/frame";
@@ -638,8 +639,11 @@ export class UiHelpers {
 				(readGroup?.group?.attachUsage(pendingReadUsageCallIds, request) ?? false);
 			if (!usageAttached) {
 				sealReadGroup();
-				// A usage row closes the displacement window: the poll above it stays, sealed (#12248).
-				resolveWaitingPoll();
+				// Keep notification-woken waits open for their output and the next wait.
+				// A bare poll still keeps its own usage row and seals as history (#12248).
+				const call = waitingPoll?.call;
+				const details = call?.facts.result()?.details as CoordinationDetails | undefined;
+				if (!call?.run && !details?.interrupted) resolveWaitingPoll();
 				const { timestamp } = request;
 				const summary = timestamp === undefined ? undefined : stepSummaries?.get(timestamp);
 				ctx.presentUsage({ ...request, summary });

@@ -28,7 +28,6 @@ import {
 	formatModelPresetSwitch,
 	getModelPresetNames,
 	isValidModelPresetName,
-	type ModelPresetSession,
 	saveSessionModelPreset,
 } from "../config/model-presets";
 import { getKnownRoleIds } from "../config/model-roles";
@@ -951,7 +950,7 @@ async function runPresetsCommand(
 	if (sub === "status" || sub === "list") {
 		if (name) return { message: `Usage: /modelpreset ${sub}`, usage: true };
 		const active = findActiveModelPreset(settings);
-		const current = `Current preset: ${active ?? "custom (no saved preset matches)"}`;
+		const current = `Current preset: ${active ?? "custom (no unedited saved preset selected)"}`;
 		if (sub === "list") {
 			const names = getModelPresetNames(settings);
 			const saved =

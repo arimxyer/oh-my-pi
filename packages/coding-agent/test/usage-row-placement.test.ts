@@ -61,7 +61,7 @@ function replay(messages: AgentMessage[], showTokenUsage = true) {
 		}),
 	});
 	const helpers = new UiHelpers(ctx);
-	ctx.addMessageToChat = message => helpers.addMessageToChat(message);
+	ctx.addMessageToChat = (message, options) => helpers.addMessageToChat(message, options);
 	helpers.renderSessionContext({ messages } as SessionContext);
 	return blockTexts(ctx);
 }
@@ -72,6 +72,7 @@ function blockTexts(ctx: InteractiveModeContext): string[] {
 		createTestTerminal(() => ({ main: [block.node] }), {
 			columns: 120,
 			rows: 200,
+			theme: currentTheme(),
 		})
 			.screen()
 			.join("\n"),
@@ -146,7 +147,7 @@ describe("UiHelpers.renderSessionContext step captions", () => {
 			}),
 		});
 		const helpers = new UiHelpers(ctx);
-		ctx.addMessageToChat = message => helpers.addMessageToChat(message);
+		ctx.addMessageToChat = (message, options) => helpers.addMessageToChat(message, options);
 		helpers.renderSessionContext({ messages: bashTurn } as SessionContext);
 		return blockTexts(ctx).find(hasUsageRow);
 	}

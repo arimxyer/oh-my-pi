@@ -1011,7 +1011,14 @@ function GroupNode(props: GroupNodeProps): JSXNode {
 	const { group } = props;
 	const view = computed(() => {
 		group.track();
-		return groupView(group, props.entries(), props.compact?.(), props.activityLine?.(), props.hidden?.(), props.nested === true);
+		return groupView(
+			group,
+			props.entries(),
+			props.compact?.(),
+			props.activityLine?.(),
+			props.hidden?.(),
+			props.nested === true,
+		);
 	});
 	const prop =
 		<K extends keyof GroupToolProps>(name: K): Accessor<GroupToolProps[K]> =>
@@ -1325,9 +1332,19 @@ export function ReadGroupBlock(props: {
 }): Accessor<JSXNode> {
 	const { group } = props;
 	const shown = computed(() => group.entries().map(entry => group.presentation(entry)));
-	const layout = structural(() => props.nested?.()
-		? { kind: "nested" as const, ids: group.entries().filter((_, i) => shown()[i] !== "hidden").map(entry => entry.id) }
-		: readLayout(group.entries(), shown()), { equals: Bun.deepEquals });
+	const layout = structural(
+		() =>
+			props.nested?.()
+				? {
+						kind: "nested" as const,
+						ids: group
+							.entries()
+							.filter((_, i) => shown()[i] !== "hidden")
+							.map(entry => entry.id),
+					}
+				: readLayout(group.entries(), shown()),
+		{ equals: Bun.deepEquals },
+	);
 	const toggle = (key: string) => (collapsed: boolean) => group.toggle(key, collapsed);
 	const full = computed(() => group.entries().filter((_, i) => shown()[i] === "full"));
 	const hidden = (): boolean | undefined => (!group.activityVisible() ? true : undefined);
@@ -1341,28 +1358,35 @@ export function ReadGroupBlock(props: {
 						const presentation = (): ToolPresentation | undefined =>
 							shown()[group.entries().findIndex(entry => entry.id === id)];
 						return (
-							<ActivityBranch edge={() => {
-								const edge = props.edge?.();
-								return edge === undefined ? undefined : id === plan.ids.at(-1) ? edge : "branch";
-							}}>
-							<col role="omp.tool.child" term={{ nested: true }}>
-								<GroupNode
-									group={group}
-									entries={entries}
-									nodeKey={`c${id}`}
-									nested
-									compact={() => {
-										const current = presentation();
-										return current === undefined || current === "full" ? undefined
-											: typeof current === "object" ? current.compact : {};
-									}}
-									activityLine={() => {
-										const entry = entries()[0];
-										return entry && presentation() === "concise" ? readActivityLine(group, entry) : undefined;
-									}}
-									onToggle={toggle(`c${id}`)}
-								/>
-							</col>
+							<ActivityBranch
+								edge={() => {
+									const edge = props.edge?.();
+									return edge === undefined ? undefined : id === plan.ids.at(-1) ? edge : "branch";
+								}}
+							>
+								<col role="omp.tool.child" term={{ nested: true }}>
+									<GroupNode
+										group={group}
+										entries={entries}
+										nodeKey={`c${id}`}
+										nested
+										compact={() => {
+											const current = presentation();
+											return current === undefined || current === "full"
+												? undefined
+												: typeof current === "object"
+													? current.compact
+													: {};
+										}}
+										activityLine={() => {
+											const entry = entries()[0];
+											return entry && presentation() === "concise"
+												? readActivityLine(group, entry)
+												: undefined;
+										}}
+										onToggle={toggle(`c${id}`)}
+									/>
+								</col>
 							</ActivityBranch>
 						);
 					})}

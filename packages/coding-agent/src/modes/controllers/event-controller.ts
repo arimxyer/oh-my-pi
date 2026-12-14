@@ -62,6 +62,7 @@ import {
 } from "../../step-summary/step-summarizer";
 import { PROPOSE_COMMAND_NAME } from "../../tools/details/resolve";
 import type { TodoPhase } from "../../tools/details/todo";
+import type { CoordinationDetails } from "../../tools/details/wait";
 import { proposeDispatchDetails } from "../../tools/resolve";
 import { cfgSpeechEnabled, cfgSpeechMode } from "../../tts/settings";
 import { SpeechEnhancer } from "../../tts/speech-enhancer";
@@ -2871,8 +2872,11 @@ export class EventController {
 					(this.#lastReadGroup?.group?.attachUsage(readCallIds, request) ?? false);
 				if (!usageAttached) {
 					this.#resetReadGroup();
-					// A usage row below a waiting poll closes its displacement window: the poll stays as history.
-					this.#resolveDisplaceablePoll();
+					// Usage seals bare polls, but notification-woken waits still take their output
+					// and hand their run to the next wait, just as replay does.
+					const call = this.#displaceablePollComponent?.call;
+					const details = call?.facts.result()?.details as CoordinationDetails | undefined;
+					if (!call?.run && !details?.interrupted) this.#resolveDisplaceablePoll();
 					const summary = signal<string | undefined>(undefined);
 					this.ctx.presentUsage({ ...request, summary });
 					const owner = this.ctx.viewSession;

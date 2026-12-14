@@ -3805,7 +3805,9 @@ export class SessionManager {
 			try {
 				const result = transition();
 				let leaf = this.#index.leafId();
-				this.#entries = DraftStash.withoutEntries(this.#entries);
+				const history = DraftStash.withoutEntries(this.#entries);
+				// Keep the saved-line copy valid only when filtering left the history unchanged.
+				if (history.length !== this.#entries.length) this.#entries = history;
 				this.#header.inheritedThroughEntryId = inheritedMarkerWithin(
 					this.#entries,
 					snapshot.entries,
