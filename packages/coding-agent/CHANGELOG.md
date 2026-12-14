@@ -671,6 +671,9 @@
 ### Removed
 
 - Removed redundant status messages for session creation and resume, navigation, retries, queued sends, cancellations, and other actions already visible in the UI. `/loop`, `/vibe`, and `/precise` now simply confirm that the mode is enabled. Provider and model information for stalled requests remains available in expanded details.
+### Fixed
+
+- Completed todo items keep their strike-through when they enter terminal scrollback, even if the card was not drawn while live.
 
 ## [19.6.1] - 2026-12-14
 
