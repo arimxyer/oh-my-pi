@@ -4,6 +4,7 @@ import { buildSessionTraceFromSnapshots } from "@oh-my-pi/omp-stats/trace";
 import type { SessionTrace } from "@oh-my-pi/omp-stats/types";
 import type { AgentState } from "@oh-my-pi/pi-agent-core";
 import { APP_NAME, isCompiledBinary, isEnoent, VERSION } from "@oh-my-pi/pi-utils";
+import { DraftStash } from "../../session/draft-stash";
 import { COMMITTED_HEAD_CUSTOM_TYPE, type SessionEntry, type SessionHeader } from "../../session/session-entries";
 import { SessionManager } from "../../session/session-manager";
 import type { SessionStorage } from "../../session/session-storage";
@@ -207,18 +208,33 @@ function entriesForExport(entries: SessionEntry[]): SessionEntry[] {
 	return exported ?? entries;
 }
 
-/** Snapshot the session (plus optional agent state) into the JSON shape the viewer renders. */
+/** Strip private journals without changing the selected conversation branch. */
+function sessionEntriesForExport(
+	entries: readonly SessionEntry[],
+	leafId: string | null,
+): Pick<SessionData, "entries" | "leafId"> {
+	const exported = entriesForExport(DraftStash.withoutEntries(entries));
+	if (leafId !== null && exported.length !== entries.length && !exported.some(entry => entry.id === leafId)) {
+		const keptIds = new Set(exported.map(entry => entry.id));
+		const parents = new Map(entries.map(entry => [entry.id, entry.parentId]));
+		do {
+			leafId = parents.get(leafId) ?? null;
+		} while (leafId !== null && !keptIds.has(leafId));
+	}
+	return { entries: exported, leafId };
+}
+
+/** Snapshot publishable session history (plus optional agent state) for HTML and shares. */
 export function buildSessionData(sm: SessionManager, state?: AgentState): SessionData {
 	return {
 		header: sessionHeaderForExport(sm.getHeader()),
-		entries: entriesForExport(sm.getEntries()),
-		leafId: sm.getLeafId(),
+		...sessionEntriesForExport(sm.getEntriesView(), sm.getLeafId()),
 		systemPrompt: state?.systemPrompt.join("\n\n"),
 		tools: state?.tools?.map(t => ({ name: t.name, description: t.description })),
 	};
 }
 
-/** All trace transcripts next to `sessionFile`, with export-only header fields stripped. */
+/** All trace transcripts next to `sessionFile`, with export-only privacy filtering. */
 async function collectExportSubSessions(
 	sessionFile: string,
 	storage: SessionStorage,
@@ -230,7 +246,7 @@ async function collectExportSubSessions(
 	});
 	for (const sub of Object.values(subSessions)) {
 		sub.header = sessionHeaderForExport(sub.header);
-		sub.entries = entriesForExport(sub.entries);
+		Object.assign(sub, sessionEntriesForExport(sub.entries, sub.leafId));
 	}
 	return subSessions;
 }

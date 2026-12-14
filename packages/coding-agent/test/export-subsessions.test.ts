@@ -5,7 +5,8 @@ import * as path from "node:path";
 import { APP_NAME, removeWithRetries } from "@oh-my-pi/pi-utils";
 import { $ } from "bun";
 import { exportFromFile, exportSessionToHtml, type SessionData } from "../src/export/html";
-import type { SessionHeader } from "../src/session/session-entries";
+import { DraftStash } from "../src/session/draft-stash";
+import type { SessionEntry, SessionHeader } from "../src/session/session-entries";
 import { SessionManager } from "../src/session/session-manager";
 import { MemorySessionStorage } from "../src/session/session-storage";
 import { collectSubSessions } from "../src/session/sub-sessions";
@@ -35,6 +36,82 @@ function sessionJsonl(
 		model: "test/model",
 	}));
 	return `${[header, ...entries].map(entry => JSON.stringify(entry)).join("\n")}\n`;
+}
+
+function draftSessionJsonl(id: string): string {
+	const timestamp = "2026-06-12T00:00:00.000Z";
+	const base = (suffix: string, parent: string | null) => ({
+		id: `${id}-${suffix}`,
+		parentId: parent === null ? null : `${id}-${parent}`,
+		timestamp,
+	});
+	const save = (suffix: string, parent: string, text = `PRIVATE_${suffix}_${id}`): SessionEntry => ({
+		...base(suffix, parent),
+		type: "custom",
+		customType: "draft-stash",
+		data: {
+			sessionId: id,
+			operation: "save",
+			draft: {
+				id: `PRIVATE_DRAFT_ID_${suffix}_${id}`,
+				createdAt: 1,
+				richText: [text, { type: "image", n: 1 }, { type: "audio", n: 1 }],
+				images: [{ data: Buffer.from(`PRIVATE_IMAGE_${suffix}_${id}`).toString("base64"), mimeType: "image/png" }],
+				imageLinks: [`/PRIVATE_IMAGE_${suffix}_${id}.png`],
+				audios: [
+					{
+						type: "audio",
+						data: Buffer.from(`PRIVATE_AUDIO_${suffix}_${id}`).toString("base64"),
+						mimeType: "audio/wav",
+					},
+				],
+				audioLinks: [`/PRIVATE_AUDIO_${suffix}_${id}.wav`],
+			},
+		},
+	});
+	const remove = (suffix: string, parent: string, draft: string): SessionEntry => ({
+		...base(suffix, parent),
+		type: "custom",
+		customType: "draft-stash",
+		data: { sessionId: id, operation: "remove", id: `PRIVATE_DRAFT_ID_${draft}_${id}` },
+	});
+	const entries: SessionEntry[] = [
+		{ ...base("before", null), type: "message", message: { role: "user", content: "before stash", timestamp: 1 } },
+		save("active", "before"),
+		{
+			...base("accepted", "active"),
+			type: "message",
+			message: { role: "user", content: `submitted-${id}`, timestamp: 2 },
+		},
+		save("submitted", "accepted", `submitted-${id}`),
+		remove("remove-submitted", "submitted", "submitted"),
+		save("removed", "remove-submitted"),
+		remove("remove-removed", "removed", "removed"),
+		{
+			...base("public-data", "remove-removed"),
+			type: "custom",
+			customType: "extension-state",
+			data: { keep: "public data" },
+			activeLeafId: `${id}-active`,
+		},
+		{
+			...base("public-message", "public-data"),
+			type: "custom_message",
+			customType: "notice",
+			content: "public notice",
+			display: true,
+		},
+		{ ...base("side", "before"), type: "message", message: { role: "user", content: "side branch", timestamp: 3 } },
+		save("leaf", "public-message"),
+		{
+			...base("probe", "side"),
+			type: "custom",
+			customType: "public-probe",
+			data: { keep: true },
+			activeLeafId: `${id}-leaf`,
+		},
+	];
+	return sessionJsonl(id, []) + entries.map(entry => `${JSON.stringify(entry)}\n`).join("");
 }
 
 async function readExportData(outputPath: string): Promise<SessionData> {
@@ -181,6 +258,114 @@ describe("collectSubSessions", () => {
 		expect(data.entries.find(entry => entry.id === "mh")).toMatchObject({ parentId: "m1" });
 		expect(data.leafId).toBe("mh");
 		expect(data.subSessions?.Alpha.entries.find(entry => entry.id === "ah")).toMatchObject({ parentId: "a1" });
+	});
+
+	for (const source of ["file", "manager"] as const) {
+		test(`${source} HTML excludes private draft journals from root and recursive trace snapshots`, async () => {
+			const mainJsonl = draftSessionJsonl("main");
+			await Bun.write(mainFile, mainJsonl);
+			const children = {
+				"Alpha.jsonl.gz": draftSessionJsonl("alpha"),
+				"Alpha/Child.jsonl.gz": draftSessionJsonl("child"),
+				"Alpha/__advisor.reviewer.jsonl.gz": draftSessionJsonl("nested-advisor"),
+				"__advisor.reviewer.jsonl.gz": draftSessionJsonl("advisor"),
+			};
+			await writeSubs(children);
+			const sm = await SessionManager.open(mainFile, undefined, undefined, { suppressBreadcrumb: true });
+			try {
+				const stash = new DraftStash(sm);
+				const saved = structuredClone(stash.list());
+				expect(saved).toHaveLength(2);
+				const originalEntries = JSON.stringify(sm.getEntriesView());
+				const outputPath = path.join(root, `${source}-private.html`);
+				if (source === "file") await exportFromFile(mainFile, { outputPath });
+				else await exportSessionToHtml(sm, undefined, { outputPath });
+				const data = await readExportData(outputPath);
+				expect(Object.keys(data.subSessions ?? {}).sort()).toEqual([
+					"Alpha",
+					"Alpha/Child",
+					"Alpha/__advisor.reviewer",
+					"__advisor.reviewer",
+				]);
+				const flat = JSON.stringify(data);
+				expect(flat).not.toContain("draft-stash");
+				expect(flat).not.toContain("PRIVATE_");
+				for (const transcript of [data, ...Object.values(data.subSessions ?? {})]) {
+					const id = transcript.header!.id;
+					expect(transcript.leafId).toBe(`${id}-public-message`);
+					expect(transcript.entries.map(entry => entry.id)).toEqual([
+						`${id}-before`,
+						`${id}-accepted`,
+						`${id}-public-data`,
+						`${id}-public-message`,
+						`${id}-side`,
+						`${id}-probe`,
+					]);
+					expect(transcript.entries[1]).toMatchObject({
+						parentId: `${id}-before`,
+						message: { content: `submitted-${id}` },
+					});
+					expect(transcript.entries[2]).toMatchObject({
+						parentId: `${id}-accepted`,
+						activeLeafId: `${id}-before`,
+						data: { keep: "public data" },
+					});
+					expect(transcript.entries[3]).toMatchObject({ customType: "notice", content: "public notice" });
+					expect(transcript.entries[4].parentId).toBe(`${id}-before`);
+					expect(transcript.entries[5]).toMatchObject({
+						parentId: `${id}-side`,
+						activeLeafId: `${id}-public-message`,
+					});
+					for (const suffix of ["active", "submitted", "removed", "leaf"]) {
+						for (const media of ["IMAGE", "AUDIO"]) {
+							expect(flat).not.toContain(Buffer.from(`PRIVATE_${media}_${suffix}_${id}`).toString("base64"));
+						}
+					}
+				}
+				expect(data.trace?.tracks).toHaveLength(5);
+				expect(stash.list()).toEqual(saved);
+				expect(JSON.stringify(sm.getEntriesView())).toBe(originalEntries);
+				expect(await Bun.file(mainFile).text()).toBe(mainJsonl);
+				const raw = await collectSubSessions(mainFile, { includeAdvisors: true, includeCompressed: true });
+				for (const [file, jsonl] of Object.entries(children)) {
+					const compressed = await Bun.file(path.join(root, "main", file)).bytes();
+					expect(new TextDecoder().decode(Bun.gunzipSync(compressed))).toBe(jsonl);
+					expect(JSON.stringify(raw[file.replace(/\.jsonl\.gz$/, "")].entries)).toContain("PRIVATE_");
+				}
+			} finally {
+				await sm.close();
+			}
+		});
+	}
+
+	test("HTML preserves earlier and cleared selections and handles private-only root and child journals", async () => {
+		await Bun.write(mainFile, draftSessionJsonl("main"));
+		const sm = await SessionManager.open(mainFile, undefined, undefined, { suppressBreadcrumb: true });
+		try {
+			for (const leafId of ["main-before", null]) {
+				if (leafId === null) sm.resetLeaf();
+				else sm.branch(leafId);
+				const outputPath = path.join(root, `selection-${leafId ?? "empty"}.html`);
+				await exportSessionToHtml(sm, undefined, { outputPath, includeSubSessions: false });
+				expect((await readExportData(outputPath)).leafId).toBe(leafId);
+				expect(sm.getLeafId()).toBe(leafId);
+			}
+		} finally {
+			await sm.close();
+		}
+		const [header, , save] = draftSessionJsonl("only").trimEnd().split("\n");
+		const privateOnly = JSON.parse(save) as SessionEntry;
+		privateOnly.parentId = null;
+		const jsonl = `${header}\n${JSON.stringify(privateOnly)}\n`;
+		await Bun.write(mainFile, jsonl);
+		await writeSubs({ "PrivateOnly.jsonl.gz": jsonl });
+		const outputPath = path.join(root, "private-only.html");
+		await exportFromFile(mainFile, { outputPath });
+		const data = await readExportData(outputPath);
+		expect(data).toMatchObject({ entries: [], leafId: null });
+		expect(data.subSessions?.PrivateOnly).toMatchObject({ entries: [], leafId: null });
+		expect(JSON.stringify(data)).not.toContain("PRIVATE_");
+		expect(await Bun.file(mainFile).text()).toBe(jsonl);
 	});
 
 	for (const source of ["file", "manager"] as const) {
