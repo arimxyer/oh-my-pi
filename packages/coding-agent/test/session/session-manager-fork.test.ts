@@ -91,7 +91,12 @@ async function writeSource(root: string, id: string, entries: readonly Json[], n
 async function fork(
 	source: { root: string; cwd: string; sourceFile: string },
 	dirName: string,
-	options: { copyArtifacts?: boolean; resetInheritedCost?: boolean; repairInterruptedTail?: boolean } = {},
+	options: {
+		copyArtifacts?: boolean;
+		resetInheritedCost?: boolean;
+		repairInterruptedTail?: boolean;
+		inheritDrafts?: boolean;
+	} = {},
 	sourceFile = source.sourceFile,
 ) {
 	const manager = await SessionManager.forkFrom(sourceFile, source.cwd, path.join(source.root, dirName), undefined, {
@@ -681,18 +686,85 @@ describe("fork copies of saved history", () => {
 		return lines.slice(headerAt + 1).join("\n");
 	}
 
-	it("keeps the source's entry lines byte for byte and appends after them", async () => {
-		using tempDir = TempDir.createSync("omp-session-fork-verbatim-");
-		const source = await writeSpacedSource(tempDir.path(), history);
-		const { manager, file } = await fork(source, "copied");
-		expect(await entryBytes(file)).toBe(source.body);
-		manager.appendCustomEntry("after-fork", { n: 1 });
-		await manager.flush();
-		await manager.close();
-		const reopened = await loadHistory(file);
-		expect(reopened.map(entry => entry.id).slice(0, history.length)).toEqual(["u1", "a1", "r1", "a2"]);
-		expect(reopened.at(-1)).toMatchObject({ type: "custom", customType: "after-fork", parentId: "a2" });
-	});
+	it.each([false, true])(
+		"keeps the source's entry lines byte for byte and appends after them with draft inheritance %s",
+		async inheritDrafts => {
+			using tempDir = TempDir.createSync("omp-session-fork-verbatim-");
+			const source = await writeSpacedSource(tempDir.path(), history);
+			const { manager, file } = await fork(source, "copied", { inheritDrafts });
+			expect(await entryBytes(file)).toBe(source.body);
+			manager.appendCustomEntry("after-fork", { n: 1 });
+			await manager.flush();
+			await manager.close();
+			const reopened = await loadHistory(file);
+			expect(reopened.map(entry => entry.id).slice(0, history.length)).toEqual(["u1", "a1", "r1", "a2"]);
+			expect(reopened.at(-1)).toMatchObject({ type: "custom", customType: "after-fork", parentId: "a2" });
+		},
+	);
+
+	it.each([
+		[false, false],
+		[false, true],
+		[true, false],
+		[true, true],
+	])(
+		"filters private source lines with draft inheritance %s and active drafts %s",
+		async (inheritDrafts, hasActive) => {
+			using tempDir = TempDir.createSync("omp-session-fork-verbatim-private-");
+			const removed = { ...savedDraftContent(["removed private draft"]), id: "removed-draft", createdAt: 1 };
+			const active = { ...savedDraftContent(["active private draft"]), id: "active-draft", createdAt: 2 };
+			const entries = [
+				...history,
+				custom("removed-save", "a2", "draft-stash", {
+					sessionId: "spaced-parent",
+					operation: "save",
+					draft: removed,
+				}),
+				custom("active-save", "removed-save", "draft-stash", {
+					sessionId: "spaced-parent",
+					operation: "save",
+					draft: active,
+				}),
+				custom("removed-remove", "active-save", "draft-stash", {
+					sessionId: "spaced-parent",
+					operation: "remove",
+					id: removed.id,
+				}),
+				...(!hasActive
+					? [
+							custom("active-remove", "removed-remove", "draft-stash", {
+								sessionId: "spaced-parent",
+								operation: "remove",
+								id: active.id,
+							}),
+						]
+					: []),
+				message("u2", hasActive ? "removed-remove" : "active-remove", user("after stash")),
+			];
+			const source = await writeSpacedSource(tempDir.path(), entries);
+			const { manager, file } = await fork(source, "copied", { inheritDrafts });
+			try {
+				const bytes = await entryBytes(file);
+				expect(bytes).not.toContain("removed private draft");
+				if (!inheritDrafts || !hasActive) expect(bytes).not.toContain("active private draft");
+				const reopened = await SessionManager.open(file, path.join(source.root, "copied"), undefined, {
+					suppressBreadcrumb: true,
+				});
+				try {
+					expect(new DraftStash(reopened).list()).toEqual(inheritDrafts && hasActive ? [active] : []);
+					expect(reopened.getEntriesView().find(entry => entry.id === "u2")?.parentId).toBe("a2");
+					expect(reopened.buildSessionContext().messages.at(-1)).toMatchObject({
+						role: "user",
+						content: "after stash",
+					});
+				} finally {
+					await reopened.close();
+				}
+			} finally {
+				await manager.close();
+			}
+		},
+	);
 
 	it("copies an open session's saved lines on an in-session fork", async () => {
 		using tempDir = TempDir.createSync("omp-session-fork-verbatim-live-");

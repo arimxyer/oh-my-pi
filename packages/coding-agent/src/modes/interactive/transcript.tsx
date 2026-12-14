@@ -988,7 +988,9 @@ export class TranscriptPresenter {
 	}
 	/** Toggle the newest activity group while grouped, otherwise the newest tool card. */
 	toggleNewestTool(): boolean {
-		if (untrack(this.#host.display.toolActivity) === "grouped") return this.#toolRuns.toggleNewest() !== undefined;
+		if (!nativeRendering() && untrack(this.#host.display.toolActivity) === "grouped") {
+			return this.#toolRuns.toggleNewest() !== undefined;
+		}
 		const newest = this.#newestTool;
 		if (!newest) return false;
 		newest.call.toggleShown();
@@ -999,7 +1001,6 @@ export class TranscriptPresenter {
 	toggleToolRuns(): "opened" | "folded" | undefined {
 		return this.#toolRuns.toggleAll();
 	}
-
 
 	#presentCard(
 		spec: ToolCallSpec,

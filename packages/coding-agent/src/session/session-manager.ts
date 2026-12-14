@@ -5832,7 +5832,6 @@ export class SessionManager {
 			loaded.malformedRecords === 0 &&
 			repairedUsage === 0 &&
 			sourceHistory.length === history.length &&
-			!options?.inheritDrafts &&
 			!options?.resetInheritedCost &&
 			options?.trigger !== "transfer"
 		) {

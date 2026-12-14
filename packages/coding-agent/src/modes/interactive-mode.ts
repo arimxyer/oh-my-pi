@@ -2177,7 +2177,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			session: this.statusLine.identity,
 			facts: this.statusLine.facts,
 			statusSettings: this.statusLine.settings,
-			preset: () => findActiveModelPreset(this.settings) ?? "custom",
+			preset: () => findActiveModelPreset(this.viewSession.settings) ?? "custom",
 			agents: () => {
 				const root = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionFile();
 				const rootSessionId = this.collabGuest ? undefined : this.viewSession.sessionManager.getSessionId();

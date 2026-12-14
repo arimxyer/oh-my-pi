@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { jsx } from "@oh-my-pi/pi-tui";
+import { Agent } from "@oh-my-pi/pi-agent-core";
+import { cfgModelPresets } from "../src/config/model-settings";
+import { Settings } from "../src/config/settings";
+import { AgentLifecycleManager } from "../src/registry/agent-lifecycle";
+import { AgentSession } from "../src/session/agent-session";
+import { SessionManager } from "../src/session/session-manager";
 import { cfgComposerShape, cfgTuiScreen, cfgTuiSidebar } from "../src/modes/settings";
 import * as projectPorts from "../src/exec/project-ports";
 import * as clipboard from "../src/utils/clipboard";
@@ -29,6 +35,44 @@ describe("fullscreen sidebar integration", () => {
 		h.term.waitFor = (ready, timeoutMs = 1500) => waitFor(ready, timeoutMs);
 	});
 	afterEach(() => vi.restoreAllMocks());
+
+	it("reads the viewed session's preset and keeps edited, missing, and unset presets custom", async () => {
+		cfgModelPresets.setEntry(h.mode.settings, "mainPreset", {
+			modelRoles: { default: "anthropic/claude-sonnet-4-5" },
+		});
+		h.session.setModelPreset({ preset: "mainPreset" });
+		const childSettings = Settings.isolated({
+			modelPresets: { childPreset: { modelRoles: { default: "anthropic/claude-sonnet-4-5" } } },
+		});
+		const child = new AgentSession({
+			agent: new Agent({ initialState: { model: h.session.model, tools: [], messages: [] } }),
+			sessionManager: SessionManager.create(h.dir.path(), h.dir.path()),
+			settings: childSettings,
+			modelRegistry: h.session.modelRegistry,
+		});
+		child.setModelPreset({ preset: "childPreset" });
+		vi.spyOn(AgentLifecycleManager.global(), "ensureLive").mockResolvedValue(child);
+		const preset = () => h.term.frame.sidebar.source()!.preset();
+		try {
+			expect(preset()).toBe("mainPreset");
+			await h.mode.focusAgentSession("PresetChild");
+			expect(h.mode.focusedAgentId).toBe("PresetChild");
+			expect(preset()).toBe("childPreset");
+			child.setModelPreset({ preset: "childPreset", roles: { smol: null } });
+			expect(preset()).toBe("custom");
+			child.setModelPreset({ preset: "missingPreset" });
+			expect(preset()).toBe("custom");
+			child.setModelPreset(undefined);
+			expect(preset()).toBe("custom");
+			child.setModelPreset({ preset: "childPreset" });
+			expect(preset()).toBe("childPreset");
+			await h.mode.focusAgentSession("Main");
+			expect(preset()).toBe("mainPreset");
+		} finally {
+			await h.mode.focusAgentSession("Main");
+			await child.dispose();
+		}
+	});
 
 	it("moves HUDs on responsive resize without changing preferences, duplicating todo, or stealing a draft", async () => {
 		cfgTuiScreen.set(h.mode.settings, "fullscreen");

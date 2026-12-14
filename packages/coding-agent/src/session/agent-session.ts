@@ -156,7 +156,6 @@ import {
 	parseTypedRichText,
 	maskAtoms,
 	unmaskAtoms,
-	readMessageAudios,
 	richTextToLlmText,
 	richTextToPlainCopy,
 	SessionAtomRefs,
@@ -13404,12 +13403,18 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			const timestamp = Date.now();
 			for (const item of released) {
 				const authorized = item.richText && this.#authorizeMentions(item.richText, this.sessionId);
-				const bound = this.#atomRefs.bindSubmission(authorized, item.images);
+				const bound = this.#atomRefs.bindSubmission(authorized, item.images, item.audios);
 				const rich = bound.richText;
 				copyPromptReceipt(item.richText, rich);
 				const text = rich ? richTextToLlmText(rich, { obfuscator: this.#obfuscator }) : item.modelText;
 				const notice = this.#takeQueuedSessionAgentNotice(text, "followUp");
-				const attachments = this.#createAttachmentSourceNotices(item.images, timestamp, bound.imageRefs);
+				const attachments = this.#createAttachmentSourceNotices(
+					item.images,
+					timestamp,
+					bound.imageRefs,
+					item.audios,
+					bound.audioRefs,
+				);
 				this.#pushQueuedUserMessage(
 					"followUp",
 					notice ? [notice, ...attachments] : attachments,
@@ -13429,6 +13434,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		await batch.prepare(async draft => {
 			const text = typeof draft === "string" ? draft : draft.text;
 			const images = typeof draft === "string" ? undefined : draft.images;
+			const audios = typeof draft === "string" ? undefined : draft.audios;
 			const expanded = this.#expandKeepingAtoms(
 				text,
 				text,
@@ -13442,8 +13448,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 				rawText: this.#providerBoundary.obfuscateText(text) ?? text,
 				modelText: input.model,
 				richText: input.richText,
-				content: [{ type: "text", text: input.display }, ...(normalized ?? [])],
+				content: [{ type: "text", text: input.display }, ...(normalized ?? []), ...(audios ?? [])],
 				images,
+				audios,
 				attachments: [],
 			};
 		});
@@ -13463,7 +13470,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	#reportDroppedPrompt(
 		text: string,
-		options: Pick<PromptOptions, "images" | "richText" | "synthetic"> | undefined,
+		options: Pick<PromptOptions, "images" | "audios" | "richText" | "synthetic"> | undefined,
 		followUps: PromptFollowUps | undefined,
 		reason?: string,
 	): void {
@@ -13473,6 +13480,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			text: this.#providerBoundary.obfuscateText(text) ?? text,
 			...(options?.richText && { richText: options.richText }),
 			...(options?.images?.length && { images: options.images }),
+			...(options?.audios?.length && { audios: options.audios }),
 			...(reason !== undefined && { reason }),
 			...(unsent.length > 0 && { followUps: unsent }),
 		});
