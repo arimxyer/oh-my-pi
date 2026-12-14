@@ -235,6 +235,31 @@ describe("extension transcript presenters", () => {
 	/** Spy the host's scrollback replays (rebuilding terminal history). */
 	const replays = () => vi.spyOn(mode.shell.host!, "replayHistory");
 
+	it.each(["grouped", "concise", "detailed"] as const)(
+		"toggles the newest native card with %s configured, and returns false without tools",
+		async activity => {
+			mode.toolActivity = activity;
+			await using ui = await nativeShell(mode.shell);
+			expect(mode.toggleNewestToolCard()).toBe(false);
+			const pending = mode.presentToolCall({
+				id: "newest",
+				name: "example",
+				args: {},
+				tool: undefined,
+				cwd: tempDir.path(),
+			});
+			pending.setArgsComplete("newest");
+			pending.setExecutionStarted("newest");
+			pending.updateResult({ content: [{ type: "text", text: "Full native tool result" }] }, false, "newest");
+			pending.seal();
+			expect(ui.node("tool").p.collapsed).toBe(true);
+			expect(mode.toggleNewestToolCard()).toBe(true);
+			expect(ui.node("tool").p.collapsed).toBe(false);
+			expect(mode.toggleNewestToolCard()).toBe(true);
+			expect(ui.node("tool").p.collapsed).toBe(true);
+		},
+	);
+
 	it("restores the pending steer ahead of a draft when the native queue pill’s Edit is clicked", async () => {
 		mode.compactionQueuedMessages = [{ text: "Check the release", mode: "steer" }];
 		mode.updatePendingMessagesDisplay();

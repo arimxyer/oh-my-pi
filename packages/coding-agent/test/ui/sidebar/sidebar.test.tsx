@@ -247,6 +247,23 @@ describe("session sidebar", () => {
 			term.press("enter");
 			expect(screen()).toContain("25%");
 			expect(screen()).not.toContain("Cost:");
+			status.set({
+				...status(),
+				model: { id: "test", provider: "cursor", thinking: false },
+				quota: { monthly: { percent: 1.88, resetHours: 48 } },
+			});
+			term.render();
+			expect(screen()).toContain("mo 1% (2d)");
+			expect(screen()).not.toContain("1.88%");
+			status.set({
+				...status(),
+				model: { id: "test", provider: "google-ai-ultra", thinking: false },
+				quota: { monthly: { percent: 80.1, resetHours: 48 } },
+			});
+			term.render();
+			expect(screen()).toContain("80.1% used");
+			expect(screen()).not.toContain("mo 80%");
+			expect(screen()).not.toContain("(2d)");
 			status.set({ ...status(), quota: undefined, activeAccount: { apiKey: true } });
 			term.render();
 			expect(screen()).toContain("API key");

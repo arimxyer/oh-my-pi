@@ -168,12 +168,25 @@ if [ -z "$install_path" ]; then
 	echo "omp-update: no omp on PATH; set OMP_INSTALL_PATH." >&2
 	exit 1
 fi
+# An explicit relative filename must run from this repository, not resolve again on PATH.
+case "$install_path" in
+/*) ;;
+*) install_path="$repo/$install_path" ;;
+esac
 # The first install keeps the upstream binary it replaced; later ones only replace patched builds.
 if [ -e "$install_path" ] && [ ! -e "$install_path.upstream-backup" ]; then
 	cp -p "$install_path" "$install_path.upstream-backup"
 fi
-install -m 755 "$built" "$install_path"
-echo "Installed the patched omp ($(label HEAD)) at $install_path"
+# Keep staging on the destination filesystem. Rename replaces the path itself,
+# including a final symlink, as install did; it never writes through the live binary.
+staged="$(mktemp "$(dirname "$install_path")/.$(basename "$install_path").update.XXXXXX")"
+trap 'rm -f -- "$staged"' EXIT
+cp -- "$built" "$staged"
+chmod 755 "$staged"
+mv -fT -- "$staged" "$install_path"
+cmp -- "$built" "$install_path"
+"$install_path" --smoke-test
 git rev-parse HEAD >"$state"
+echo "Installed the patched omp ($(label HEAD)) at $install_path"
 
 if [ "$push" = 1 ]; then push_branch; fi

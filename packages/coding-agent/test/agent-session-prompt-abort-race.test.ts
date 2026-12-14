@@ -3,9 +3,10 @@
  * prompt must be dropped (handed to setPromptDropped) instead of starting a turn or entering a queue afterward.
  */
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import type { ImageContent } from "@oh-my-pi/pi-ai";
+import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import type { MockHandler, MockResponse } from "@oh-my-pi/pi-ai/providers/mock";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import type { DroppedPrompt } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
 import type { ClientBridge } from "@oh-my-pi/pi-coding-agent/session/client-bridge";
 import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
 import * as imageLoading from "@oh-my-pi/pi-coding-agent/utils/image-loading";
@@ -13,6 +14,7 @@ import { createExtensionSession, createTestSession, disposeTestSessions, onDispo
 
 // Normalization is always held by a spy, so the payload is never decoded.
 const IMAGE: ImageContent = { type: "image", mimeType: "image/png", data: "AAAA" };
+const AUDIO: AudioContent = { type: "audio", mimeType: "audio/wav", data: "YXVkaW8=" };
 const interrupt = { reason: USER_INTERRUPT_LABEL };
 
 afterEach(async () => {
@@ -68,7 +70,9 @@ function expectNoStrandedInput(session: AgentSession, handled: number) {
 describe("AgentSession prompt admission racing abort", () => {
 	it.each([false, true])("drops a prompt (streaming: %p) when abort lands mid-normalization", async streaming => {
 		const turn = hold();
-		const { session, dropped, handled } = create([turn.respond, { content: ["should not run"] }]);
+		const { session, handled } = create([turn.respond, { content: ["should not run"] }]);
+		const dropped: DroppedPrompt[] = [];
+		session.setPromptDropped(prompt => dropped.push(prompt));
 		const normalization = holdImageNormalization();
 		const running = streaming ? session.prompt("start") : undefined;
 		if (streaming) await turn.reached;
@@ -76,6 +80,7 @@ describe("AgentSession prompt admission racing abort", () => {
 		let admitted = false;
 		const racing = session.prompt("racing", {
 			images: [IMAGE],
+			audios: [AUDIO],
 			streamingBehavior: "followUp",
 			onPromptAdmitted: () => {
 				admitted = true;
@@ -90,7 +95,10 @@ describe("AgentSession prompt admission racing abort", () => {
 		expect(await racing).toBe(true);
 		await running;
 		await session.waitForIdle();
-		expect({ admitted, dropped }).toEqual({ admitted: false, dropped: ["racing"] });
+		expect({ admitted, dropped }).toEqual({
+			admitted: false,
+			dropped: [{ text: "racing", images: [IMAGE], audios: [AUDIO] }],
+		});
 		expect(session.getQueuedMessages()).toMatchObject({ steering: [], followUp: [], liveSteered: 0 });
 		expect(handled()).toBe(streaming ? 1 : 0);
 	});
