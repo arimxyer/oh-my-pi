@@ -262,7 +262,10 @@ export class ToolCall {
 	 */
 	readonly #scope = new Owner(getOwner());
 
-	readonly #shellPending = (): boolean => this.#shellFrame() === null;
+	readonly #shellPending = (): boolean =>
+		this.#activityVisible() &&
+		(this.#presentation() === "full" || this.#presentation() === "compact") &&
+		this.#shellFrame() === null;
 
 	/** What presenters see. */
 	readonly state: Accessor<ToolViewState>;
@@ -539,6 +542,13 @@ export class ToolCall {
 		this.#streamPreview.set(providerDisplayData(preview, this.#obfuscator?.(), true));
 	}
 
+	/** Redacted commands are display text, not shell syntax or a source of traced directory metadata. */
+	#canPresentShell(): boolean {
+		const raw = this.#args();
+		const args = this.#displayArgs();
+		return !(isRecord(raw) && isRecord(args) && raw.command !== args.command);
+	}
+
 	/**
 	 * The command as the shell engine presents it under the call's view
 	 * preferences: what of a traced run ran (loop iterations, bound values),
@@ -546,11 +556,8 @@ export class ToolCall {
 	 */
 	#presentShell(): ShellFrame {
 		const shell = this.#shell;
-		if (!shell) return undefined;
+		if (!shell || !this.#canPresentShell()) return undefined;
 		const args = this.#displayArgs();
-		const raw = this.#args();
-		// A provider token isn't shell syntax, and the chip isn't a command to parse or replay.
-		if (isRecord(raw) && isRecord(args) && raw.command !== args.command) return undefined;
 		const trace = this.#shellTrace();
 		const preferences = shell.preferences();
 		if (trace) {
@@ -629,14 +636,11 @@ export class ToolCall {
 			if (typeof timeout === "number" && Number.isFinite(timeout))
 				context.timeout = Math.max(1, Math.min(MAX_TIMEOUT_SECONDS, timeout));
 			if (this.#resolveToolCommand) context.resolveToolCommandMounted = this.#resolveToolCommand;
-			const presentation = this.#shellPresentation();
-			if (presentation && this.#shell) {
-				context.shellPresentation = presentation;
-				// Mirrors #presentShell: a traced presentation shows the script after any hoisted `cd`.
-				if (result && this.#shellTrace()) context.shellRanIn = this.#shellRanIn ?? {};
-				context.shellReplayEpoch = this.#shell.replayEpoch();
-				context.shellStep = { focus: [] };
-				context.shellEvent = this.#shellEvent;
+			// Trace origin is cheap metadata; only the body (or inspector) asks for a native frame.
+			const trace = this.#shellTrace();
+			if (this.#shell && result && trace && this.#canPresentShell()) {
+				context.shellRanIn = this.#shellRanIn ?? {};
+				context.shellScript = trace.script;
 			}
 		} else if (this.name === "eval" && result) {
 			context.output = output();
@@ -653,7 +657,23 @@ export class ToolCall {
 		}
 		const preview = this.#streamPreview();
 		if (preview !== undefined) context.streamPreview = preview;
-		return { ...context, ...this.#renderContext() };
+		const merged = { ...context, ...this.#renderContext() };
+		const shell = this.#shell;
+		if (shell) {
+			// Attach after the merge: spreading this getter would eagerly render the frame.
+			// A host's own property, including an explicit undefined, still takes precedence.
+			const frameFields: Record<string, () => unknown> = {
+				shellPresentation: this.#shellPresentation,
+				shellReplayEpoch: () => (this.#shellPresentation() ? shell.replayEpoch() : undefined),
+				shellStep: () => (this.#shellPresentation() ? { focus: [] } : undefined),
+				shellEvent: () => (this.#shellPresentation() ? this.#shellEvent : undefined),
+			};
+			for (const name in frameFields) {
+				if (!Object.hasOwn(merged, name))
+					Object.defineProperty(merged, name, { enumerable: true, get: frameFields[name] });
+			}
+		}
+		return merged;
 	}
 
 	/** A wait card's tile click: show job `id`'s console, or close it when it shows. */
@@ -1122,13 +1142,15 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 	const call = props.call;
 	const facts = call.facts;
 	const body = structural((): JSXNode => {
+		if (!facts.activityVisible()) return undefined;
 		const presentation = facts.presentation();
 		if (typeof presentation === "object") return compactBody(presentation);
 		// A concise row carries no body: unfolding it presents the full card, which builds its own.
 		if (presentation === "concise") return undefined;
 		const view = call.view();
 		// Result images show under the body unless the view draws them itself.
-		const drawsImages = flattenNodes(view?.body).some(node => {
+		const viewBody = flattenNodes(view?.body);
+		const drawsImages = viewBody.some(node => {
 			if (!isUiNode(node)) return false;
 			if (node.kind === "image") return true;
 			if (node.kind !== "media") return false;
@@ -1136,7 +1158,7 @@ export function ToolBlock(props: { readonly call: ToolCall }): JSXNode {
 			return "path" in props && props.path === readMediaPath(facts.result()?.details);
 		});
 		const images = facts.showImages() && !drawsImages ? imageNodes(facts.result()) : undefined;
-		return [view?.body, images];
+		return [viewBody, images];
 	});
 	const bodyNodes = structural(() => flattenNodes(body()));
 	const imageLinks = computed(() => imagePlaceholderLinks(facts.result()));
@@ -1338,7 +1360,7 @@ function callIntent(args: unknown): string | undefined {
 }
 
 /** Whether a JSX value holds any node (to tell an empty body from a real one). */
-function flattenNodes(value: JSXNode): unknown[] {
+function flattenNodes(value: JSXNode): JSXNode[] {
 	if (value === undefined || value === null || value === false || value === true || value === "") return [];
 	if (Array.isArray(value)) return value.flatMap(item => flattenNodes(item as JSXNode));
 	if (typeof value === "function") return flattenNodes(value());
