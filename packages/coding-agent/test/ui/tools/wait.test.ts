@@ -132,4 +132,54 @@ describe("wait result activity", () => {
 			term.dispose();
 		}
 	});
+
+	it("keeps failed and cancelled jobs when notification output wakes a wait", () => {
+		const call = new ToolCall({ id: "notified", name: "wait", presenter: waitPresenter });
+		call.setRun({
+			waits: 2,
+			earlierMs: 100,
+			reports: [
+				{
+					id: "build",
+					type: "bash",
+					pattern: "compile",
+					lines: ["compile finished"],
+					omitted: 0,
+					running: false,
+					stopped: false,
+				},
+			],
+		});
+		call.updateResult(
+			{
+				content: [{ type: "text", text: "Wait interrupted by message." }],
+				details: {
+					op: "wait",
+					jobs: [failed, { ...running, status: "cancelled" }],
+					interrupted: true,
+				} satisfies CoordinationDetails,
+			},
+			false,
+		);
+		call.setPresentation("concise");
+		const term = createTestTerminal(() => ({ main: [ToolBlock({ call })] }), { columns: 140, rows: 30 });
+		try {
+			expect(term.screen().join("\n")).toContain("1 failed");
+			expect(term.screen().join("\n")).toContain("1 cancelled");
+			expect(term.screen().join("\n")).not.toContain("compiler failed");
+			call.setExpanded(true);
+			term.render();
+			const screen = term.screen().join("\n");
+			expect(screen).toContain("compiler failed");
+			expect(screen).toContain("cancelled");
+			expect(screen).toContain("compile finished");
+			expect(screen).toContain("Background job output");
+			expect(screen).not.toContain("interrupted by message");
+			expect(screen).not.toContain("Interrupted");
+			expect(call.activity().failedJobs).toBe(1);
+			expect(call.status()).toBe("done");
+		} finally {
+			term.dispose();
+		}
+	});
 });

@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { Usage } from "@oh-my-pi/pi-ai";
 import { isSyntheticToolResultMessage } from "@oh-my-pi/pi-agent-core";
+import { DraftStash, savedDraftContent } from "@oh-my-pi/pi-coding-agent/session/draft-stash";
 import {
 	collectPendingToolCalls,
 	createInterruptedToolResults,
@@ -702,6 +703,30 @@ describe("fork copies of saved history", () => {
 		expect(await entryBytes(forked.newSessionFile)).toBe(source.body);
 		expect((await headerOf(forked.newSessionFile))?.parentSession).toBe("spaced-parent");
 		await manager.close();
+	});
+
+	it("does not copy removed private drafts from an open session's saved lines", async () => {
+		using tempDir = TempDir.createSync("omp-session-fork-private-lines-");
+		const source = await writeSpacedSource(tempDir.path(), history);
+		const manager = await SessionManager.open(source.sourceFile, source.sessionDir);
+		try {
+			const stash = new DraftStash(manager);
+			const removed = await stash.save(savedDraftContent(["removed private draft"]));
+			await stash.save(savedDraftContent(["active private draft"]));
+			await stash.remove(removed.id);
+			const expected = stash.list();
+			const forked = await manager.fork();
+			if (!forked) throw new Error("expected a fork");
+			expect(await entryBytes(forked.newSessionFile)).not.toContain("removed private draft");
+			const reopened = await SessionManager.open(forked.newSessionFile, source.sessionDir);
+			try {
+				expect(new DraftStash(reopened).list()).toEqual(expected);
+			} finally {
+				await reopened.close();
+			}
+		} finally {
+			await manager.close();
+		}
 	});
 
 	it("serializes the repaired tail after the copied lines", async () => {
