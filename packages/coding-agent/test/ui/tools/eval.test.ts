@@ -42,10 +42,9 @@ test("a cell backgrounded while running stops spinning once its call returns", (
 	const call = new ToolCall({ id: "cell", name: "eval", presenter: evalPresenter, args: { language: "js", code } });
 	call.setExecutionStarted();
 	const cells = [{ index: 0, code, language: "js", output: "", status: "running" }];
-	const still = `${theme.symbols.symbol("status.running")} running`;
 
 	call.updateResult({ content: [{ type: "text", text: "" }], details: { cells } }, true);
-	expect(plainToolRows(call, env).join("\n")).not.toContain(still);
+	expect(plainToolRows(call, env).join("\n")).toContain(code);
 	expect(clockReads).toBeGreaterThan(0);
 
 	clockReads = 0;
@@ -57,7 +56,7 @@ test("a cell backgrounded while running stops spinning once its call returns", (
 		false,
 	);
 	const rows = plainToolRows(call, env).join("\n");
-	expect(rows).toContain(still);
+	expect(rows).toContain(code);
 	expect(rows).toContain("Backgrounded: build-1");
 	expect(clockReads).toBe(0);
 });

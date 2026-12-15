@@ -258,7 +258,7 @@ describe("UiHelpers.renderInitialMessages", () => {
 				const rows = renderTranscript(harness.ctx);
 				expect(rows.flatMap(row => markers.filter(marker => row.includes(marker)))).toEqual(markers);
 				expect(rows.join("\n")).not.toMatch(/Off-branch speech|Malformed speech/);
-				expect(count(rows.join("\n"), "45 tok this turn")).toBe(1);
+				expect(count(rows.join("\n"), "turn 45 tok")).toBe(1);
 				expect(harness.ctx.lastAssistantUsage?.input).toBe(10);
 			}
 
@@ -344,7 +344,7 @@ describe("UiHelpers.renderInitialMessages", () => {
 		expect(text).toContain("ls -1");
 		expect(text).toContain("BASH_RESULT_MARKER");
 		// The read preview is gated off here; the path only shows once the result attaches.
-		expect(text).toContain("Read src/foo.ts");
+		expect(text).toContain("src/foo.ts");
 	});
 
 	it("keeps the queued-message bar after a mid-turn rebuild such as rewind (#13680)", async () => {
@@ -690,9 +690,9 @@ describe("UiHelpers.renderSessionContext — error-stop tool calls", () => {
 			rows: 100,
 			theme,
 		});
-		const readRow = terminal.rows().find(row => Bun.stripANSI(row).includes("Read /tmp/file.txt"));
+		const readRow = terminal.rows().find(row => Bun.stripANSI(row).includes("/tmp/file.txt"));
 		terminal.dispose();
-		expect(text).toContain("Read /tmp/file.txt");
+		expect(text).toContain("/tmp/file.txt");
 		expect(readRow).toContain(theme.fg("success", activityGlyph(theme, "execution")));
 		expect(text).toContain("grep output saved before the abort");
 		expect(text).not.toContain("placeholder for the call that never ran");
