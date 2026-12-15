@@ -303,7 +303,7 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 
 	const term = computed((): JobsSheetTerm => {
 		const { now: at } = snapshot();
-		const { rows, jobs, running, recent } = view();
+		const { rows, jobs, running } = view();
 		const selected = selectedJob();
 		const termRows = rows.map((entry): JobsTermRow => {
 			if (entry.kind === "agent")
@@ -322,7 +322,7 @@ export function JobsPanel(props: JobsPanelProps): JSXNode {
 		return {
 			role: "omp.jobs.sheet",
 			running,
-			recent,
+			recent: jobs.length - running,
 			rows: termRows,
 			selected: selected ? jobs.indexOf(selected) : -1,
 			cancellable: selected?.status === "running" && source.cancel !== undefined,
