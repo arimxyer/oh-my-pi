@@ -28,7 +28,15 @@ import { type StatusInk, statusFace } from "../../tools/eval-status";
 import { styledModelBadge } from "./agent-common";
 import { resultPictures, withoutDrawnPlaceholders } from "./file-common";
 import { codeCellRows } from "./code-cell";
-import { bracketed, COLLAPSED_JSON, EXPANDED_JSON, expandHintText, frameInner, PREVIEW_WINDOW_ROWS, toolIcon } from "./frame";
+import {
+	bracketed,
+	COLLAPSED_JSON,
+	EXPANDED_JSON,
+	expandHintText,
+	frameInner,
+	PREVIEW_WINDOW_ROWS,
+	toolIcon,
+} from "./frame";
 import { defineToolLook, isExpanded, toolProps } from "./look";
 
 /** Status lines a collapsed cell shows. */

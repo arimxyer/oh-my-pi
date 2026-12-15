@@ -2198,7 +2198,9 @@ export class InteractiveMode implements InteractiveModeContext {
 			activity: () => {
 				const main = this.#trayMain.state(id => runsInlineAgent(this.#observerRegistry.getSessions(), id));
 				const row = this.hud.status.current();
-				return this.viewSession === this.session && row?.kind === "working" ? workingLabel(row.spec) : main;
+				return this.viewSession === this.session && row?.kind === "working"
+					? workingLabel(row.spec, Date.now())
+					: main;
 			},
 			toggleSidebar: () => this.toggleSidebar(),
 			focusSidebar: () => this.focusSidebar(),

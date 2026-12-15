@@ -1563,7 +1563,7 @@ export class ExtensionUiController {
 			const selector = () =>
 				HookSelector({
 					...dialogOptions,
-					inline: dialogOptions?.inline ?? this.ctx.shell.native(),
+					inline: compactOverlay || (dialogOptions?.inline ?? this.ctx.shell.native()),
 					confirm: extra?.confirm,
 					initialIndex: dialogOptions?.initialIndex,
 					title,
@@ -1574,12 +1574,13 @@ export class ExtensionUiController {
 					onRight: thenCancel("onRight"),
 					maxVisible,
 					slider: extra?.slider,
-					inline: compactOverlay,
 					maxRows: compactOverlay ? () => lane().rows : undefined,
 				});
 			// A nested sidebar menu keeps the same compact selector above the measured composer lane.
 			this.ctx.hookSelector = compactOverlay
-				? this.ctx.shell.overlays.show(() => composerRowsSheet(lane, selector()), focusKind("card"))
+				? this.ctx.shell.overlays.show(() => composerRowsSheet(lane, selector()), {
+						focus: root => root.children()[0] ?? root,
+					})
 				: extra?.overlay
 					? showSheet(this.ctx.shell, { title, size: "md", modal: true }, selector, focusKind("picker", "list"))
 					: this.#showEditorAreaDialog(selector, focusKind("picker", "list"));
