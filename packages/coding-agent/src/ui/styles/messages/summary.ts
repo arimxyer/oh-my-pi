@@ -9,10 +9,16 @@ import { truncate, visibleWidth } from "@oh-my-pi/pi-tui/text/width";
 import type { SummaryTerm } from "../../transcript/messages/summaries";
 import { expandKeyLabel } from "../../keys/hints";
 import { fillRow, propsOf, termOf } from "./fill";
+import { activityMarker } from "../activity-marker";
 
-function dividerRow(cx: PaintContext, term: Partial<SummaryTerm>, expandable: boolean): string {
+function dividerRow(cx: PaintContext, term: Partial<SummaryTerm>, expandable: boolean, role?: string): string {
 	const theme = cx.theme;
-	const glyph = term.glyph ? theme.symbols.icon(term.glyph) : "";
+	const glyph =
+		role === "omp.branch"
+			? activityMarker(cx, "history", term.warning ? "warning" : "muted")
+			: term.glyph
+				? theme.symbols.icon(term.glyph)
+				: "";
 	let label = glyph ? `${glyph} ${term.label ?? ""}` : (term.label ?? "");
 	if (term.warning) label += ` ${theme.fg("warning", "Warning")}`;
 	const hint = expandable ? ` ${theme.symbols.symbol("sep.dot").trim()} ${expandKeyLabel(theme)}` : "";
@@ -36,8 +42,10 @@ export function detailBox(cx: PaintContext, markdown: string): string[] {
 
 function paintSummary(node: UiNode, cx: PaintContext): Block {
 	const term = termOf<SummaryTerm>(node);
-	const { collapsible, collapsed } = propsOf<{ collapsible?: boolean; collapsed?: boolean }>(node);
-	const rows = ["", dividerRow(cx, term, !!collapsible), ""];
+	const { collapsible, collapsed, role } = propsOf<{ collapsible?: boolean; collapsed?: boolean; role?: string }>(
+		node,
+	);
+	const rows = ["", dividerRow(cx, term, !!collapsible, role), ""];
 	if (collapsible && collapsed === false) rows.push(...detailBox(cx, term.detail ?? ""));
 	return { rows };
 }
