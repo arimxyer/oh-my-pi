@@ -12,6 +12,7 @@ import { ActivityBranch } from "../../../src/ui/transcript/activity-tree";
 import { ExecRun, ExecRunBlock } from "../../../src/ui/transcript/exec-run";
 import { asyncResultRows } from "../../../src/ui/transcript/messages/async-cards";
 import { NoticeLine, StatusBlock } from "../../../src/ui/transcript/messages/notices";
+import { BranchSummaryBlock } from "../../../src/ui/transcript/messages/summaries";
 import "../../../src/ui/styles/messages";
 import "../../../src/ui/styles/tools";
 import "../../../src/ui/styles/transcript/exec-run";
@@ -66,7 +67,7 @@ describe("unified terminal activity markers", () => {
 			["[C]", () => <StatusBlock rows={asyncResultRows({ jobId: "build", status: "completed" })} />],
 			["[i]", () => <NoticeLine tone="warning" message="Review this" />],
 			["[M]", () => <card role="omp.advisor" term={{ notes: [] }} />],
-			["[H]", () => <section role="omp.branch" collapsed term={{ label: "Branch summary" }} />],
+			["[H]", () => <BranchSummaryBlock summary="Earlier branch work" expanded={false} />],
 		];
 		faces.push([
 			"[i]",
