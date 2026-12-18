@@ -234,7 +234,7 @@ function hasForkApiKeyOverride(argv: string[]): boolean {
 export class CommandController {
 	/** The report shown: docked above the composer, or a focused sheet/page (`sheet`). */
 	#report:
-		| { readonly dispose: () => void; readonly sheet?: OverlayHandle; readonly restoreFocus?: () => void }
+		| { readonly dispose: () => void; readonly sheet?: OverlayHandle; readonly focus?: OverlayHandle }
 		| undefined;
 	/** Bumped when a report opens or the transcript resets; a report built across an await opens only if it is unchanged. */
 	#reportEpoch = 0;
@@ -279,7 +279,7 @@ export class CommandController {
 		const report = this.#report;
 		if (!report || report.sheet) return false;
 		this.#report = undefined;
-		report.restoreFocus?.();
+		report.focus?.close();
 		this.ctx.shell.dismissDock("report");
 		report.dispose();
 		return true;
@@ -373,14 +373,12 @@ export class CommandController {
 		placement.set(bounded ? "bounded" : "inline");
 		this.ctx.shell.dock.slot("report").set(() => node);
 		if (bounded) {
-			const previous = this.ctx.shell.focused();
-			this.#report = {
-				dispose,
-				restoreFocus: () => {
-					if (this.ctx.shell.focused() === node) this.ctx.shell.focus(previous);
+			const focus = this.ctx.shell.overlays.captureFocus(node, {
+				onClose: () => {
+					if (this.#report?.focus === focus) this.#clearReport();
 				},
-			};
-			this.ctx.shell.focus(node);
+			});
+			this.#report = { dispose, focus };
 		} else {
 			this.#report = { dispose };
 		}

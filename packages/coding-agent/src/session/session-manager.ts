@@ -3835,8 +3835,13 @@ export class SessionManager {
 			const snapshot = this.captureState();
 			const oldLeaf = this.#index.leafId();
 			let stagedIds = new Set<string>();
+			const suppressBreadcrumb = this.#suppressBreadcrumb;
+			const breadcrumbFresh = this.#breadcrumbFresh;
+			// Staging and rollback must leave the terminal's last committed session intact.
+			this.#suppressBreadcrumb = true;
+			let result: T;
 			try {
-				const result = transition();
+				result = transition();
 				let leaf = this.#index.leafId();
 				const history = DraftStash.withoutEntries(this.#entries);
 				// Keep the saved-line copy valid only when filtering left the history unchanged.
@@ -3854,12 +3859,12 @@ export class SessionManager {
 				this.#index.rebuild(this.#entries);
 				this.#index.setLeaf(leaf);
 				await this.#rewriteAtomically();
-				return result;
 			} catch (error) {
 				// Ordinary completed messages can arrive during an async whole-session fork.
 				const arrived = stagedIds.size ? this.#entries.filter(entry => !stagedIds.has(entry.id)) : [];
 				const failedFile = this.#sessionFile;
 				this.restoreState(snapshot);
+				this.#breadcrumbFresh = breadcrumbFresh;
 				this.#index.setLeaf(oldLeaf);
 				for (const entry of arrived) {
 					const parentId =
@@ -3870,12 +3875,20 @@ export class SessionManager {
 				}
 				if (arrived.length) await this.#authoritativelyRewriteCurrentStateLocked(toError(error));
 				if (failedFile && failedFile !== snapshot.sessionFile) {
-					await this.#storage.deleteSessionWithArtifacts(failedFile);
+					try {
+						await this.#storage.deleteSessionWithArtifacts(failedFile);
+					} catch (cleanupError) {
+						// A rejected atomic publish can leave no destination to remove.
+						if (!isEnoent(cleanupError)) throw cleanupError;
+					}
 				}
 				throw error;
 			} finally {
+				this.#suppressBreadcrumb = suppressBreadcrumb;
 				this.#verbatimEntryLines = undefined;
 			}
+			if (this.#sessionFile) this.#rememberBreadcrumb(this.#cwd, this.#sessionFile);
+			return result;
 		});
 	}
 

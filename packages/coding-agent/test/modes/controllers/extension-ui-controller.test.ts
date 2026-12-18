@@ -16,8 +16,10 @@ import type {
 	ExtensionUISearchSource,
 } from "../../../src/extensibility/extensions";
 import type { ExtensionRows } from "../../../src/extensibility/extensions/render-types";
+import { CommandController } from "../../../src/modes/controllers/command-controller";
 import { ExtensionUiController } from "../../../src/modes/controllers/extension-ui-controller";
 import { InputController } from "../../../src/modes/controllers/input-controller";
+import { cfgTuiScreen } from "../../../src/modes/settings";
 import type { InteractiveModeContext } from "../../../src/modes/types";
 import { initTheme } from "../../../src/ui/theme/service";
 import * as externalEditor from "../../../src/utils/external-editor";
@@ -671,6 +673,34 @@ describe("ExtensionUiController tool approval", () => {
 		expect(await pending).toBe("session");
 		expect(h.approvalSlot()).toBe(false);
 		expect(h.composerFocused()).toBe(true);
+	});
+
+	it("keeps a bounded report focused until Esc, then gives the keys to the waiting approval", async () => {
+		const h = makeHarness(Settings.isolated());
+		cfgTuiScreen.set(h.ctx.settings, "fullscreen");
+		Object.assign(h.ctx, { commandReportRows: () => 12 });
+		const reports = new CommandController(h.ctx);
+		try {
+			reports.showCommandReport({ title: "Jobs report", body: () => new UiNode("text", { text: "No jobs" }) });
+			const report = h.ctx.shell.focused();
+			expect(h.ctx.shell.dock.slot("report").occupied()).toBe(true);
+			expect(h.ctx.shell.overlays.open()).toBe(false);
+
+			const pending = h.controller.showCollabAwareApproval(prompt);
+			expect(h.approvalSlot()).toBe(true);
+			expect(h.ctx.shell.focused()).toBe(report);
+			h.press("escape");
+			expect(h.ctx.shell.dock.slot("report").occupied()).toBe(false);
+			expect(h.approvalSlot()).toBe(true);
+			expect(h.ctx.shell.focused()).not.toBe(report);
+
+			h.press("escape");
+			expect(await pending).toBe("deny");
+			expect(h.composerFocused()).toBe(true);
+		} finally {
+			reports.clearCommandReport();
+			h.term.dispose();
+		}
 	});
 
 	it.each([

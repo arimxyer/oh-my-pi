@@ -460,6 +460,15 @@
 ### Removed
 
 - Removed the Factory Droid provider (`factory-droid`), its `/login factory-droid` sign-in, and its credit-rate badges from the model picker ([#23382](https://github.com/can1357/oh-my-pi/pull/23382) by [@Xytronix](https://github.com/Xytronix)).
+### Fixed
+
+- Keep independently selected request metrics and completed-turn totals visible with distinct labels.
+- Show each request's details, including time to first token, when an activity group is explicitly expanded.
+- Restore settled reply hover details for request duration, time to first token, and request ID.
+- Keep bounded command reports focused until closed, then focus any waiting approval.
+- Keep `--continue` on the correct session after successful forks and rewinds, without changing it when publication fails.
+- Show full individual tool cards on native hosts when grouped activity is selected.
+- Keep restore-once tracking on aside submissions and return refused messages without changing newer drafts or attachments.
 
 ## [19.8.2] - 2026-12-18
 

@@ -6,9 +6,9 @@
  * still mounted, else to the shell's default focus (the composer).
  *
  * A layer that hides what it covers (a modal sheet, a terminal fullscreen
- * screen) holds focus requests for nodes beneath it: the latest becomes its
- * return target, so a prompt that asks for the keys meanwhile gets them when
- * the layer closes instead of taking them from the layer unseen.
+ * screen), or a focused dock panel, holds focus requests for nodes beneath
+ * it: the latest becomes its return target, so a prompt that asks for the
+ * keys meanwhile gets them when the panel closes.
  */
 import {
 	type Accessor,
@@ -62,16 +62,22 @@ export interface FocusHost {
 	fallback(): UiNode | null;
 }
 
-interface OverlayEntry extends ViewEntry {
-	readonly mouse: MouseTracking | undefined;
+interface FocusEntry {
+	readonly node: UiNode;
 	readonly blockUnderlyingFocus: boolean;
 	previous: UiNode | null;
+	readonly handle: OverlayHandle;
+}
+
+interface OverlayEntry extends ViewEntry {
+	readonly mouse: MouseTracking | undefined;
 	readonly handle: OverlayHandle;
 }
 
 /** See the module docs. */
 export class Overlays {
 	readonly #list = new ViewList<OverlayEntry>();
+	readonly #stack: FocusEntry[] = [];
 	readonly #focus: FocusHost;
 
 	/** The layer region's nodes, bottom to top (reactive). */
@@ -91,14 +97,11 @@ export class Overlays {
 	/** Move focus to `node`, or make it the return target of the lowest layer above it that holds focus requests. */
 	focus(node: UiNode | null): void {
 		const cover = untrack(() => {
-			const entries = this.#list.peek();
-			const holds = entries.map(entry => entry.blockUnderlyingFocus || isModalOverlay(entry.node));
-			const first = holds.indexOf(true);
-			let found: OverlayEntry | undefined;
-			for (let i = entries.length - 1; first >= 0 && i >= first; i--) {
-				const entry = entries[i]!;
+			let found: FocusEntry | undefined;
+			for (let i = this.#stack.length - 1; i >= 0; i--) {
+				const entry = this.#stack[i]!;
 				if (node && (node === entry.node || within(node, entry.node))) break;
-				if (holds[i]) found = entry;
+				if (entry.blockUnderlyingFocus || isModalOverlay(entry.node)) found = entry;
 			}
 			return found;
 		});
@@ -109,10 +112,20 @@ export class Overlays {
 	/** Mount an overlay on top; `factory` must build exactly one node. */
 	show(factory: () => JSXNode, options?: OverlayOptions): OverlayHandle {
 		const view = mountNode(factory, "An overlay");
+		return this.#register(view.node, options, view);
+	}
+
+	/** Hold focus in an already mounted panel without moving it into the layer region. */
+	captureFocus(node: UiNode, options?: Pick<OverlayOptions, "onClose">): OverlayHandle {
+		return this.#register(node, { ...options, blockUnderlyingFocus: true });
+	}
+
+	#register(node: UiNode, options?: OverlayOptions, view?: ViewEntry): OverlayHandle {
 		let closed = false;
 		let stopFocus: (() => void) | undefined;
+		let layer: OverlayEntry | undefined;
 		const handle: OverlayHandle = {
-			node: view.node,
+			node,
 			get closed() {
 				return closed;
 			},
@@ -120,32 +133,36 @@ export class Overlays {
 				if (closed) return;
 				closed = true;
 				const holder = this.#focus.focused();
-				const held = holder !== null && (holder === view.node || within(holder, view.node));
+				const held = holder !== null && (holder === node || within(holder, node));
 				stopFocus?.();
 				const previous = entry.previous;
 				// A layer that outlives this one inherits its return target, not its disposed focus node.
-				for (const other of this.#list.peek()) {
+				for (const other of this.#stack) {
 					const target = other.previous;
-					if (other !== entry && target && (target === view.node || within(target, view.node))) {
+					if (other !== entry && target && (target === node || within(target, node))) {
 						other.previous = previous;
 					}
 				}
-				this.#list.remove(entry);
+				this.#stack.splice(this.#stack.indexOf(entry), 1);
+				if (layer) this.#list.remove(layer);
 				if (held) this.#focus.focus(previous && !previous.disposed ? previous : this.#focus.fallback());
 				options?.onClose?.();
 			},
 		};
-		const entry: OverlayEntry = {
-			...view,
+		const entry: FocusEntry = {
+			node,
 			handle,
-			mouse: options?.mouse,
 			blockUnderlyingFocus: options?.blockUnderlyingFocus ?? false,
 			previous: this.#focus.focused(),
 		};
-		this.#list.push(entry);
+		this.#stack.push(entry);
+		if (view) {
+			layer = { ...view, handle, mouse: options?.mouse };
+			this.#list.push(layer);
+		}
 		const focus = options?.focus ?? true;
-		if (focus === true) this.#focus.focus(view.node);
-		else if (focus) stopFocus = followFocus(view.node, focus, this.#focus);
+		if (focus === true) this.#focus.focus(node);
+		else if (focus) stopFocus = followFocus(node, focus, this.#focus);
 		return handle;
 	}
 
@@ -156,15 +173,16 @@ export class Overlays {
 
 	/** Move open overlay `handle` to the top of the stack, as it is (focus untouched). */
 	raise(handle: OverlayHandle): void {
-		const entries = this.#list.peek();
-		const entry = entries.find(candidate => candidate.handle === handle);
-		if (!entry || entries.at(-1) === entry) return;
-		this.#list.move(entry);
+		const index = this.#stack.findIndex(entry => entry.handle === handle);
+		if (index < 0 || index === this.#stack.length - 1) return;
+		this.#stack.push(this.#stack.splice(index, 1)[0]!);
+		const entry = this.#list.peek().find(candidate => candidate.handle === handle);
+		if (entry) this.#list.move(entry);
 	}
 
-	/** Close every overlay, topmost first. */
+	/** Close every overlay and focus capture, topmost first. */
 	closeAll(): void {
-		for (const entry of this.#list.peek().toReversed()) entry.handle.close();
+		for (const entry of this.#stack.toReversed()) entry.handle.close();
 	}
 }
 

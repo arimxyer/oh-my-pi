@@ -1,6 +1,8 @@
 import type { AudioContent, ImageContent } from "@oh-my-pi/pi-ai";
 import type { RichText } from "@oh-my-pi/pi-wire";
 import { shiftAudioAtoms, shiftImageAtoms } from "../../atoms";
+import { sameSavedDraft, savedDraftContent } from "../../session/draft-stash";
+import { acceptPromptReceipt, hasPromptReceipt } from "../../session/prompt-receipt";
 import type { Composer } from "../../ui/composer/composer";
 import type { ParsedSlashCommand, TuiSlashCommandRuntime } from "../types";
 
@@ -36,6 +38,26 @@ export function restoreDetachedDraft(
 		[...composer.pendingAudios, ...audios],
 		[...composer.pendingAudioLinks, ...audios.map((_, i) => audioLinks?.[i])],
 	);
+	const source = typeof rich === "object" ? rich : undefined;
+	if (!hasPromptReceipt(source) && !hasPromptReceipt(current)) return;
+	// Replacement clears composer provenance. Bind both detached receipts to the
+	// actual merged draft, so editing it keeps every saved copy instead.
+	const snapshot = savedDraftContent(
+		composer.richText(),
+		composer.pendingImages,
+		composer.pendingImageLinks,
+		undefined,
+		composer.pendingAudios,
+		composer.pendingAudioLinks,
+	);
+	composer.setPromptReceipt({
+		matchesDraft: (richText, images, imageLinks, audios, audioLinks) =>
+			sameSavedDraft(snapshot, savedDraftContent(richText, images, imageLinks, undefined, audios, audioLinks)),
+		accept: async session => {
+			if (source) await acceptPromptReceipt(source, session);
+			await acceptPromptReceipt(current, session);
+		},
+	});
 }
 
 /** A text-only command returns media instead of running without it; returns whether it refused. */

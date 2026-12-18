@@ -254,10 +254,18 @@ export class ToolRuns {
 		return undefined;
 	}
 
-	/** Keep individual request rows outside groups; a group's requests have one footer at its end. */
+	/** Explicit expansion restores each request; automatic following keeps one bounded aggregate. */
 	usageRow(block: TranscriptBlock | undefined, props: UsageRowProps): JSXNode {
-		if (!block || !this.#host.grouped() || !this.#runs().has(block)) return <UsageRow {...props} />;
-		return this.footer(block);
+		if (!block || !this.#host.grouped()) return <UsageRow {...props} />;
+		const run = this.#runs().get(block)?.blocks;
+		if (!run) return <UsageRow {...props} />;
+		if (!this.#open(run[0]!, false)) return this.footer(block);
+		return (
+			<col gap="none">
+				<UsageRow {...props} completedTurn={undefined} requests={props.usage ? 1 : undefined} />
+				{this.footer(block)}
+			</col>
+		);
 	}
 
 	footer(block: TranscriptBlock | undefined): JSXNode {
@@ -282,7 +290,7 @@ export class ToolRuns {
 			if (!props) continue;
 			last = props;
 			if (props.completedTurn) completedTurn = props.completedTurn;
-			if (props.summary !== undefined) {
+			if (props.summary !== undefined && !this.#open(run[0]!, false)) {
 				const summary = props.summary;
 				(captions ??= []).push(() => StepSummary({ summary }));
 			}

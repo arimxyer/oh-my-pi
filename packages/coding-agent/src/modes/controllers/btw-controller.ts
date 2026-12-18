@@ -25,6 +25,7 @@ import {
 	runBtwTurn,
 } from "../../session/btw-turn";
 import { BTW_INJECT_MESSAGE_TYPE } from "../../session/messages";
+import { acceptPromptReceipt } from "../../session/prompt-receipt";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
 import { BtwAside, type BtwAsideDelivery, type BtwAsideHandBack, showInAsideCard } from "../../ui/transcript/btw-aside";
 import { TRUNCATE_LENGTHS } from "../../utils/render-utils";
@@ -237,6 +238,8 @@ export class BtwController {
 	#heldAside: BtwAsideView | undefined;
 	/** The newest aside card or /btw note: the one the fold key acts on. */
 	readonly #latestEntry = signal<BtwAsideView | BtwNoteView | undefined>(undefined);
+	/** Failure, cancellation and a late drop can all return the same submission. */
+	readonly #restoredDrafts = new WeakSet<BtwSpanMessage>();
 	/** Placed cards' blocks: a card placed at the same spot later goes after them, keeping send order. */
 	readonly #asideBlocks = new WeakSet<TranscriptBlock>();
 	/** Cards whose request waits in main's queue, each with the session it waits in and how to stop watching it. */
@@ -816,6 +819,8 @@ export class BtwController {
 
 	/** Puts a message back in front of the composer's draft, with its images. */
 	#restoreDraft(message: BtwSpanMessage): void {
+		if (this.#restoredDrafts.has(message)) return;
+		this.#restoredDrafts.add(message);
 		const { draft } = message;
 		restoreDetachedDraft(this.ctx.composer, draft.richText ?? draft.text, message.images, draft.imageLinks);
 	}
@@ -1082,6 +1087,7 @@ export class BtwController {
 		let admitted = false;
 		let queued = false;
 		let reclaimed = false;
+		let finished = false;
 		const lastUserMessage = () =>
 			session.messages.findLast(
 				message =>
@@ -1098,6 +1104,8 @@ export class BtwController {
 			throwOnDrop: true,
 			onPromptQueued: (messages: readonly AgentMessage[]) => {
 				queued = true;
+				// A held queue entry is not a refusal, nor receipt acceptance.
+				settle(true);
 				const aside = inject?.aside;
 				const message = messages.at(-1);
 				if (!aside || !message) return;
@@ -1106,7 +1114,8 @@ export class BtwController {
 			},
 			onPromptAdmitted: () => {
 				admitted = true;
-				settle(true);
+				if (!queued) settle(true);
+				if (finished && this.#droppedSends.get(text) === reclaim) this.#droppedSends.delete(text);
 			},
 		};
 		try {
@@ -1129,8 +1138,8 @@ export class BtwController {
 					{ ...delivery, queueChipText: text },
 				);
 			}
-			// A drop while queueing resolves without admission: nothing was sent.
-			if (!admitted && !reclaimed) settle(false);
+			// A held queue entry can be admitted later. Only an unqueued refusal returns the draft.
+			if (!admitted && !queued && !reclaimed) settle(false);
 		} catch (error) {
 			if (reclaimed) return;
 			const message = toError(error).message;
@@ -1138,7 +1147,9 @@ export class BtwController {
 			if (queued || lastUserMessage() !== userBefore) this.#error(message);
 			else settle(false, message);
 		} finally {
-			if (this.#droppedSends.get(text) === reclaim) this.#droppedSends.delete(text);
+			finished = true;
+			if ((!queued || admitted || reclaimed) && this.#droppedSends.get(text) === reclaim)
+				this.#droppedSends.delete(text);
 		}
 	}
 
@@ -1371,6 +1382,13 @@ export class BtwController {
 				await this.flush();
 				return false;
 			}
+			// A stopped run can finish opening history after its span handed back.
+			// Do not start (or accept) a side turn for that returned submission.
+			if (spanTurn?.span.ended) {
+				this.handleCancel();
+				await this.flush();
+				return false;
+			}
 			this.#refreshHistory();
 			const note = native ? this.#notes.get(request.record.id) : undefined;
 			if (note) {
@@ -1390,6 +1408,8 @@ export class BtwController {
 				if (spanTurn.message.aside) views.push(spanTurn.message.aside);
 				this.#asideTopics.set(request.record.id, views);
 			}
+			const submitted = spanTurn?.message.draft.richText;
+			if (submitted && request.session === this.ctx.session) void acceptPromptReceipt(submitted, this.ctx.session);
 			void this.#runRequest(request);
 			return true;
 		} catch (error) {

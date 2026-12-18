@@ -87,7 +87,7 @@ import { ImageNode } from "./image";
 import { rewriteLinkDestinations } from "./links";
 import { CacheMissMarker, ServedModelMarker } from "./markers";
 import { ReadGallery } from "./read-gallery";
-import { requestDiagnostics, RequestLine, RequestNote, requestNote } from "./request-line";
+import { requestDiagnostics, requestFacts, RequestLine, RequestNote, requestNote } from "./request-line";
 import { turnHoldEntries } from "./turn-actions";
 
 /** Wrapped rows an error keeps while collapsed. */
@@ -667,6 +667,10 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 		<col
 			role={() => (rewound() ? "omp.assistant.rewound" : "omp.assistant")}
 			at={() => reply()?.answer.timestamp}
+			title={() => {
+				const message = reply()?.raw;
+				return message && flag(model.finalized, false) ? requestFacts(message) : undefined;
+			}}
 			// Aborted, a user's interrupt included (it draws no label); a silent abort ends the reply as done.
 			interrupted={() => {
 				const answer = reply()?.answer;

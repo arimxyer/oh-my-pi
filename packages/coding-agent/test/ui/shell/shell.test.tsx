@@ -292,6 +292,34 @@ describe("Overlays", () => {
 		expect(closed).toBe(1);
 	});
 
+	it.each(["page", "dock"] as const)(
+		"defers underlying focus through stacked %s reports and repairs return targets when a lower report closes",
+		kind => {
+			for (const closeLowerFirst of [false, true]) {
+				const { focused, overlays } = setup();
+				const lower =
+					kind === "page"
+						? overlays.show(() => <col />, { blockUnderlyingFocus: true })
+						: overlays.captureFocus((<col />) as UiNode);
+				const upper = overlays.show(() => <col />, { blockUnderlyingFocus: true });
+				const approval = (<picker />) as UiNode;
+				overlays.focus(approval);
+				expect(focused()).toBe(upper.node);
+				if (closeLowerFirst) {
+					lower.close();
+					expect(focused()).toBe(upper.node);
+					upper.close();
+				} else {
+					upper.close();
+					expect(focused()).toBe(lower.node);
+					lower.close();
+				}
+				expect(focused()).toBe(approval);
+				expect(overlays.open()).toBe(false);
+			}
+		},
+	);
+
 	it("moves focus with its selector when the focused pick leaves the tree and comes back, unless focus moved away", () => {
 		const { focused, overlays } = setup();
 		const shown = signal(true);
