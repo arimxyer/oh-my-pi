@@ -63,7 +63,7 @@ function stamped<T extends RequestUsage>(props: T): props is T & { timestamp: nu
 	);
 }
 
-/** Select request facts first; only facts actually rendered replace their completed-turn counterparts. */
+/** Request facts and completed-turn totals have different scopes; keep every selected fact. */
 function sharedMetrics(props: UsageRowProps): (UsageMetric & { readonly label?: string })[] {
 	const { usage, completedTurn, turnElapsedMs, ttftMs, items } = props;
 	const metrics: (UsageMetric & { readonly label?: string })[] = [];
@@ -82,21 +82,21 @@ function sharedMetrics(props: UsageRowProps): (UsageMetric & { readonly label?: 
 		metrics.push({ label: "cache", icon: "icon.cache", value: formatNumber(cacheRead) });
 	if (usage && items.has("request.ttft") && ttftMs && ttftMs > 0)
 		metrics.push({ label: "ttft", icon: "icon.time", value: `${(ttftMs / 1000).toFixed(1)}s` });
-	if (requestCost) metrics.push({ value: formatCost(cost) });
+	if (requestCost) metrics.push({ value: `${props.requests ? "" : "request "}${formatCost(cost)}` });
 	if (props.requests && (metrics.length > 0 || stamped(props) || throughput(props) !== undefined))
 		metrics.unshift({ value: `${props.requests} request${props.requests === 1 ? "" : "s"}` });
 	if (completedTurn) {
-		if (items.has("turn.time") && !delta && !duration && completedTurn.elapsedMs !== undefined)
+		if (items.has("turn.time") && completedTurn.elapsedMs !== undefined)
 			metrics.push({ value: `turn ${formatDuration(completedTurn.elapsedMs)}` });
-		if (items.has("turn.tokens") && !(input && output))
+		if (items.has("turn.tokens"))
 			metrics.push({ value: `turn ${formatNumber(completedTurn.input + completedTurn.output)} tok` });
-		if (items.has("turn.cost") && !requestCost && completedTurn.cost > 0)
+		if (items.has("turn.cost") && completedTurn.cost > 0)
 			metrics.push({ value: `turn ${formatCost(completedTurn.cost)}` });
 	}
 	return metrics;
 }
 
-/** The single strip's selected request facts and remaining completed-turn facts. */
+/** The single strip's independently selected request facts and completed-turn totals. */
 export function usageMetrics(props: UsageRowProps): UsageMetric[] {
 	const metrics: UsageMetric[] = stamped(props) ? [{ value: stamp(props.timestamp, false) }] : [];
 	for (const { icon, value } of sharedMetrics(props)) metrics.push(icon ? { icon, value } : { value });
@@ -167,6 +167,7 @@ export function UsageRow(props: UsageRowProps): JSXNode {
 		const caption = StepSummary(props);
 		// A caption arriving after the request ends sits above the unchanged metrics.
 		if (!caption) return metricsRow;
+		if (!metricsRow) return caption;
 		return (
 			<col role="omp.usage.step" gap="none">
 				{caption}

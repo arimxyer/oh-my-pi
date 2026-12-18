@@ -115,17 +115,17 @@ describe("unified completed-turn usage", () => {
 	});
 
 	it.each([
-		{ request: [], time: true, tokens: true, cost: true },
-		{ request: ["request.cost"], time: true, tokens: true, cost: false },
-		{ request: ["request.delta"], time: false, tokens: true, cost: true },
-		{ request: ["request.duration"], time: false, tokens: true, cost: true },
-		{ request: ["request.input"], time: true, tokens: true, cost: true },
-		{ request: ["request.output"], time: true, tokens: true, cost: true },
-		{ request: ["request.input", "request.output"], time: true, tokens: false, cost: true },
-		{ request: USAGE_ITEMS, time: false, tokens: false, cost: false },
-	] satisfies { request: readonly UsageItem[]; time: boolean; tokens: boolean; cost: boolean }[])(
-		"uses per-fact precedence across all layouts and native rendering: $request",
-		({ request, time, tokens, cost }) => {
+		{ request: [] },
+		{ request: ["request.cost"] },
+		{ request: ["request.delta"] },
+		{ request: ["request.duration"] },
+		{ request: ["request.input"] },
+		{ request: ["request.output"] },
+		{ request: ["request.input", "request.output"] },
+		{ request: USAGE_ITEMS },
+	] satisfies { request: readonly UsageItem[] }[])(
+		"keeps independently selected scopes across all layouts and native rendering: $request",
+		({ request }) => {
 			const answer = { ...assistant("Done.", 500, 5, 1_000, 0.25), duration: 1_000 };
 			const { ctx, rows } = replay([user(), answer], [...DEFAULT_USAGE_ITEMS, ...request]);
 			try {
@@ -135,13 +135,13 @@ describe("unified completed-turn usage", () => {
 						ctx.toolActivity = mode;
 						expect(rows()).toHaveLength(1);
 						const metrics = values(rows()[0]!);
-						expect(metrics.includes("turn 2.0s")).toBe(time);
-						expect(metrics.includes("turn 505 tok")).toBe(tokens);
+						expect(metrics).toContain("turn 2.0s");
+						expect(metrics).toContain("turn 505 tok");
 						expect(
 							metrics
 								.filter(value => value.startsWith("turn ") && value.includes("$"))
 								.map(value => Number(value.slice(value.indexOf("$") + 1))),
-						).toEqual(cost ? [0.25] : []);
+						).toEqual([0.25]);
 					}
 				}
 			} finally {
@@ -183,9 +183,7 @@ describe("unified completed-turn usage", () => {
 					expect(metrics.filter(value => value === "turn 1K tok")).toHaveLength(1);
 					expect(metrics.filter(value => value === "turn 4.0s")).toHaveLength(1);
 					// A preceding real request can show its cost; the unbilled final must not invent one.
-					expect(metrics.filter(value => value === "turn $0.0042")).toHaveLength(
-						mode === "grouped" && stopReason === "stop" ? 0 : 1,
-					);
+					expect(metrics.filter(value => value === "turn $0.0042")).toHaveLength(1);
 					expect(metrics.some(value => value.includes("ttft"))).toBe(false);
 				}
 			} finally {
@@ -279,7 +277,7 @@ describe("unified completed-turn usage", () => {
 		}
 	});
 
-	it("keeps each rendered request cost instead of adding a second cumulative cost", () => {
+	it("keeps request costs and the completed-turn cost as distinct selected scopes", () => {
 		const { ctx, rows } = replay(
 			[user(), toolRequest(), result, assistant("Done.", 500, 5, 3_000, 0.454)],
 			["request.cost", "turn.cost"],
@@ -291,7 +289,7 @@ describe("unified completed-turn usage", () => {
 					rows()
 						.flatMap(values)
 						.filter(value => value.includes("$")),
-				).toEqual(["$0.0042", "$0.454"]);
+				).toEqual([mode === "grouped" ? "$0.0042" : "request $0.0042", "request $0.454", "turn $0.458"]);
 			}
 		} finally {
 			ctx.shell.transcript.clear();

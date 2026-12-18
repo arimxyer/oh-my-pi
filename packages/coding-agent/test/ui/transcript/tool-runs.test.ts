@@ -20,7 +20,7 @@ import type { TranscriptBlock } from "../../../src/ui/shell";
 import { USAGE_ITEMS, type UsageItem } from "../../../src/modes/view-model/overlays/usage-row";
 import type { FigureCell } from "../../../src/ui/transcript/figures/svg";
 import type { ToolCall } from "../../../src/ui/transcript/tool-block";
-import { isSettled, read, signal, type UiNode } from "@oh-my-pi/pi-tui";
+import { isSettled, read, setNativeRenderingForTest, signal, type UiNode } from "@oh-my-pi/pi-tui";
 import { paintNode, staticEnvironment } from "@oh-my-pi/pi-tui/term/paint";
 import { describeTree } from "@oh-my-pi/pi-tui/testing/corpus";
 import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
@@ -94,6 +94,22 @@ function reply(text: string): AssistantMessage {
 }
 
 describe("grouped tool activity", () => {
+	it("uses complete individual cards for grouped mode on native hosts", () => {
+		setNativeRenderingForTest(true);
+		const ctx = createInteractiveModeContext();
+		try {
+			ctx.toolActivity = "grouped";
+			const pending = bash(ctx, "native-fallback", "native-output");
+			expect(pending.call!.facts.presentation()).toBe("full");
+			expect(ctx.toggleToolRuns()).toBeUndefined();
+			ctx.toolActivity = "concise";
+			expect(pending.call!.facts.presentation()).toBe("concise");
+		} finally {
+			ctx.shell.transcript.clear();
+			setNativeRenderingForTest(false);
+		}
+	});
+
 	it("shows folded child tools when a run opens, then opens only the clicked child", () => {
 		const ctx = createInteractiveModeContext();
 		contextDisplay(ctx).toolActivity.set("grouped");
@@ -958,6 +974,32 @@ describe("following live grouped activity", () => {
 		expect(screen()).not.toContain("two-output");
 	});
 
+	it("keeps followed request details bounded until explicit expansion", async () => {
+		const { ctx, controller, start, finish, screen } = fixture();
+		await controller.handleEvent(AGENT_START);
+		for (const [index, id] of ["one", "two"].entries()) {
+			await start(id);
+			await finish(id);
+			ctx.presentUsage({
+				usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0 },
+				durationMs: 1_000,
+				ttftMs: (index + 1) * 100,
+				items: new Set<UsageItem>(["request.duration", "request.ttft"]),
+			});
+		}
+		expect(screen()).toContain("▾ 2 tool calls");
+		expect(screen()).toContain("2 requests");
+		expect(screen()).not.toContain("0.1s");
+		ctx.toggleToolRuns();
+		expect(screen()).toContain("▸ 2 tool calls");
+		ctx.toggleToolRuns();
+		expect(screen()).toContain("0.1s");
+		expect(screen()).toContain("0.2s");
+		expect(screen().match(/1 request/g)).toHaveLength(2);
+		ctx.toggleToolRuns();
+		expect(screen()).not.toContain("0.1s");
+	});
+
 	it("folds at the first visible streamed reply, including its leading thinking, then follows the next group", async () => {
 		const { ctx, controller, start, finish, screen, children } = fixture();
 		await controller.handleEvent(AGENT_START);
@@ -1330,7 +1372,7 @@ describe("nested activity details", () => {
 			bash(ctx, id, "tool-output");
 			ctx.presentUsage({
 				usage: {
-					input: 20,
+					input: 21,
 					output: 60,
 					cacheRead: 100,
 					cacheWrite: 5,
@@ -1346,7 +1388,7 @@ describe("nested activity details", () => {
 			const text = renderTranscript(ctx, 240).join("\n");
 			expect(text).toMatch(/Caption one[\s\S]*Caption two/);
 			expect(text.includes("2 requests")).toBe(items.length > 0);
-			expect(text.includes("110")).toBe(items.includes("request.input"));
+			expect(text.includes("112")).toBe(items.includes("request.input"));
 			expect(text.includes("220")).toBe(items.includes("request.output"));
 			expect(text.includes("330")).toBe(items.includes("request.cache"));
 			expect(text).not.toContain("/s");
@@ -1454,8 +1496,8 @@ describe("nested activity details", () => {
 			expect(isSettled(secondUsage.node)).toBe(true);
 			click("▸ 2 tool calls");
 			text = term.screen().join("\n");
-			expect(text).not.toContain("12K");
-			expect(text).not.toContain("23K");
+			expect(text).toContain("12K");
+			expect(text).toContain("23K");
 			expect(text).toContain("137.5/s");
 			const screen = term.screen();
 			expect(screen.findIndex(line => line.includes("2 requests"))).toBeGreaterThan(
@@ -1601,8 +1643,8 @@ describe("nested activity details", () => {
 					expect(text).toContain("100");
 					expect(text.includes("$0.30")).toBe(items.includes("request.cost"));
 				}
-				expect(text).not.toContain("$0.10");
-				expect(text).not.toContain("$0.20");
+				expect(text.includes("$0.10")).toBe(enabled && open && items.includes("request.cost"));
+				expect(text.includes("$0.20")).toBe(enabled && open && items.includes("request.cost"));
 			}
 		},
 	);
@@ -1832,8 +1874,7 @@ describe("grouped background completions", () => {
 			expect(text).toContain("bash-done");
 			expect(text).toContain("service-done");
 			expect(text).toContain("12K");
-			expect(term.screen().filter(line => line.includes("1 request"))).toHaveLength(1);
-			expect(term.screen().findIndex(line => line.includes("1 request"))).toBeGreaterThan(
+			expect(term.screen().findLastIndex(line => line.includes("1 request"))).toBeGreaterThan(
 				term.screen().findIndex(line => line.startsWith("└") && line.includes("echo two")),
 			);
 			expect(text).not.toContain("FIRST_TOOL_OUTPUT");

@@ -34,6 +34,8 @@ import {
 } from "../../session/btw-turn";
 import { BTW_INJECT_MESSAGE_TYPE } from "../../session/messages";
 import { AgentRegistry } from "../../registry/agent-registry";
+import { acceptPromptReceipt } from "../../session/prompt-receipt";
+import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
 import { capturePage } from "../../tools/browser/page-shot";
 import { actionKey } from "../../ui/keys/hints";
 import type { SideFigureOptions } from "../../ui/overlays/panels/btw-figures";
@@ -352,6 +354,10 @@ export class BtwController {
 	readonly #awaitingExtensions = new Map<string, () => void>();
 	/** The span of each agent's current run, by agent id (undefined: main); absent until a message is sent while it works. */
 	readonly #spans = new Map<string | undefined, BtwSpan>();
+	/** Failure, cancellation and a late drop can all return the same submission. */
+	readonly #restoredDrafts = new WeakSet<BtwSpanMessage>();
+	/** Unsent messages waiting for the composer to address the agent and session each was sent to, in send order. */
+	#unsentDrafts: { span: BtwSpan; message: BtwSpanMessage }[] = [];
 
 	constructor(
 		private readonly ctx: InteractiveModeContext,
@@ -862,7 +868,7 @@ export class BtwController {
 	/**
 	 * Main's run ended. Finished: nothing is left to protect it from, so a turn still answering without having sent
 	 * a block is cancelled and its message sent to main, then every queued message, in order. Stopped (the user
-	 * interrupted it): those messages stay on their cards, unsent; the composer is the user's alone.
+	 * interrupted it): those messages go back to the composer instead, like queued steers.
 	 */
 	endWorkingSpan(outcome: "finished" | "stopped"): void {
 		if (outcome === "finished") this.#autoFoldNotes(undefined);
@@ -924,9 +930,12 @@ export class BtwController {
 			this.ctx.showStatus("The session changed: your message not sent", feedback.hint);
 		for (const staged of span.staged.splice(0)) {
 			staged.resolveRunEnded(outcome);
-			// Finished, the caller sends it as the user's own message; stopped, its card says it was not sent.
+			// Finished, the caller sends it as the user's own message; stopped, it goes back to the editor.
 			if (outcome === "finished" || moved) this.#dropCard(staged.card);
-			else this.#showUnstarted(staged.card, "unsent", undefined);
+			else {
+				this.#showUnstarted(staged.card, this.#composerShows(span) ? "editor" : "unsent", undefined);
+				this.#restoreDrafts(span, [staged.message]);
+			}
 		}
 		// Fold before anything below can settle a card.
 		if (!moved) this.#foldAsides(span);
@@ -944,7 +953,8 @@ export class BtwController {
 	#handBack(span: BtwSpan): void {
 		// `#askInSpan` hands back once `#start` settles, so the message it carries stays first.
 		if (span.starting || !span.ended) return;
-		const handBack: BtwAsideHandBack = span.ended === "stopped" ? "unsent" : "agent";
+		const handBack: BtwAsideHandBack =
+			span.ended === "finished" ? "agent" : this.#composerShows(span) ? "editor" : "unsent";
 		const sending: BtwAsideDelivery | undefined = handBack === "agent" ? "sending" : undefined;
 		const pending: VerbatimSend[] = [];
 		const request = this.#spanRequests.get(span.agentId);
@@ -969,8 +979,17 @@ export class BtwController {
 		if (pending.length === 0) return;
 		const what = pending.length === 1 ? "your message" : `your ${pending.length} messages`;
 		if (span.ended === "stopped") {
-			// The cards say so; only a session move takes those away too.
+			// Only a session move takes the cards away too: say so.
 			if (this.#spanMoved(span)) this.ctx.showStatus(`The session changed: ${what} not sent`, feedback.hint);
+			else {
+				this.#restoreDrafts(
+					span,
+					pending.map(item => item.message),
+				);
+				if (handBack === "editor") {
+					this.ctx.showStatus(`The agent stopped: ${what} went back to the editor`, feedback.hint);
+				}
+			}
 			return;
 		}
 		this.ctx.showStatus(`${span.agentId ?? "The agent"} finished: sent it ${what}`, feedback.receipt);
@@ -1198,6 +1217,42 @@ export class BtwController {
 		if (this.#focus.peek() === card.id) this.#focus.set(undefined);
 	}
 
+	/** Whether the composer now writes to `span`'s agent, in the session its messages were sent from. */
+	#composerShows(span: BtwSpan): boolean {
+		return (
+			this.ctx.focusedAgentId === span.agentId &&
+			this.#sessionManager.getSessionId() === span.sessionId &&
+			!this.#spanMoved(span)
+		);
+	}
+
+	/** Gives unsent messages back to the editor, each once; another recipient's composer never gets them. */
+	#restoreDrafts(span: BtwSpan, messages: readonly BtwSpanMessage[]): void {
+		for (const message of messages) {
+			if (this.#restoredDrafts.has(message)) continue;
+			this.#restoredDrafts.add(message);
+			this.#unsentDrafts.push({ span, message });
+		}
+		this.#returnDrafts();
+	}
+
+	/** Puts the unsent messages due in this view back in front of the draft; a session left takes its messages along. */
+	#returnDrafts(): void {
+		if (this.#unsentDrafts.length === 0) return;
+		const due: BtwSpanMessage[] = [];
+		this.#unsentDrafts = this.#unsentDrafts.filter(({ span, message }) => {
+			if (this.#spanMoved(span)) return false;
+			if (!this.#composerShows(span)) return true;
+			due.push(message);
+			return false;
+		});
+		// Last first: each goes in front of the draft, so the first sent ends up first.
+		for (const message of due.toReversed()) {
+			const { draft } = message;
+			restoreDetachedDraft(this.ctx.composer, draft.richText ?? draft.text, message.images, draft.imageLinks);
+		}
+	}
+
 	/** Sends messages to their agent as the user's own, each once the one before was admitted, so they keep their order. */
 	async #sendAllVerbatim(items: readonly VerbatimSend[]): Promise<void> {
 		for (const item of items) await this.#sendVerbatim(item);
@@ -1262,23 +1317,25 @@ export class BtwController {
 
 	/**
 	 * Sends the user's own message to the span's agent: a steer while it runs, a new turn when idle. Resolves once
-	 * it was admitted or refused, not when a turn it started ends; a refused one stays on its card, unsent.
+	 * it was admitted or refused, not when a turn it started ends; a refused one goes back to its recipient's editor.
 	 */
 	async #sendVerbatim(send: VerbatimSend): Promise<void> {
 		const { message, span, turnIndex, unstarted, dropSent } = send;
 		const settled = Promise.withResolvers<void>();
 		const finish = (sent: boolean): void => {
+			const back: BtwAsideHandBack = this.#composerShows(span) ? "editor" : "unsent";
+			if (!sent) this.#restoreDrafts(span, [message]);
 			if (turnIndex !== undefined) {
 				const prev = span.metaByTurn.get(turnIndex) ?? { autoSteer: true };
 				span.metaByTurn.set(turnIndex, {
 					...prev,
-					...(sent ? {} : { handBack: "unsent" as const }),
+					...(sent ? {} : { handBack: back }),
 					delivery: sent ? undefined : "failed",
 				});
 				this.#syncSpanCards(span);
 			}
 			if (unstarted && sent && dropSent) this.#dropCard(unstarted);
-			else if (unstarted) this.#showUnstarted(unstarted, sent ? "agent" : "unsent", sent ? undefined : "failed");
+			else if (unstarted) this.#showUnstarted(unstarted, sent ? "agent" : back, sent ? undefined : "failed");
 			settled.resolve();
 		};
 		void this.#sendTo(
@@ -1287,7 +1344,9 @@ export class BtwController {
 			`verbatim:${Snowflake.next()}`,
 			(sent, reason) => {
 				finish(sent);
-				if (!sent) this.#hint(`Message not sent${reason ? `: ${reason}` : ""}`);
+				if (sent) return;
+				const back = this.#composerShows(span) ? " · back in the editor" : "";
+				this.#hint(`Message not sent${reason ? `: ${reason}` : ""}${back}`);
 			},
 			() => finish(false),
 			{ images: message.images, richText: message.draft.richText },
@@ -1530,6 +1589,7 @@ export class BtwController {
 		let admitted = false;
 		let queued = false;
 		let reclaimed = false;
+		let finished = false;
 		const lastUserMessage = () =>
 			session.messages.findLast(
 				message =>
@@ -1548,18 +1608,23 @@ export class BtwController {
 			onPromptQueued: (messages: readonly AgentMessage[]) => {
 				queued = true;
 				const message = messages.at(-1);
-				if (!inject || !message) return;
-				const { span, turnIndex, onQueued } = inject;
-				onQueued?.(message);
-				const prev = span.metaByTurn.get(turnIndex) ?? { autoSteer: true };
-				span.metaByTurn.set(turnIndex, { ...prev, injected: message });
-				this.#watchAsideDelivery(span, turnIndex, message);
-				const card = span.turnCards.get(turnIndex);
-				if (card) showInAsideCard(message, () => this.#cardShown(card) || this.#returns(card));
+				if (inject && message) {
+					const { span, turnIndex, onQueued } = inject;
+					onQueued?.(message);
+					const prev = span.metaByTurn.get(turnIndex) ?? { autoSteer: true };
+					span.metaByTurn.set(turnIndex, { ...prev, injected: message });
+					this.#watchAsideDelivery(span, turnIndex, message);
+					const card = span.turnCards.get(turnIndex);
+					if (card) showInAsideCard(message, () => this.#cardShown(card) || this.#returns(card));
+				}
+				// A held queue entry is not a refusal, nor receipt acceptance. Settled after the delivery
+				// watch starts, so `settle` sees a steer the user can still withdraw.
+				settle(true);
 			},
 			onPromptAdmitted: () => {
 				admitted = true;
-				settle(true);
+				if (!queued) settle(true);
+				if (finished && this.#droppedSends.get(text) === reclaim) this.#droppedSends.delete(text);
 			},
 		};
 		try {
@@ -1583,8 +1648,8 @@ export class BtwController {
 					{ ...delivery, queueChipText: text, keywordSource },
 				);
 			}
-			// A drop while queueing resolves without admission: nothing was sent.
-			if (!admitted && !reclaimed) settle(false);
+			// A held queue entry can be admitted later. Only an unqueued refusal returns the draft.
+			if (!admitted && !queued && !reclaimed) settle(false);
 		} catch (error) {
 			if (reclaimed) return;
 			const message = toError(error).message;
@@ -1592,7 +1657,9 @@ export class BtwController {
 			if (queued || lastUserMessage() !== userBefore) this.#error(message);
 			else settle(false, message);
 		} finally {
-			if (this.#droppedSends.get(text) === reclaim) this.#droppedSends.delete(text);
+			finished = true;
+			if ((!queued || admitted || reclaimed) && this.#droppedSends.get(text) === reclaim)
+				this.#droppedSends.delete(text);
 		}
 	}
 
@@ -1795,7 +1862,7 @@ export class BtwController {
 			const generation = this.#generation;
 			const stale = (): boolean =>
 				span
-					? this.#spanMoved(span)
+					? this.#spanMoved(span) || span.ended !== undefined
 					: signal?.aborted === true ||
 						generation !== this.#generation ||
 						store !== this.#store ||
@@ -1905,6 +1972,8 @@ export class BtwController {
 					this.#presentCard(created);
 				}
 			}
+			const submitted = spanTurn?.message.draft.richText;
+			if (submitted && request.session === this.ctx.session) void acceptPromptReceipt(submitted, this.ctx.session);
 			void this.#runRequest(request);
 			return true;
 		} catch (error) {
@@ -2343,12 +2412,13 @@ export class BtwController {
 	}
 
 	/**
-	 * After a rebuild or a view change, puts live side cards due there where their messages were sent; a plain
-	 * terminal docks the view's own `/btw` sheet again, Tern restores persisted branch topics folded before the
-	 * first newer message. Never rejects.
+	 * After a rebuild or a view change, puts live side cards due there where their messages were sent and gives
+	 * the view's recipient its unsent messages back; a plain terminal docks the view's own `/btw` sheet again,
+	 * Tern restores persisted branch topics folded before the first newer message. Never rejects.
 	 */
 	async placeNotes(): Promise<void> {
 		this.#restoreCards();
+		this.#returnDrafts();
 		if (!this.ctx.shell.native()) {
 			const request = this.#viewRequest;
 			if (request?.docks && request !== this.#docked && !this.#historyOverlay) this.#dock(request);

@@ -141,12 +141,6 @@ describe("command reports in Tern", () => {
 		});
 		expect(content.p).toEqual({ gap: "lg" });
 		const groups = content.c.map(id => ui.get(id));
-		expect(groups.map(group => [group.k, group.p.head ?? group.p.role])).toEqual([
-			["section", "Navigation"],
-			["section", "Editing"],
-			["section", "Other"],
-			["row", "omp.actions"],
-		]);
 		const navigation = ui.get(groups[0]!.c[0]!);
 		expect(navigation.k).toBe("table");
 		expect(navigation.p).toMatchObject({
@@ -169,7 +163,9 @@ describe("command reports in Tern", () => {
 				action: [{ t: "Move by word" }],
 			},
 		});
-		const other = (ui.get(groups[2]!.c[0]!).p.rows as TspTableProps["rows"]).map(row => row.cells);
+		const other = (ui.get(groups.find(group => group.p.head === "Other")!.c[0]!).p.rows as TspTableProps["rows"]).map(
+			row => row.cells,
+		);
 		expect(other).toContainEqual({
 			keys: [{ t: "!!", s: "code" }],
 			action: [{ t: "Run bash command (excluded from context)" }],

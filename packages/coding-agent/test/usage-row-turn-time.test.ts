@@ -98,12 +98,16 @@ describe("usage row turn elapsed", () => {
 	it.each([
 		{ request: ["request.cost"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
 		{ request: ["request.cost"], data: { cost: { total: 0 } }, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
-		{ request: ["request.cost"], data: { cost: { total: 0.1 } }, retained: ["turn 1m", "turn 300 tok"] },
+		{
+			request: ["request.cost"],
+			data: { cost: { total: 0.1 } },
+			retained: ["turn 1m", "turn 300 tok", "turn $0.25"],
+		},
 		{ request: ["request.duration"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
 		{ request: ["request.input"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
-		{ request: ["request.input", "request.output"], data: {}, retained: ["turn 1m", "turn $0.25"] },
+		{ request: ["request.input", "request.output"], data: {}, retained: ["turn 1m", "turn 300 tok", "turn $0.25"] },
 	] satisfies { request: UsageItem[]; data: { cost?: { total: number } }; retained: string[] }[])(
-		"replaces only facts the request actually renders: $request $data",
+		"keeps independently selected turn facts with request facts: $request $data",
 		({ request, data, retained }) => {
 			const metrics = usageMetrics({
 				usage: { input: 10, output: 2, cacheRead: 0, cacheWrite: 0, ...data },
