@@ -60,6 +60,21 @@ function rows(model: AssistantMessageModel): string {
 	return stripEscapes(painted.rows.join("\n"));
 }
 
+test("settled replies retain request diagnostics on hover even without visible usage", () => {
+	const message = signal(
+		reply([{ type: "text", text: "Done" }], {
+			duration: 2_000,
+			ttft: 250,
+			requestId: "req_settled",
+		}),
+	);
+	const finalized = signal(false);
+	const node = single(<AssistantMessageBlock model={{ message, finalized }} />);
+	expect(node.props().title).toBeUndefined();
+	finalized.set(true);
+	expect(node.props().title).toBe("first token 250ms · request 2.0s · req_settled");
+});
+
 describe("the live connection line", () => {
 	test("a pending retry shows its failure and remaining countdown at twenty seconds", () => {
 		const { trace: request, hooks, at } = trace();

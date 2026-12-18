@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, type Mock, vi } from "bun:test";
-import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
+import type { AudioContent, AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -7,12 +7,18 @@ import { KeybindingsManager } from "@oh-my-pi/pi-coding-agent/config/keybindings
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { BTW_INJECT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { BtwController, type BtwSpanMessage } from "@oh-my-pi/pi-coding-agent/modes/controllers/btw-controller";
-import { flattenRichText, type RichText } from "@oh-my-pi/pi-wire";
+import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { cfgBtwInject } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
 import { BTW_INJECT_LABEL, BTW_INJECTED_LABEL } from "@oh-my-pi/pi-coding-agent/modes/view-model/overlays/btw-inject";
 import { BtwHistoryStore } from "@oh-my-pi/pi-coding-agent/session/btw-history";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import {
+	acceptPromptReceipt,
+	hasPromptReceipt,
+	setPromptReceipt,
+} from "@oh-my-pi/pi-coding-agent/session/prompt-receipt";
+import { Composer } from "../../../src/ui/composer/composer";
 import { Shell, type TranscriptBlock } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
 import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
 import { replaceTabs } from "@oh-my-pi/pi-coding-agent/utils/text-width";
@@ -934,21 +940,15 @@ describe("BtwController while working", () => {
 	/** A plain message as typed while main works. */
 	const said = (text: string): BtwSpanMessage => ({ question: text, draft: { text } });
 
-	/** A composer that records what is handed back to it, first in line first. */
-	function fakeComposer() {
-		let rich: RichText = [];
-		return {
-			pendingImages: [] as ImageContent[],
-			pendingImageLinks: [] as (string | undefined)[],
-			richText: () => rich,
-			setRichText(next: RichText) {
-				rich = next;
-			},
-			text: () =>
-				flattenRichText(rich)
-					.map(part => (typeof part === "string" ? part : ""))
-					.join(""),
-		};
+	/** Use the real composer: hand-backs retain media slots and receipt matching. */
+	const fakeComposer = () => new Composer();
+
+	function receipted(text: string) {
+		const richText: readonly RichTextPart[] = [text];
+		const accepted = Promise.withResolvers<void>();
+		const accept = vi.fn(async (_session: Session) => accepted.resolve());
+		setPromptReceipt(richText, { accept });
+		return { message: { question: text, draft: { text, richText } }, accept, accepted: accepted.promise };
 	}
 
 	/** Waits (bounded) for the controller's async chain to reach `done`. */
@@ -956,6 +956,188 @@ describe("BtwController while working", () => {
 		for (let tick = 0; tick < 1000 && !done(); tick++) await Promise.resolve();
 		expect(done()).toBe(true);
 	}
+
+	it("accepts a detached receipt only after its side turn starts, not while opening or queued", async () => {
+		const opened = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const firstTurn = held();
+		const turn = firstTurn.turn;
+		const session = fakeSession(turn, { prompt: mainPrompt(), isStreaming: true });
+		const ctx = makeCtx(session);
+		Object.assign(ctx.sessionManager, {
+			ensureOnDisk: async () => {
+				opened.resolve();
+				await release.promise;
+			},
+		});
+		const controller = track(new BtwController(ctx));
+		const first = receipted("first question");
+		const queued = receipted("queued question");
+		const starting = controller.askWhileWorking(first.message);
+		await opened.promise;
+		expect(first.accept).not.toHaveBeenCalled();
+		expect(await controller.askWhileWorking(queued.message)).toBe(true);
+		expect(queued.accept).not.toHaveBeenCalled();
+		release.resolve();
+		expect(await starting).toBe(true);
+		expect(first.accept.mock.calls).toEqual([[session]]);
+		expect(queued.accept).not.toHaveBeenCalled();
+		firstTurn.pending.resolve(reply("First answer"));
+		await queued.accepted;
+		expect(queued.accept.mock.calls).toEqual([[session]]);
+	});
+
+	it("restores stopped, unaccepted side submissions once with newer images, audio, atoms and receipts intact", async () => {
+		const opened = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const session = fakeSession(hanging(), { prompt: mainPrompt(), isStreaming: true });
+		const ctx = makeCtx(session);
+		const composer = fakeComposer();
+		Object.assign(ctx, { composer });
+		Object.assign(ctx.sessionManager, {
+			ensureOnDisk: async () => {
+				opened.resolve();
+				await release.promise;
+			},
+		});
+		const controller = track(new BtwController(ctx));
+		const first = receipted("first");
+		const queued = receipted("queued");
+		const queuedRich: readonly RichTextPart[] = ["queued ", { type: "image", n: 1 }];
+		setPromptReceipt(queuedRich, { accept: queued.accept });
+		const queuedMessage: BtwSpanMessage = {
+			...queued.message,
+			images: [picture],
+			draft: { ...queued.message.draft, richText: queuedRich, imageLinks: ["/old.jpg"] },
+		};
+		const starting = controller.askWhileWorking(first.message);
+		await opened.promise;
+		await controller.askWhileWorking(queuedMessage);
+		const audio: AudioContent = { type: "audio", data: "YXVkaW8=", mimeType: "audio/wav" };
+		composer.setRichText(
+			[
+				"newer ",
+				{ type: "paste", n: 1, content: "new pasted text" },
+				{ type: "image", n: 1 },
+				{ type: "audio", n: 1 },
+			],
+			[screenshot],
+			["/new.png"],
+			[audio],
+			["/new.wav"],
+		);
+		const newer = vi.fn(async (_session: Session) => {});
+		composer.setPromptReceipt({ accept: newer });
+		controller.endWorkingSpan("stopped");
+		release.resolve();
+		expect(await starting).toBe(true);
+		await controller.dispose();
+		expect(composer.text()).toStartWith("first\n\nqueued ");
+		expect(composer.text()).toContain("\n\nnewer ");
+		expect(composer.pendingImages).toEqual([screenshot, picture]);
+		expect(composer.pendingImageLinks).toEqual(["/new.png", "/old.jpg"]);
+		expect(composer.pendingAudios).toEqual([audio]);
+		expect(composer.pendingAudioLinks).toEqual(["/new.wav"]);
+		expect(flattenRichText(composer.richText())).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ type: "paste", content: "new pasted text" }),
+				expect.objectContaining({ type: "image", n: 1 }),
+				expect.objectContaining({ type: "image", n: 2 }),
+				expect.objectContaining({ type: "audio", n: 1 }),
+			]),
+		);
+		expect(first.accept).not.toHaveBeenCalled();
+		expect(queued.accept).not.toHaveBeenCalled();
+		expect(newer).not.toHaveBeenCalled();
+		await acceptPromptReceipt(composer.richText(), session);
+		expect(first.accept.mock.calls).toEqual([[session]]);
+		expect(queued.accept.mock.calls).toEqual([[session]]);
+		expect(newer.mock.calls).toEqual([[session]]);
+		await acceptPromptReceipt(composer.richText(), session);
+		expect(first.accept).toHaveBeenCalledTimes(1);
+		expect(queued.accept).toHaveBeenCalledTimes(1);
+		expect(newer).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps a queued-only fallback detached until delivery, and restores its receipt once after a late drop", async () => {
+		const opened = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const queued = Promise.withResolvers<void>();
+		const prompt = vi.fn(
+			async (_text: string, options?: { onPromptQueued?: (messages: readonly Message[]) => void }) => {
+				options?.onPromptQueued?.([]);
+				queued.resolve();
+				return true;
+			},
+		);
+		const session = fakeSession(hanging(), { prompt, isStreaming: true });
+		const ctx = makeCtx(session);
+		const composer = fakeComposer();
+		Object.assign(ctx, { composer });
+		Object.assign(ctx.sessionManager, {
+			ensureOnDisk: async () => {
+				opened.resolve();
+				await release.promise;
+			},
+		});
+		const controller = track(new BtwController(ctx));
+		const draft = receipted("fallback");
+		const starting = controller.askWhileWorking(draft.message);
+		await opened.promise;
+		controller.endWorkingSpan("finished");
+		release.resolve();
+		expect(await starting).toBe(true);
+		await queued.promise;
+		await drain();
+		expect(composer.text()).toBe("");
+		expect(draft.accept).not.toHaveBeenCalled();
+		expect(controller.reclaimDroppedPrompt({ text: "fallback", reason: "Stopped" })).toBe(true);
+		expect(controller.reclaimDroppedPrompt({ text: "fallback", reason: "Stopped" })).toBe(false);
+		expect(composer.text()).toBe("fallback");
+		expect(draft.accept).not.toHaveBeenCalled();
+		await acceptPromptReceipt(composer.richText(), session);
+		expect(draft.accept.mock.calls).toEqual([[session]]);
+	});
+
+	it("keeps restore-once provenance after a refused fallback, but never accepts a changed returned draft", async () => {
+		const opened = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const restored = Promise.withResolvers<void>();
+		const session = fakeSession(hanging(), {
+			isStreaming: true,
+			prompt: vi.fn(async () => {
+				throw new Error("No model selected");
+			}),
+		});
+		const ctx = makeCtx(session);
+		const composer = fakeComposer();
+		Object.assign(ctx, {
+			composer,
+			showStatus: (message: string) => {
+				if (message.startsWith("Message not sent")) restored.resolve();
+			},
+		});
+		Object.assign(ctx.sessionManager, {
+			ensureOnDisk: async () => {
+				opened.resolve();
+				await release.promise;
+			},
+		});
+		const controller = track(new BtwController(ctx));
+		const draft = receipted("fallback");
+		const starting = controller.askWhileWorking(draft.message);
+		await opened.promise;
+		controller.endWorkingSpan("finished");
+		release.resolve();
+		await starting;
+		await restored.promise;
+		expect(draft.accept).not.toHaveBeenCalled();
+		expect(hasPromptReceipt(composer.richText())).toBe(true);
+		composer.insertText(" changed");
+		expect(hasPromptReceipt(composer.richText())).toBe(false);
+		await acceptPromptReceipt(composer.richText(), session);
+		expect(draft.accept).not.toHaveBeenCalled();
+	});
 
 	it("steers a held block the moment it closes, once, and keeps status answers and follow-ups to the side topic", async () => {
 		const first = Promise.withResolvers<TurnResult>();

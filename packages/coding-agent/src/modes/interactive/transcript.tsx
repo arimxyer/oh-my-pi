@@ -1661,7 +1661,9 @@ function eventFace(
  * sequences); without an answer the call draws as `display.toolActivity` says.
  */
 function toolPresentation(answer: TranscriptPresentation, mode: ToolActivityMode): ToolPresentation {
-	if (answer === undefined) return mode === "concise" || mode === "grouped" ? "concise" : "full";
+	// Native hosts do not support activity groups; retain complete individual cards there.
+	if (answer === undefined)
+		return mode === "concise" || (mode === "grouped" && !nativeRendering()) ? "concise" : "full";
 	if (answer === "full") return "full";
 	if (answer === "hidden" || answer === "compact") return answer;
 	const { label, rows } = answer.compact;
