@@ -2649,10 +2649,7 @@ export class Settings {
 		delete overrides.modelRoles;
 		const view = new Settings({ inMemory: true, cwd: this.#cwd, agentDir: this.#agentDir }, { projection: true });
 		view.#storage = this.#storage;
-		view.#global = this.#mergeOverParent(
-			{ ...this.#ownLayers(), overrides },
-			{ preset },
-		);
+		view.#global = this.#mergeOverParent({ ...this.#ownLayers(), overrides }, { preset });
 		view.#rebuildMerged();
 		return view;
 	}

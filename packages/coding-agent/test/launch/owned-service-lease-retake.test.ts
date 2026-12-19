@@ -196,9 +196,14 @@ describe("owned service lease retake", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("gives back a lease retaken on another session's replacement and stops treating the service as owned", async () => {
+	it.each<[string, Partial<UnitSnapshot>]>([
+		["another session's replacement", { id: "replacement-id", owner: "Other", generation: "gen-2" }],
+		["a service transferred to another owner", { owner: "Other" }],
+		["a service detached from its owner", { owner: undefined }],
+		["a service that finished during reconnect", { state: "exited", exitCode: 0 }],
+	])("gives back a lease retaken on %s and stops treating the service as owned", async (_case, fields) => {
 		const adopted = serviceUnit();
-		const replacement = serviceUnit({ id: "replacement-id", owner: "Other", generation: "gen-2" });
+		const replacement = serviceUnit(fields);
 		const { session, reconnect, open, released } = harness(adopted, async () => ({
 			unit: replacement,
 			lease: "lease-2",
