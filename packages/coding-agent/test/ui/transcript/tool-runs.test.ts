@@ -974,7 +974,7 @@ describe("following live grouped activity", () => {
 		expect(screen()).not.toContain("two-output");
 	});
 
-	it("keeps followed request details bounded until explicit expansion", async () => {
+	it("keeps followed request details aggregated after manual reopening", async () => {
 		const { ctx, controller, start, finish, screen } = fixture();
 		await controller.handleEvent(AGENT_START);
 		for (const [index, id] of ["one", "two"].entries()) {
@@ -987,17 +987,15 @@ describe("following live grouped activity", () => {
 				items: new Set<UsageItem>(["request.duration", "request.ttft"]),
 			});
 		}
-		expect(screen()).toContain("▾ 2 tool calls");
-		expect(screen()).toContain("2 requests");
-		expect(screen()).not.toContain("0.1s");
-		ctx.toggleToolRuns();
-		expect(screen()).toContain("▸ 2 tool calls");
-		ctx.toggleToolRuns();
-		expect(screen()).toContain("0.1s");
-		expect(screen()).toContain("0.2s");
-		expect(screen().match(/1 request/g)).toHaveLength(2);
-		ctx.toggleToolRuns();
-		expect(screen()).not.toContain("0.1s");
+		for (const [index, open] of [true, false, true, false, true].entries()) {
+			if (index > 0) ctx.toggleToolRuns();
+			const text = screen();
+			expect(text).toContain(`${open ? "▾" : "▸"} 2 tool calls`);
+			expect(text.match(/2 requests/g)).toHaveLength(1);
+			expect(text).not.toContain("1 request");
+			expect(text).not.toContain("0.1s");
+			expect(text).not.toContain("0.2s");
+		}
 	});
 
 	it("folds at the first visible streamed reply, including its leading thinking, then follows the next group", async () => {
@@ -1496,8 +1494,10 @@ describe("nested activity details", () => {
 			expect(isSettled(secondUsage.node)).toBe(true);
 			click("▸ 2 tool calls");
 			text = term.screen().join("\n");
-			expect(text).toContain("12K");
-			expect(text).toContain("23K");
+			expect(text).not.toContain("12K");
+			expect(text).not.toContain("23K");
+			expect(text).not.toContain("1 request");
+			expect(term.screen().filter(line => line.includes("2 requests"))).toHaveLength(1);
 			expect(text).toContain("137.5/s");
 			const screen = term.screen();
 			expect(screen.findIndex(line => line.includes("2 requests"))).toBeGreaterThan(
@@ -1524,6 +1524,10 @@ describe("nested activity details", () => {
 			text = term.screen().join("\n");
 			expect(text).toContain("first-output");
 			expect(text).not.toContain("second-output");
+			expect(text).not.toContain("12K");
+			expect(text).not.toContain("23K");
+			expect(text).not.toContain("1 request");
+			expect(term.screen().filter(line => line.includes("2 requests"))).toHaveLength(1);
 
 			const transcript = ctx.shell.transcript;
 			const mounted = transcript.blocks();
@@ -1583,7 +1587,7 @@ describe("nested activity details", () => {
 		{ enabled: true, items: ["request.output"] },
 		{ enabled: false, items: USAGE_ITEMS },
 	] as { enabled: boolean; items: readonly UsageItem[] }[])(
-		"replays ordered captions only with selected and enabled request metrics: %j",
+		"keeps completed replay captions and metrics aggregated through reopening: %j",
 		({ enabled, items }) => {
 			const sessionManager = SessionManager.inMemory(process.cwd());
 			const messages: AgentMessage[] = [];
@@ -1627,8 +1631,8 @@ describe("nested activity details", () => {
 			});
 			ctx.toolActivity = "grouped";
 			new UiHelpers(ctx).renderSessionContext({ messages } as SessionContext);
-			for (const open of [false, true]) {
-				if (open) ctx.toggleToolRuns();
+			for (const [index, open] of [false, true, false, true].entries()) {
+				if (index > 0) ctx.toggleToolRuns();
 				const rows = renderTranscript(ctx);
 				const text = rows.join("\n");
 				expect(text).toContain(`${open ? "▾" : "▸"} 2 tool calls`);
@@ -1643,8 +1647,9 @@ describe("nested activity details", () => {
 					expect(text).toContain("100");
 					expect(text.includes("$0.30")).toBe(items.includes("request.cost"));
 				}
-				expect(text.includes("$0.10")).toBe(enabled && open && items.includes("request.cost"));
-				expect(text.includes("$0.20")).toBe(enabled && open && items.includes("request.cost"));
+				expect(text).not.toContain("1 request");
+				expect(text).not.toContain("$0.10");
+				expect(text).not.toContain("$0.20");
 			}
 		},
 	);
