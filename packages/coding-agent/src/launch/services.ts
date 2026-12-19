@@ -228,15 +228,15 @@ function subscribe(session: ToolSession, client: DaemonClient): void {
 					// A completion settled this entry while the open was in flight: writing the older
 					// running snapshot back would block wait.
 					if (owned.get(key)?.id !== id) return releaseLease(client, result.lease);
-					// The name now holds a different unit (another session's replacement): not ours to keep.
-					if (result.unit.id !== id) {
+					// A replacement, transferred or finished unit is no longer ours to await or keep leased.
+					if (result.unit.id !== id || result.unit.owner !== owner || TERMINAL_STATES[result.unit.state]) {
 						owned.delete(key);
 						notifyListeners(session);
 						return releaseLease(client, result.lease);
 					}
 					track(session, result.unit);
-					// The unit changed owner or stopped living on leases: give the lease back.
-					if (result.unit.owner !== owner || result.unit.policy.hold !== "leases") {
+					// An owned service switched to persistent stays tracked, but needs no lease.
+					if (result.unit.policy.hold !== "leases") {
 						releaseLease(client, result.lease);
 					}
 				})

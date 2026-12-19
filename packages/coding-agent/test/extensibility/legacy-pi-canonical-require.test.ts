@@ -5,13 +5,15 @@ import { TempDir } from "@oh-my-pi/pi-utils";
 const SHIM_PATH = path.join(import.meta.dir, "../../src/extensibility/plugins/legacy-pi-compat.ts");
 
 /** `Bun.plugin()` hooks are process-global, so the shim runs in a child that requires `target` and prints what loaded. */
-async function requireThroughShim(target: string): Promise<{ keys: number; pluginLocal: boolean }> {
+async function requireThroughShim(
+	target: string,
+): Promise<{ keys: number; pluginLocal: boolean; streamSimple: string; typeObject: string }> {
 	const source = [
 		`const { installLegacyPiSpecifierShim } = await import(${JSON.stringify(SHIM_PATH)});`,
 		"installLegacyPiSpecifierShim();",
 		"try {",
 		`	const loaded = require(${JSON.stringify(target)});`,
-		'	console.log("OK " + JSON.stringify({ keys: Object.keys(loaded).length, pluginLocal: loaded.PLUGIN_LOCAL_COPY === true }));',
+		'	console.log("OK " + JSON.stringify({ keys: Object.keys(loaded).length, pluginLocal: loaded.PLUGIN_LOCAL_COPY === true, streamSimple: typeof loaded.streamSimple, typeObject: typeof loaded.Type?.Object }));',
 		"} catch (err) {",
 		'	console.log("ERR " + String(err).slice(0, 200));',
 		"}",
@@ -34,6 +36,12 @@ describe("legacy-pi specifier shim", () => {
 	afterEach(async () => {
 		await tempDir?.remove();
 		tempDir = undefined;
+	});
+
+	it("loads cold canonical root transports and legacy schemas after installing the shim", async () => {
+		const loaded = await requireThroughShim("@oh-my-pi/pi-ai");
+		expect(loaded.streamSimple).toBe("function");
+		expect(loaded.typeObject).toBe("function");
 	});
 
 	// Regression: the resolve hook re-entered itself on `@oh-my-pi/pi-*` specifiers until

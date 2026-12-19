@@ -39,6 +39,7 @@ async function loadSource<T = Record<string, unknown>>(...lines: string[]): Prom
 
 /** Makes `Bun.resolveSync` throw for `specifier` (optionally only from importers matching `from`). */
 function failResolve(specifier: string, from?: (importer: string) => boolean): void {
+	__resetLegacyPiResolutionCache();
 	const realResolveSync = Bun.resolveSync.bind(Bun);
 	vi.spyOn(Bun, "resolveSync").mockImplementation((spec: string, importer: string) => {
 		if (spec === specifier && (from?.(importer) ?? true))
