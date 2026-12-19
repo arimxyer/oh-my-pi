@@ -6877,7 +6877,6 @@ export class InteractiveMode implements InteractiveModeContext {
 
 	stop(): void {
 		this.#cancelStartupBackground?.();
-		this.#portsSheetHandle?.close();
 		this.#sidebarReportHandle?.close();
 		this.#sidebarActionAbort?.abort();
 		this.#frame.releaseStartupInput();
