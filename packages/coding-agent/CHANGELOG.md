@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tool activity groups keep request usage and step captions together in one footer when opened or reopened, including completed sessions.
+
 ## [19.8.4] - 2026-12-19
 
 ### Changed
