@@ -7,7 +7,7 @@ import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { EventController } from "@oh-my-pi/pi-coding-agent/modes/controllers/event-controller";
-import { usageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { cfgDisplayRequestStatusDelaySeconds, usageItems } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { decodeStreamedToolArgs } from "../../../src/modes/controllers/tool-args-reveal";
 import { TranscriptReplica } from "../../../src/modes/interactive/transcript-replica";
 import type { InteractiveModeContext, PendingTool } from "@oh-my-pi/pi-coding-agent/modes/types";
@@ -2099,6 +2099,7 @@ describe("synthetic file-change cards in groups", () => {
 							mcpMarkdown: signal(false),
 							readPreview: signal(false),
 							usageItems: signal(usageItems(ctx.settings)),
+							requestDelayMs: signal(cfgDisplayRequestStatusDelaySeconds.get(ctx.settings) * 1000),
 						},
 						messages: {
 							expanded: () => false,

@@ -106,6 +106,75 @@ describe("sendWithPromptCacheHead", () => {
 		expect((await leaderStream.result()).stopReason).toBe("stop");
 	});
 
+	it.each(["claim", "written"] as const)(
+		"cancels a sibling waiting for %s without waiting for the leader or sending its request",
+		async stage => {
+			const fanout = new PromptCacheFanout();
+			const leader = reply();
+			const sibling = fanout.join();
+			const waiting = Promise.withResolvers<void>();
+			const releaseClaim = Promise.withResolvers<void>();
+			const controller = new AbortController();
+			const reason = new Error("child interrupted");
+			const sent: string[] = [];
+			const leaderStream = await sendWithPromptCacheHead(fanout.join(), request(), () => {
+				sent.push("leader");
+				return leader.stream;
+			});
+			const headRequest = request();
+			headRequest.options.signal = controller.signal;
+			const siblingSent = sendWithPromptCacheHead(
+				{
+					claim: async key => {
+						const claim = await sibling.claim(key);
+						if (stage === "claim") {
+							waiting.resolve();
+							await releaseClaim.promise;
+						}
+						if (claim.kind !== "wait") return claim;
+						return {
+							kind: "wait",
+							get written() {
+								waiting.resolve();
+								return claim.written;
+							},
+						};
+					},
+					leave: sibling.leave,
+				},
+				headRequest,
+				() => {
+					sent.push("cancelled");
+					return reply().stream;
+				},
+			);
+			try {
+				await waiting.promise;
+				controller.abort(reason);
+				await expect(siblingSent).rejects.toBe(reason);
+				expect(sent).toEqual(["leader"]);
+
+				// The cancelled claim may still finish remotely; the shared write stays usable.
+				releaseClaim.resolve();
+				const survivor = join(fanout);
+				const survivorSent = sendWithPromptCacheHead(survivor.member, request(), () => {
+					sent.push("survivor");
+					return reply().stream;
+				});
+				expect(await survivor.claimed).toBe("wait");
+				expect(sent).toEqual(["leader"]);
+				leader.output();
+				await survivorSent;
+				expect(sent).toEqual(["leader", "survivor"]);
+			} finally {
+				releaseClaim.resolve();
+				sibling.leave();
+				leader.finish();
+				await leaderStream.result();
+			}
+		},
+	);
+
 	it.each([
 		["caching is off", request(gpt, "none")],
 		["the model shares no head", request(claude)],

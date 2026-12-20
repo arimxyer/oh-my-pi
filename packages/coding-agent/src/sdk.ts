@@ -332,7 +332,7 @@ import { DraftStash } from "./session/draft-stash";
 import { resolvePrewalkTarget } from "./session/prewalk-target";
 import { createSettingsAwareStreamFn } from "./session/settings-stream-fn";
 import { SettingsToolCallLoopGuard } from "./session/settings-tool-call-loop-guard";
-import { SnapcompactInlineTransformer } from "./session/snapcompact-inline";
+import { SnapcompactInlineTransformer, type SnapcompactSavingsSink } from "./session/snapcompact-inline";
 import { createSnapcompactSavingsRecorder } from "./session/snapcompact-savings-journal";
 import { createSpeculativeToolExecutionConfig } from "./speculation/host";
 import { closeAllConnections } from "./ssh/connection-manager";
@@ -5518,35 +5518,6 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			model => resolveProviderFileCredential(modelRegistry, model, providerSessionId),
 		);
 		disposeCallbacks.add(() => blobBroker.dispose());
-		// Always installed; the getter-backed options are snapshotted per request,
-		// so `snapcompact.*` changes apply on the next call (a no-op while both are off).
-		const snapcompactInline = new SnapcompactInlineTransformer(
-			{
-				get renderSystemPrompt() {
-					return cfgSnapcompactSystemPrompt.get(settings);
-				},
-				get renderToolResults() {
-					return cfgSnapcompactToolResults.get(settings);
-				},
-				get shape() {
-					return cfgSnapcompactShape.get(settings);
-				},
-				get evictionStepPercent() {
-					return cfgImagesEvictionStep.get(settings);
-				},
-			},
-			// Journal the tokens each imaged tool result keeps off the wire
-			// (frames never reach session.jsonl, so this is their only trace).
-			createSnapcompactSavingsRecorder(() => sessionManager.getSessionFile() ?? null),
-			// With a serving blob broker, frames become lazy URLs: rasterized
-			// only when a provider fetches them, never held as pixels here.
-			blobBroker,
-			// A tool result keeps the form (frames or text) it was sent in until the model's prefix moves.
-			model => session?.sentFormEpochFor(model) ?? 0,
-		);
-		// Images the clamps evicted stay evicted until the model's prefix moves: a request with fewer images
-		// would otherwise bring one back and rewrite the cached prompt from it.
-		const imageEvictions = new ImageEvictionMemory();
 		// Shared by every conversation, so an image is described once for the session.
 		const imageDescriptions = new ImageDescriptions(() => ({
 			sentFormEpoch: model => session?.sentFormEpochFor(model) ?? 0,
@@ -5558,11 +5529,36 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			costGate: currentCostGate(),
 			usageLedger: sessionManager,
 		}));
-		// One transform per conversation: the date/cwd reminder remembers what each
-		// conversation was sent, so the main loop and every advisor get their own.
-		// Only the main loop journals its reminders in the session.
-		const createTransformProviderContext = (journal?: DateCwdReminderJournal) => {
+		// Sent forms and reminder placements belong to one conversation: pruning an advisor's
+		// context must not forget the primary's cached forms. Only the main loop journals savings.
+		const createTransformProviderContext = (
+			journal?: DateCwdReminderJournal,
+			onToolResultSavings?: SnapcompactSavingsSink,
+		) => {
 			const dateCwdReminder = new DateCwdReminderInjector(journal);
+			// Getter-backed options apply live settings on the next request.
+			const snapcompactInline = new SnapcompactInlineTransformer(
+				{
+					get renderSystemPrompt() {
+						return cfgSnapcompactSystemPrompt.get(settings);
+					},
+					get renderToolResults() {
+						return cfgSnapcompactToolResults.get(settings);
+					},
+					get shape() {
+						return cfgSnapcompactShape.get(settings);
+					},
+					get evictionStepPercent() {
+						return cfgImagesEvictionStep.get(settings);
+					},
+				},
+				onToolResultSavings,
+				// The shared broker defers rasterization until a provider fetches a frame.
+				blobBroker,
+				model => session?.sentFormEpochFor(model) ?? 0,
+			);
+			// Evicted images stay evicted until the model's prefix moves.
+			const imageEvictions = new ImageEvictionMemory();
 			return async (context: Context, transformModel: Model, signal?: AbortSignal): Promise<Context> => {
 				// First, so the obfuscator also redacts secrets a description read off an image.
 				let transformed = await imageDescriptions.transform(context, transformModel, signal);
@@ -5617,6 +5613,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		};
 		const transformProviderContext = createTransformProviderContext(
 			createSessionDateCwdReminderJournal(sessionManager),
+			createSnapcompactSavingsRecorder(() => sessionManager.getSessionFile() ?? null),
 		);
 		const onPayload = async (payload: unknown, model?: Model, signal?: AbortSignal) => {
 			return await extensionRunner.emitBeforeProviderRequest(payload, model, signal);

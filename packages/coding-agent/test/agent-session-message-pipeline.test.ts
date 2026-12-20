@@ -53,9 +53,11 @@ import type { AgentSessionConfig } from "@oh-my-pi/pi-coding-agent/session/agent
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { convertToLlm, INTERRUPTED_THINKING_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import * as snapcompactSavingsJournal from "@oh-my-pi/pi-coding-agent/session/snapcompact-savings-journal";
 import { cfgTemperature, cfgTopP } from "@oh-my-pi/pi-coding-agent/session/settings";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import * as snapcompact from "@oh-my-pi/snapcompact";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 import { acpSlash, tuiSlash } from "./helpers/codingagen-29";
 import { createTestImageDescriptions } from "./helpers/image-description";
@@ -300,6 +302,155 @@ describe("AgentSession message pipeline", () => {
 		sessions.push(session);
 		return { session, sessionManager };
 	}
+
+	function enableSdkAdvisor(session: AgentSession, model: Model<Api>): Agent {
+		vi.spyOn(session.modelRegistry, "getAvailable").mockReturnValue([model]);
+		session.settings.setModelRole("advisor", `${model.provider}/${model.id}`);
+		expect(session.setAdvisorEnabled(true)).toBe(true);
+		const advisor = session.getAdvisorAgent();
+		if (!advisor) throw new Error("Expected SDK advisor");
+		return advisor;
+	}
+
+	it("keeps the primary's image evictions when an advisor sends a different context", async () => {
+		const { api, contexts } = scriptedApi();
+		const model = localModel(api, { input: ["text", "image"] });
+		const { session } = await sdkSession(model, {
+			settings: isolated({ "images.evictionStep": 0, "images.urls.enabled": false }),
+			toolNames: [],
+			cacheWarming: "off",
+		});
+		const seed = Buffer.from(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+			"base64",
+		);
+		const images = await Promise.all(
+			Array.from({ length: 8 }, async (_, index): Promise<ImageContent> => ({
+				type: "image",
+				mimeType: "image/png",
+				data: Buffer.from(
+					await new Bun.Image(seed)
+						.resize(index + 1, 1)
+						.png()
+						.bytes(),
+				).toBase64(),
+			})),
+		);
+		const history: Message[] = images.map((image, index) => ({
+			role: "user",
+			content: [{ type: "text", text: `image-${index}` }, image],
+			timestamp: index + 1,
+		}));
+		const sentImages = (context: Context) =>
+			context.messages.flatMap(message =>
+				typeof message.content === "string"
+					? []
+					: message.content.flatMap(block => (block.type === "image" ? [block.data] : [])),
+			);
+		session.agent.replaceMessages(history);
+		await session.agent.continue();
+		expect(sentImages(contexts[0]!)).toEqual(images.slice(3).map(image => image.data));
+
+		const advisor = enableSdkAdvisor(session, model);
+		await advisor.prompt("Review an unrelated question.");
+		session.setAdvisorEnabled(false);
+
+		// Removing a kept attachment creates room, but restoring an old eviction would rewrite the warm prefix.
+		session.agent.replaceMessages([
+			...history.slice(0, -1),
+			{ role: "user", content: "image removed", timestamp: 8 },
+		]);
+		await session.agent.continue();
+		expect(contexts).toHaveLength(3);
+		expect(sentImages(contexts[1]!)).toEqual([]);
+		expect(sentImages(contexts[2]!)).toEqual(images.slice(3, -1).map(image => image.data));
+	});
+
+	it("keeps primary snapcompact forms across advisor requests and journals only primary savings", async () => {
+		const artifacts = TempDir.createSync("pi-conversation-image-forms-");
+		cleanups.push(() => artifacts.removeSync());
+		const journalPath = artifacts.join("savings.jsonl");
+		const appends: Promise<void>[] = [];
+		const createRecorder = snapcompactSavingsJournal.createSnapcompactSavingsRecorder;
+		vi.spyOn(snapcompactSavingsJournal, "createSnapcompactSavingsRecorder").mockImplementation(getSession => {
+			const record = createRecorder(getSession, journalPath);
+			return (savings, model) => {
+				const appended = record(savings, model);
+				appends.push(appended);
+				return appended;
+			};
+		});
+		const { api, contexts } = scriptedApi();
+		const model = localModel(api, { input: ["text", "image"], contextWindow: 200_000, maxTokens: 8192 });
+		const settings = isolated({
+			"snapcompact.toolResults": true,
+			"snapcompact.shape": "6x12-dim",
+			"images.urls.enabled": false,
+			"images.evictionStep": 0,
+		});
+		const { session } = await sdkSession(model, {
+			settings,
+			sessionManager: SessionManager.create(artifacts.path(), artifacts.path()),
+			toolNames: [],
+			cacheWarming: "off",
+		});
+		const capacity = snapcompact.geometry(snapcompact.resolveShape(model, "6x12-dim")).capacity;
+		const large = Array.from(
+			{ length: Math.ceil((capacity * 1.7) / 7) },
+			(_, index) => `w${(index * 7919) % 100000}`,
+		).join(" ");
+		const screenshot: ImageContent = {
+			type: "image",
+			mimeType: "image/png",
+			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+		};
+		const result = (id: string): ToolResultMessage => ({
+			...toolResult([{ type: "text", text: large }]),
+			toolCallId: id,
+			toolName: "grep",
+		});
+		const first = result("primary-framed");
+		const second = result("primary-text");
+		session.agent.replaceMessages([
+			{ role: "user", content: [{ type: "text", text: "Inspect." }, screenshot, screenshot], timestamp: 0 },
+			first,
+			second,
+		]);
+		await session.agent.continue();
+		const sentResult = (context: Context, id: string) => {
+			const message = context.messages.find(message => message.role === "toolResult" && message.toolCallId === id);
+			if (message?.role !== "toolResult") throw new Error(`Missing result ${id}`);
+			return message;
+		};
+		expect(sentResult(contexts[0]!, first.toolCallId).content.filter(block => block.type === "image")).toHaveLength(
+			2,
+		);
+		expect(sentResult(contexts[0]!, second.toolCallId).content).toEqual(second.content);
+
+		const advisor = enableSdkAdvisor(session, model);
+		advisor.replaceMessages([{ role: "user", content: "Review.", timestamp: 10 }, result("advisor-framed")]);
+		await advisor.continue();
+		session.setAdvisorEnabled(false);
+		expect(sentResult(contexts[1]!, "advisor-framed").content.filter(block => block.type === "image")).toHaveLength(
+			2,
+		);
+
+		// Without the screenshots both results fit, but the second must retain its already-sent text form.
+		session.agent.replaceMessages([{ role: "user", content: "Inspect.", timestamp: 0 }, first, second]);
+		await session.agent.continue();
+		expect(contexts).toHaveLength(3);
+		expect(sentResult(contexts[2]!, first.toolCallId).content).toEqual(
+			sentResult(contexts[0]!, first.toolCallId).content,
+		);
+		expect(sentResult(contexts[2]!, second.toolCallId).content).toEqual(second.content);
+		await Promise.all(appends);
+		const records = (await Bun.file(journalPath).text())
+			.trim()
+			.split("\n")
+			.map(line => JSON.parse(line) as snapcompactSavingsJournal.SnapcompactSavingsRecord);
+		expect(records.map(record => record.toolCallId)).toEqual(["primary-framed"]);
+		expect(records[0]!.savedTokens).toBeGreaterThan(0);
+	});
 
 	it("restores saved /sampling overrides on switch and startup without carrying them into /new", async () => {
 		using tempDir = TempDir.createSync("pi-sampling-");

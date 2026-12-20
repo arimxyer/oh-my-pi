@@ -267,15 +267,13 @@ function clampContent(
 		const part = content[index];
 		if (part.type === "image") {
 			const key = scope === undefined ? undefined : contentImageKey(scope, part);
-			if (key !== undefined && state.evicted?.has(key)) {
-				clamped ??= content.slice(0, index);
-				dropped++;
-				continue;
-			}
-			if (needsImageDrop(state)) {
+			const remembered = key !== undefined && state.evicted?.has(key);
+			if (remembered || needsImageDrop(state)) {
 				const bytes = state.byteBudget === Number.POSITIVE_INFINITY ? 0 : inlineImageBytes(part, state.model);
-				if (state.remainingDrops > 0 || (state.inlineBytes > state.byteBudget && bytes > 0)) {
+				if (remembered || state.remainingDrops > 0 || (state.inlineBytes > state.byteBudget && bytes > 0)) {
 					clamped ??= content.slice(0, index);
+					// Every occurrence contributes to the measured count and bytes, even when an earlier
+					// identical block in this pass already added its shared key to eviction memory.
 					if (state.remainingDrops > 0) state.remainingDrops--;
 					state.inlineBytes -= bytes;
 					dropped++;
@@ -330,13 +328,12 @@ function clampToolResultMessage(message: ToolResultMessage, state: ImageBudgetSt
 		return content ? { ...message, content } : message;
 	}
 	const key = scope === undefined ? undefined : screenshotImageKey(scope);
-	if (key === undefined || !state.evicted?.has(key)) {
-		const bytes = state.byteBudget === Number.POSITIVE_INFINITY ? 0 : screenshot;
-		if (state.remainingDrops <= 0 && !(state.inlineBytes > state.byteBudget && bytes > 0)) return message;
-		if (state.remainingDrops > 0) state.remainingDrops--;
-		state.inlineBytes -= bytes;
-		if (key !== undefined) state.evicted?.add(key);
-	}
+	const remembered = key !== undefined && state.evicted?.has(key);
+	const bytes = state.byteBudget === Number.POSITIVE_INFINITY ? 0 : screenshot;
+	if (!remembered && state.remainingDrops <= 0 && !(state.inlineBytes > state.byteBudget && bytes > 0)) return message;
+	if (state.remainingDrops > 0) state.remainingDrops--;
+	state.inlineBytes -= bytes;
+	if (key !== undefined) state.evicted?.add(key);
 	const text = message.content.filter(part => part.type === "text");
 	// The note leads: the route sends this text truncated from the end.
 	const content = text.length > 0 ? [omittedImages(1), ...text] : [IMAGE_OMISSION];

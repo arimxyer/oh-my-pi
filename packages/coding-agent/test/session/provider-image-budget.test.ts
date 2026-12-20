@@ -298,6 +298,40 @@ describe("provider context image budgets", () => {
 		const all = seq(13, i => i);
 		const kept = seq(9, i => `image-${i + 4}`);
 
+		it.each(["user", "developer", "toolResult"] as const)(
+			"charges every duplicate %s block against the count drop target",
+			role => {
+				const content = [text("old"), ...seq(3, () => image("duplicate")), ...seq(10, i => image(`new-${i}`))];
+				const message: Message = role === "toolResult" ? toolResult(0, content) : { role, content, timestamp: 0 };
+				const memory = new ImageEvictionMemory();
+				const evicted = memory.for(UMANS_MODEL, 0);
+				const context = ctx([message]);
+				const clamped = clampProviderContextImages(context, UMANS_MODEL, 0, evicted);
+				expect(imageData(clamped)).toEqual(seq(10, i => `new-${i}`));
+				expect(textData(clamped)).toEqual(["old", omitted(3)]);
+				expect(clampProviderContextImages(context, UMANS_MODEL, 0, evicted)).toEqual(clamped);
+				expect(imageData(context)).toEqual(["duplicate", "duplicate", "duplicate", ...seq(10, i => `new-${i}`)]);
+			},
+		);
+
+		it.each([
+			["inline budget", DEEPSEEK_MODEL, 4_000_000, 38_000_000],
+			["body budget", ANTHROPIC_MODEL, 10_000_000, 110_000_000],
+		] as const)("charges duplicate blocks' bytes against the %s drop target", (_label, model, size, keptSize) => {
+			const duplicate = "A".repeat(size);
+			const newest = "B".repeat(keptSize);
+			const old = user([text("old"), ...seq(3, () => image(duplicate)), image(newest)]);
+			// Protect a separate newest message so the body clamp must account for the older blocks.
+			const context = ctx([old, look("tail", 1)]);
+			const memory = new ImageEvictionMemory();
+			const evicted = memory.for(model, 0);
+			const clamped = clampProviderContextImageBytes(context, model, 0, evicted);
+			expect(imageData(clamped)).toEqual([newest, "tail"]);
+			expect(clamped.messages[0].content).toEqual([text("old"), image(newest), text(omitted(3))]);
+			expect(clamped.messages[1]).toBe(context.messages[1]);
+			expect(clampProviderContextImageBytes(context, model, 0, evicted)).toEqual(clamped);
+		});
+
 		it("never brings an evicted image back when a request carries fewer images", () => {
 			const memory = new ImageEvictionMemory();
 			expect(

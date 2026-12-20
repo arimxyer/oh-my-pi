@@ -23,6 +23,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/session/snapcompact-inline";
 import type { ReadToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/read";
 import * as snapcompact from "@oh-my-pi/snapcompact";
+import * as natives from "@oh-my-pi/pi-natives";
 import { createAssistantMessage } from "./helpers/agent-session-setup";
 
 /**
@@ -181,7 +182,11 @@ const thinkingKept = (messages: Message[]) =>
 
 describe("SnapcompactInlineTransformer", () => {
 	it("keeps the system prompt and tool output as text when no face covers them", async () => {
-		// U+0378 is unassigned: no face covers it, and half the text past the ? fallback's share keeps it all as text.
+		// Installed fonts can cover unassigned scalars; fix this test's missing-glyph boundary.
+		const resolveFont = natives.resolveSnapcompactFont;
+		spyOn(natives, "resolveSnapcompactFont").mockImplementation(chars =>
+			chars.includes("\u{378}") ? Promise.resolve(null) : resolveFont(chars),
+		);
 		const text = `${LARGE}${"\u{378}".repeat(LARGE.length)}`;
 		const context = { systemPrompt: [text], messages: [userMessage("go"), toolResult("call_1", text)] };
 		const model = makeModel();
