@@ -28,6 +28,7 @@
 import type { CacheRetention, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai";
 import { sharesPromptCacheHead } from "@oh-my-pi/pi-ai/providers/openai-responses";
 import { systemPromptCacheAnchor } from "@oh-my-pi/pi-ai/utils";
+import { raceWithSignal } from "@oh-my-pi/pi-ai/utils/abort";
 import { AssistantMessageEventStream } from "@oh-my-pi/pi-ai/utils/event-stream";
 
 /** How long after its leader sent a head counts as cached: inside OpenAI's 30-minute minimum lifetime. */
@@ -121,13 +122,19 @@ export async function sendWithPromptCacheHead(
 	request: PromptCacheHeadRequest,
 	send: SendRequest,
 ): Promise<AssistantMessageEventStream> {
+	const { signal } = request.options;
+	signal?.throwIfAborted();
 	const key = headKey(request);
 	if (key === undefined) return send();
 	while (true) {
-		const claim = await member.claim(key);
+		const claim = await raceWithSignal(member.claim(key), signal);
+		if (signal?.aborted) {
+			if (claim.kind === "lead") claim.settle(false);
+			signal.throwIfAborted();
+		}
 		if (claim.kind === "send") return send();
 		if (claim.kind === "lead") return lead(send, claim.settle);
-		await claim.written;
+		await raceWithSignal(claim.written, signal);
 	}
 }
 

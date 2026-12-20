@@ -233,7 +233,13 @@ describe("fullscreen transcript pointer", () => {
 		term = createTestTerminal(
 			() => ({
 				main: [
-					<rows key="head" ref={node => { head = node; }} lines={["HEAD"]} />,
+					<rows
+						key="head"
+						ref={node => {
+							head = node;
+						}}
+						lines={["HEAD"]}
+					/>,
 					<rows key="body" lines={Array.from({ length: 8 }, (_, i) => `b${i}`)} />,
 				],
 				dock: <rows lines={["draft"]} />,
@@ -243,7 +249,7 @@ describe("fullscreen transcript pointer", () => {
 				rows: 6,
 				screen: () => "fullscreen",
 				separator: () => 0,
-				stickyHeader: node => node.key() === "body" ? head : undefined,
+				stickyHeader: node => (node.key() === "body" ? head : undefined),
 				copySelection: text => copied.push(text),
 			},
 		);
@@ -273,7 +279,9 @@ describe("fullscreen transcript pointer", () => {
 				main: [
 					<card
 						key="head"
-						ref={node => { head = node; }}
+						ref={node => {
+							head = node;
+						}}
 						head={[{ t: "HEAD" }]}
 						variant="bare"
 						collapsible
@@ -289,7 +297,7 @@ describe("fullscreen transcript pointer", () => {
 				rows: 6,
 				screen: () => "fullscreen",
 				separator: () => 0,
-				stickyHeader: node => node.key() === "body" ? head : undefined,
+				stickyHeader: node => (node.key() === "body" ? head : undefined),
 			},
 		);
 		term.focus(term.surface.main()[1]!);
@@ -308,7 +316,7 @@ describe("fullscreen transcript pointer", () => {
 			() => ({
 				main: <rows lines={many} />,
 				dock: <rows lines={["draft"]} />,
-				layer: () => layer() ? <rows term={{ anchor: "bottom" }} lines={["sheet", "sheet"]} /> : undefined,
+				layer: () => (layer() ? <rows term={{ anchor: "bottom" }} lines={["sheet", "sheet"]} /> : undefined),
 			}),
 			{ columns: 60, rows: 6, screen: () => "fullscreen", jumpToEndKey: () => "F8" },
 		);
@@ -330,18 +338,21 @@ describe("fullscreen transcript pointer", () => {
 			rows: ["", "open  Title", "body"],
 			hits: [{ node: node.children()[0]!, row: 1, col: 0, width: 4, height: 1, act: "open" }],
 		}));
-		term = createTestTerminal(() => ({
-			dock: (
-				<card
-					role="test.fold-title-priority"
-					collapsible
-					onToggle={next => toggles.push(next)}
-					onAction={act => actions.push(act)}
-				>
-					<button actions={{ click: "open" }} text="open" />
-				</card>
-			),
-		}), { columns: 30, rows: 6 });
+		term = createTestTerminal(
+			() => ({
+				dock: (
+					<card
+						role="test.fold-title-priority"
+						collapsible
+						onToggle={next => toggles.push(next)}
+						onAction={act => actions.push(act)}
+					>
+						<button actions={{ click: "open" }} text="open" />
+					</card>
+				),
+			}),
+			{ columns: 30, rows: 6 },
+		);
 		click(0, 8);
 		click(2, 8);
 		click(1, 1);
