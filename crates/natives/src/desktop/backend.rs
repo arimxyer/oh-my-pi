@@ -13,7 +13,7 @@ use super::{
 	text_range::TextSelectRequest,
 	types::{
 		AxTextSelection, CaptureCaps, DesktopCapabilities, DesktopDisplay, DesktopWindow,
-		DisplaySelector, ScreenState, Target,
+		DesktopWorkspaceSnapshot, DisplaySelector, ScreenState, Target,
 	},
 };
 
@@ -353,6 +353,11 @@ pub trait Backend: Send {
 	}
 	fn capabilities(&mut self) -> DesktopCapabilities;
 	fn displays(&mut self) -> CoreResult<Vec<DesktopDisplay>>;
+	/// Read-only discovery; does not imply support for moving or activating
+	/// windows.
+	fn workspaces(&mut self) -> CoreResult<Option<DesktopWorkspaceSnapshot>> {
+		Ok(None)
+	}
 	fn windows(&mut self) -> CoreResult<Vec<DesktopWindow>>;
 	/// Logical bounds and owner of one exact visible window. This route
 	/// neither acquires pixels nor asks for screen recording permission.

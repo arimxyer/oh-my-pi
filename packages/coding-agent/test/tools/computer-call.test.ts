@@ -20,6 +20,7 @@ it.each<[Chain, string]>([
 
 it.each<[Chain, boolean]>([
 	[[method("screenshot")], true],
+	[[method("workspaces", { app: "Code" })], true],
 	[[method("type", "x")], false],
 	[[method("clipboard.read")], true],
 	[[window, method("ax")], true],

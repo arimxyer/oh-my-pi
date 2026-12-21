@@ -2,7 +2,7 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
 
 <instruction>
 - Direct helpers each run one approved call in the persistent desktop session and return real structured values; screenshots auto-display as Eval images.
-- Desktop root: `displays`, `windows({app?, title?})`, `screenshot`, `zoom({x, y, width, height}, {silent?})`,
+- Desktop root: `displays`, `windows({app?, title?})`, `workspaces({app?})`, `screenshot`, `zoom({x, y, width, height}, {silent?})`,
   `click`, `doubleClick`, `move`, `drag`, `scroll`, `type`, `press`, `elementAt(x, y)`, `focusedElement`,
   `clipboard.read`/`clipboard.write`, `capabilities`, `close`.
 - Finding a window:
@@ -39,6 +39,15 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
 - `windows()` lists at most 48 matches. On macOS `window(id | {app})` searches every window; on Linux and Windows it searches the first 48.
   - On macOS without Screen Recording, other apps' window titles are empty: resolve by `app` or id and read `ax()`.
   - A failed `title` filter does not prove the window is absent.
+- `await computer.workspaces({app: "code"})` reads KDE/KWin virtual desktops without switching desktops or bringing windows forward.
+  Python: `await computer.workspaces(app="code")`. Unsupported sessions return `null` (`None` in Python), not an empty list.
+  - The snapshot is `{currentId, workspaces: [{id, name, number}], windows: [{surfaceId, app, pid?, windowId?, workspaceIds, onAllWorkspaces, active, minimized}]}`.
+    Workspace `number` starts at 1. Empty desktops remain in `workspaces`; `app` filters only `windows` by case-insensitive substring.
+  - `app` is the window's resource class or desktop-file name, not necessarily its display name.
+    A pinned window has `onAllWorkspaces: true` and empty `workspaceIds`.
+  - `surfaceId` is a KWin identifier, NEVER a `computer.window()` target.
+    Only a uniquely matched accessibility window has `windowId`; use that value with `computer.window(windowId)`.
+    A missing `windowId` does not mean the window is absent.
 - `await win.observe({silent?, all?, maxDepth?})` returns/emits the full screenshot and AX tree together
   (`ax`, `nodeCount`, `truncated`, plus screenshot metadata).
   Use it when you need both visual and semantic context.

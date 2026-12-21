@@ -41,6 +41,7 @@ export const DESKTOP_METHODS: MethodPolicies = {
 	holdKeys: "exec",
 	holdMouse: "exec",
 	windows: "read",
+	workspaces: "read",
 	window: "read",
 	focusedWindow: "read",
 	screenshot: "read",
