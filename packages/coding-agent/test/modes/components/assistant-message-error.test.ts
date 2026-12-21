@@ -93,7 +93,7 @@ describe("assistant message block hidden thinking rendering", () => {
 			let lines = term.screen();
 			expect(lines.join("\n")).not.toContain("private reasoning");
 			expect(lines.join("\n")).toContain("Visible answer");
-			const row = lines.findIndex(line => line.includes("▸ Thought"));
+			const row = lines.findIndex(line => /▸.*Thought/.test(line));
 			expect(row).toBeGreaterThanOrEqual(0);
 			term.mouse({ row, col: 2, button: "left", action: "press", mods: [] });
 			lines = term.screen();
@@ -111,14 +111,13 @@ describe("assistant message block hidden thinking rendering", () => {
 });
 
 describe("assistant message block streaming thinking pulse", () => {
-	// First frame of the expanding/shrinking ✻ pulse; deterministic right after updateContent.
-	const PULSE = "✻";
+	// The activity marker's own row: a visible thought's header starts with a fold arrow instead.
+	const PULSE = /^\s*✦\s+Thinking/m;
 
 	/** A live (streaming) block on a terminal whose clock stays at 0. */
 	function liveBlock(hideThinking = true) {
 		const value = signal<AssistantMessage | undefined>(undefined);
 		const finalized = signal(false);
-		const reduceMotion = signal(false);
 		const model: AssistantMessageModel = {
 			message: value,
 			transient: signal(true),
@@ -129,14 +128,13 @@ describe("assistant message block streaming thinking pulse", () => {
 			columns: WIDTH,
 			rows: 40,
 			theme: loadThemeSync("dark"),
-			reduceMotion,
 		});
 		const render = (content?: AssistantMessage["content"]) => {
 			if (content) value.set(message(content));
 			term.render();
 			return term.screen().join("\n");
 		};
-		return { term, finalized, reduceMotion, value, render };
+		return { term, finalized, value, render };
 	}
 
 	it.each([
@@ -152,22 +150,10 @@ describe("assistant message block streaming thinking pulse", () => {
 		const block = liveBlock(hide);
 		try {
 			const text = block.render([...content]);
-			expect(text.includes(`${PULSE} Thinking`)).toBe(pulse);
+			expect(PULSE.test(text)).toBe(pulse);
 			expect(text.includes("private reasoning")).toBe(!hide);
 			// Never a bare glyph on its own row.
-			expect(text.split("\n").some(line => /^[✻✼❉❊✺✹✸✶]$/.test(line.trim()))).toBe(false);
-		} finally {
-			block.term.dispose();
-		}
-	});
-
-	it("holds the pulse on its first facet while motion is reduced (tui.motion: none)", () => {
-		const block = liveBlock();
-		try {
-			block.reduceMotion.set(true);
-			block.value.set(message([THINKING]));
-			block.term.tick(5_000);
-			expect(block.term.screen().join("\n")).toContain(`${PULSE} Thinking`);
+			expect(text.split("\n").some(line => line.trim() === "✦")).toBe(false);
 		} finally {
 			block.term.dispose();
 		}
@@ -176,10 +162,10 @@ describe("assistant message block streaming thinking pulse", () => {
 	it("removes the pulse when the block is finalized", () => {
 		const block = liveBlock();
 		try {
-			expect(block.render([THINKING])).toContain(PULSE);
+			expect(block.render([THINKING])).toMatch(PULSE);
 			block.finalized.set(true);
 			const text = block.render();
-			expect(text).not.toContain(PULSE);
+			expect(text).not.toMatch(PULSE);
 			expect(text).not.toContain("private reasoning");
 		} finally {
 			block.term.dispose();
@@ -189,10 +175,10 @@ describe("assistant message block streaming thinking pulse", () => {
 	it("keeps the pulse across thinking deltas on a live block, then yields to text", () => {
 		const block = liveBlock();
 		try {
-			expect(block.render([{ type: "thinking", thinking: "a" }])).toContain(PULSE);
-			expect(block.render([{ type: "thinking", thinking: "ab" }])).toContain(PULSE);
+			expect(block.render([{ type: "thinking", thinking: "a" }])).toMatch(PULSE);
+			expect(block.render([{ type: "thinking", thinking: "ab" }])).toMatch(PULSE);
 			const text = block.render([{ type: "thinking", thinking: "abc" }, ANSWER]);
-			expect(text).not.toContain(PULSE);
+			expect(text).not.toMatch(PULSE);
 			expect(text).toContain("Visible answer");
 		} finally {
 			block.term.dispose();

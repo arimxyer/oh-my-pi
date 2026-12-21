@@ -229,6 +229,9 @@
 ### Fixed
 
 - Models that cannot turn thinking off no longer offer Off as a thinking level; choosing it applies their lowest effort
+### Fixed
+
+- The status line no longer rebuilds all its facts on every tool update when only the tool output changed.
 
 ## [19.8.7] - 2026-12-21
 

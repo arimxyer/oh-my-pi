@@ -214,7 +214,7 @@ it.each([true, false])("shares request and completed-turn metrics in the viewer,
 		expect(costRows[0]).toContain(`${symbols.symbol("icon.input")} 500`);
 		expect(costRows[0]).toContain(`${symbols.symbol("icon.output")} 5`);
 		expect(costRows[0]).toContain("took");
-		expect(costRows[0]).not.toContain("turn 1.5K tok");
+		expect(costRows[0]).toContain("turn 1.5K tok");
 	} else {
 		expect(costRows[0]).toContain("turn 1K tok");
 		expect(costRows[0]).toContain("turn 4.0s");

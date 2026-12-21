@@ -356,15 +356,15 @@ function jobsView(result: ToolResult<CoordinationDetails>, state: ToolViewState,
 	const term = { look: "wait", spinning, wait: snapshot };
 	const single = jobs.length === 1 && agents.length === 0 ? jobs[0] : undefined;
 	if (single && single.type !== "task") {
+		const title = tileTitle(jobTile(single, live));
+		const notes: TspSpan[] = [];
+		if (counts.failed > 0) notes.push({ s: "error", t: " · 1 failed" });
+		if (counts.cancelled > 0) notes.push({ s: "warning", t: " · 1 cancelled" });
+		if (snapshot.kind === "jobs" && snapshot.interrupted) {
+			notes.push({ s: "muted", t: " · interrupted by message" });
+		}
 		return {
-			label: [
-				{ t: tileTitle(jobTile(single, live)) },
-				...(counts.failed > 0 ? [{ s: "error", t: " · 1 failed" }] : []),
-				...(counts.cancelled > 0 ? [{ s: "warning", t: " · 1 cancelled" }] : []),
-				...(snapshot.kind === "jobs" && snapshot.interrupted
-					? [{ s: "muted", t: " · interrupted by message" }]
-					: []),
-			],
+			label: notes.length > 0 ? [{ t: title }, ...notes] : title,
 			activity,
 			tone,
 			preview: "none",

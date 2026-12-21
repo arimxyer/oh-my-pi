@@ -450,7 +450,11 @@ describe("InteractiveMode tray", () => {
 		const mode = await open();
 		await seed();
 		spyOn(session, "getAsyncJobTree").mockImplementation(options => asyncJobTree(manager, undefined, options));
-		const subagent = { getAsyncJobTree: () => ({ running: [], recent: [], agents: [] }) };
+		const subagent = {
+			settings: session.settings,
+			sessionManager: session.sessionManager,
+			getAsyncJobTree: () => ({ running: [], recent: [], agents: [] }),
+		};
 		Object.defineProperty(mode, "viewSession", { get: () => subagent, configurable: true });
 		try {
 			mode.showJobsSheet("bg_2");
