@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install for the next Plasma login. Do not reload KWin or restart a running observer.
+# Install for the next Plasma login, and reload a running bridge if its files changed.
+# KWin itself is never restarted.
 set -euo pipefail
 case "${XDG_SESSION_TYPE:-}::${XDG_CURRENT_DESKTOP:-}:" in
 wayland:*:KDE:*) ;;
@@ -40,9 +41,51 @@ Name=OMP Window Observer
 OnlyShowIn=KDE;
 Exec=/usr/bin/python3 -I "{path}" --session''')
 PY
-for file in contents/code/layout.js contents/ui/main.qml observe.py metadata.json; do
+script_files=(contents/code/layout.js contents/ui/main.qml metadata.json)
+script_changed=0
+for file in "${script_files[@]}"; do
+	cmp -s -- "$src/$file" "$dest/$file" || script_changed=1
+done
+observer_changed=0
+cmp -s -- "$src/observe.py" "$dest/observe.py" || observer_changed=1
+for file in "${script_files[@]}" observe.py; do
 	install -Dm644 "$src/$file" "$dest/$file"
 done
 install -Dm644 "$stage/start.desktop" "$autostart"
 if [[ -z $enabled ]]; then kwriteconfig6 "${config[@]}" --type bool true; fi
-echo 'Installed OMP Window Observer. Log out and back in to load the updated KWin bridge.'
+
+kwin() { busctl --user --timeout=5 call org.kde.KWin /Scripting org.kde.kwin.Scripting "$@"; }
+
+reload_bridge() {
+	local unit copy file loaded snapshot
+	# Restart whichever service owns the running observer: login autostart and systemd-run name it differently.
+	unit="$(busctl --user status sh.omp.WindowObserver 2>/dev/null | sed -n 's/^UserUnit=//p')"
+	[[ $unit == *.service ]] || return 1
+	if ((observer_changed)); then systemctl --user restart "$unit" || return 1; fi
+	if ((script_changed)); then
+		# KWin caches QML and JavaScript by path, so changed code must load from a new one.
+		copy="${XDG_RUNTIME_DIR:?}/$plugin/$(cd "$src" && sha256sum "${script_files[@]}" | sha256sum | cut -c1-16)"
+		for file in "${script_files[@]}"; do
+			install -Dm644 "$src/$file" "$copy/$file" || return 1
+		done
+		kwin unloadScript s "$plugin" >/dev/null || return 1
+		loaded="$(kwin loadDeclarativeScript ss "$copy/contents/ui/main.qml" "$plugin")" || return 1
+		[[ $loaded != 'i -1' ]] && kwin start || return 1
+	fi
+	# The observer holds no layout until the script reports one. KWin signals no
+	# load result, so check for at most five seconds.
+	for _ in {1..50}; do
+		snapshot="$(busctl --user --timeout=5 call sh.omp.WindowObserver /Observer sh.omp.WindowObserver1 Snapshot)" || return 1
+		[[ $snapshot != 's ""' ]] && return 0
+		sleep 0.1
+	done
+	return 1
+}
+
+if ((!script_changed && !observer_changed)); then
+	echo 'OMP Window Observer is unchanged.'
+elif reload_bridge; then
+	echo 'Installed and reloaded OMP Window Observer.'
+else
+	echo 'Installed OMP Window Observer. Log out and back in to load the updated KWin bridge.'
+fi
