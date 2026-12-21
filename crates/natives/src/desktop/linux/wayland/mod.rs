@@ -1,5 +1,7 @@
 mod capture;
+mod crop;
 mod libei;
+mod observer;
 mod pipewire;
 mod portal;
 mod xkb;
@@ -43,6 +45,7 @@ struct PortalGeometry {
 	logical_height: u32,
 	pixel_width:    u32,
 	pixel_height:   u32,
+	mapped:         bool,
 }
 
 impl PortalGeometry {
@@ -56,12 +59,21 @@ impl PortalGeometry {
 		pixel_width: u32,
 		pixel_height: u32,
 	) -> Self {
+		let mapped = position.is_some() && matches!(size, Some((w, h)) if w > 0 && h > 0);
 		let (logical_x, logical_y) = position.unwrap_or((0, 0));
 		let (logical_width, logical_height) = match size {
 			Some((w, h)) if w > 0 && h > 0 => (w as u32, h as u32),
 			_ => (pixel_width, pixel_height),
 		};
-		Self { logical_x, logical_y, logical_width, logical_height, pixel_width, pixel_height }
+		Self {
+			logical_x,
+			logical_y,
+			logical_width,
+			logical_height,
+			pixel_width,
+			pixel_height,
+			mapped,
+		}
 	}
 
 	/// Synthetic single-monitor display describing the captured buffer, with
@@ -91,54 +103,82 @@ impl PortalGeometry {
 	/// visible part. Pixel edges come from the clipped logical edges, so the
 	/// monitor's own edges land exactly on the buffer's under fractional scale.
 	///
-	/// # Errors
-	/// `CaptureFailed` when the toolkit could not report the window's global
-	/// position (native Wayland clients answer with window-relative `0,0`, which
-	/// would crop whatever sits at the monitor's top-left), or when no part of
-	/// the window lies on the captured monitor.
+	/// Only a portal with explicit logical bounds can identify a KWin output.
 	fn window_crop(
 		&self,
 		window: &AtSpiWindow,
+		placement: Option<&observer::Placement>,
 	) -> CoreResult<((u32, u32, u32, u32), FrameGeometry)> {
 		let AtSpiWindow { window, position_known } = window;
-		if !position_known {
+		let monitor = observer::Rect {
+			x:      f64::from(self.logical_x),
+			y:      f64::from(self.logical_y),
+			width:  f64::from(self.logical_width),
+			height: f64::from(self.logical_height),
+		};
+		let client = if let Some(placement) = placement {
+			if !self.mapped || !placement.has_monitor(monitor) {
+				return Err(DesktopError::capture_failed(
+					"the shared monitor does not match the current KWin output layout",
+				));
+			}
+			placement.client()
+		} else if *position_known {
+			observer::Rect {
+				x:      f64::from(window.x),
+				y:      f64::from(window.y),
+				width:  f64::from(window.width),
+				height: f64::from(window.height),
+			}
+		} else {
 			return Err(DesktopError::capture_failed(format!(
 				"Wayland window {} has no known screen position: its toolkit reports window-relative \
 				 AT-SPI coordinates, so it cannot be located in the portal capture; capture the \
 				 desktop instead",
 				window.id
 			)));
-		}
-		let outside = || {
-			DesktopError::capture_failed(format!(
-				"Wayland window {} is outside the selected portal monitor",
-				window.id
-			))
 		};
-		let left = i64::from(window.x).max(i64::from(self.logical_x));
-		let top = i64::from(window.y).max(i64::from(self.logical_y));
-		let right = (i64::from(window.x) + i64::from(window.width))
-			.min(i64::from(self.logical_x) + i64::from(self.logical_width));
-		let bottom = (i64::from(window.y) + i64::from(window.height))
-			.min(i64::from(self.logical_y) + i64::from(self.logical_height));
-		if left >= right || top >= bottom {
-			return Err(outside());
+		let crop =
+			crop::clip(monitor, client, self.pixel_width, self.pixel_height).ok_or_else(|| {
+				DesktopError::capture_failed(format!(
+					"Wayland window {} is outside the selected portal monitor",
+					window.id
+				))
+			})?;
+		let frame =
+			FrameGeometry::for_window_part(window, crop.logical, crop.pixels.2, crop.pixels.3);
+		Ok((crop.pixels, frame))
+	}
+}
+
+/// A compositor match cannot distinguish two identical accessibility frames.
+fn unique_pid(windows: &[AtSpiWindow], window: &DesktopWindow) -> Option<u32> {
+	let pid = window.pid?;
+	let twins = windows.iter().filter(|candidate| {
+		candidate.window.pid == Some(pid)
+			&& candidate.window.width == window.width
+			&& candidate.window.height == window.height
+	});
+	(twins.take(2).count() == 1).then_some(pid)
+}
+
+struct WindowSample {
+	entry:     AtSpiWindow,
+	placement: Option<observer::Placement>,
+}
+
+impl WindowSample {
+	fn validate(&self, after: &Self) -> CoreResult<()> {
+		let a = &self.entry.window;
+		let b = &after.entry.window;
+		if (a.pid, a.x, a.y, a.width, a.height) != (b.pid, b.x, b.y, b.width, b.height)
+			|| self.placement != after.placement
+		{
+			return Err(DesktopError::invalid_coordinate_frame(
+				"Wayland window or layout changed during capture; capture again once it settles",
+			));
 		}
-		let pixel = |edge: i64, origin: i32, logical: u32, pixels: u32| {
-			let offset = (edge - i64::from(origin)) as f64;
-			(offset * f64::from(pixels) / f64::from(logical)).round() as u32
-		};
-		let px_left = pixel(left, self.logical_x, self.logical_width, self.pixel_width);
-		let px_top = pixel(top, self.logical_y, self.logical_height, self.pixel_height);
-		let px_right = pixel(right, self.logical_x, self.logical_width, self.pixel_width);
-		let px_bottom = pixel(bottom, self.logical_y, self.logical_height, self.pixel_height);
-		if px_right <= px_left || px_bottom <= px_top {
-			return Err(outside());
-		}
-		let (width, height) = (px_right - px_left, px_bottom - px_top);
-		let part = (left as i32, top as i32, (right - left) as u32, (bottom - top) as u32);
-		let frame = FrameGeometry::for_window_part(window, part, width, height);
-		Ok(((px_left, px_top, width, height), frame))
+		Ok(())
 	}
 }
 
@@ -275,6 +315,39 @@ impl WaylandBackend {
 			.windows()?;
 		self.unanswered = listed.unanswered;
 		Ok(listed.windows)
+	}
+
+	fn sample_window(&mut self, target: &Target, id: &str) -> CoreResult<WindowSample> {
+		let mut windows = self.atspi_windows()?;
+		let index = windows
+			.iter()
+			.position(|entry| entry.window.id == id)
+			.ok_or_else(|| {
+				self.missing_window(target).unwrap_or_else(|| {
+					DesktopError::window_not_found(format!("Wayland window {id} not found"))
+				})
+			})?;
+		let entry = &windows[index];
+		let placement = if entry.position_known {
+			None
+		} else {
+			let window = &entry.window;
+			let placement = unique_pid(&windows, window)
+				.and_then(|pid| observer::capture(pid, window.width, window.height))
+				.ok_or_else(|| {
+					DesktopError::capture_failed(format!(
+						"Wayland window {id} has no known screen position: KWin could not confirm a \
+						 unique, unobstructed client; capture the desktop instead"
+					))
+				})?;
+			let (x, y) = placement.client().origin().ok_or_else(|| {
+				DesktopError::capture_failed("KWin reported an invalid client position")
+			})?;
+			windows[index].window.x = x;
+			windows[index].window.y = y;
+			Some(placement)
+		};
+		Ok(WindowSample { entry: windows.swap_remove(index), placement })
 	}
 }
 
@@ -429,6 +502,22 @@ impl Backend for WaylandBackend {
 				ax.holds_focus(window)
 			});
 		}
+		// The listing cache is never used as evidence for a capture or input.
+		if windows.iter().any(|entry| !entry.position_known)
+			&& let Some(snapshot) = observer::read()
+		{
+			for index in 0..windows.len() {
+				let entry = &windows[index];
+				let window = &entry.window;
+				if !entry.position_known
+					&& let Some(pid) = unique_pid(&windows, window)
+					&& let Some((x, y)) = snapshot.position(pid, window.width, window.height)
+				{
+					windows[index].window.x = x;
+					windows[index].window.y = y;
+				}
+			}
+		}
 		Ok(windows.into_iter().map(|entry| entry.window).collect())
 	}
 
@@ -481,6 +570,10 @@ impl Backend for WaylandBackend {
 		{
 			self.shares.geometry(self.pipewire)?;
 		}
+		let before = match target {
+			Target::Window(id) => Some(self.sample_window(target, id)?),
+			_ => None,
+		};
 		let (image, geometry, received) = self.shares.capture(self.pipewire)?;
 		self.displays = vec![geometry.display()];
 		let explicit = target.display_selector();
@@ -497,16 +590,10 @@ impl Backend for WaylandBackend {
 				Ok((image, frame))
 			},
 			Target::Window(id) => {
-				let entry = self
-					.atspi_windows()?
-					.into_iter()
-					.find(|entry| &entry.window.id == id)
-					.ok_or_else(|| {
-						self.missing_window(target).unwrap_or_else(|| {
-							DesktopError::window_not_found(format!("Wayland window {id} not found"))
-						})
-					})?;
-				let ((x, y, width, height), frame) = geometry.window_crop(&entry)?;
+				let before = before.expect("window sample taken before capture");
+				before.validate(&self.sample_window(target, id)?)?;
+				let ((x, y, width, height), frame) =
+					geometry.window_crop(&before.entry, before.placement.as_ref())?;
 				let cropped = image::imageops::crop_imm(&image, x, y, width, height).to_image();
 				Ok((cropped, frame))
 			},
@@ -1041,9 +1128,33 @@ mod tests {
 	fn window_crop_scales_logical_bounds_to_buffer_pixels() {
 		let geometry = PortalGeometry::new(Some((0, 0)), Some((1280, 1440)), 2560, 2880);
 		let (crop, _) = geometry
-			.window_crop(&portal_window(100, 200, 300, 400, true))
+			.window_crop(&portal_window(100, 200, 300, 400, true), None)
 			.expect("window inside monitor");
 		assert_eq!(crop, (200, 400, 600, 800));
+	}
+
+	#[test]
+	fn changed_window_geometry_rejects_an_acquired_frame() {
+		let sample = |x, width| WindowSample {
+			entry:     portal_window(x, 52, width, 832, true),
+			placement: None,
+		};
+		let before = sample(-444, 850);
+		for after in [sample(215, 850), sample(-444, 640)] {
+			assert_eq!(before.validate(&after).unwrap_err().code.as_str(), "InvalidCoordinateFrame");
+		}
+	}
+
+	#[test]
+	fn duplicate_accessibility_windows_cannot_share_a_compositor_match() {
+		let mut entry = portal_window(0, 0, 850, 832, false);
+		entry.window.pid = Some(42);
+		let other = AtSpiWindow {
+			window:         DesktopWindow { id: "other".into(), ..entry.window.clone() },
+			position_known: false,
+		};
+		let windows = [entry, other];
+		assert_eq!(unique_pid(&windows, &windows[0].window), None);
 	}
 
 	#[test]
@@ -1052,7 +1163,7 @@ mod tests {
 		for window in [portal_window(2000, 0, 100, 100, true), portal_window(-100, 0, 100, 100, true)]
 		{
 			let err = geometry
-				.window_crop(&window)
+				.window_crop(&window, None)
 				.expect_err("window outside monitor");
 			assert!(err.message.contains("outside the selected portal monitor"), "{err}");
 		}
@@ -1091,7 +1202,7 @@ mod tests {
 				let (x, y, width, height) = bounds;
 				let entry = portal_window(x, y, width, height, true);
 				let (crop, frame) = geometry
-					.window_crop(&entry)
+					.window_crop(&entry, None)
 					.unwrap_or_else(|err| panic!("{bounds:?}: {err}"));
 				assert_eq!(crop, expected_crop, "{bounds:?}");
 				assert_eq!(frame.window_part(&entry.window), visible, "{bounds:?}");
@@ -1115,7 +1226,7 @@ mod tests {
 		let geometry = PortalGeometry::new(Some((-1280, -720)), Some((1280, 720)), 1920, 1080);
 		let window = portal_window(-279, -219, 279, 219, true);
 		let (crop, frame) = geometry
-			.window_crop(&window)
+			.window_crop(&window, None)
 			.expect("fully contained window at the monitor edges");
 		assert_eq!(crop, (1502, 752, 418, 328));
 		assert_eq!(frame.window_part(&window.window), (-279, -219, 279, 219));
@@ -1128,7 +1239,7 @@ mod tests {
 		// monitor's top-left instead of the window (issue #13854).
 		let geometry = PortalGeometry::new(Some((0, 0)), Some((1920, 1080)), 1920, 1080);
 		let err = geometry
-			.window_crop(&portal_window(0, 0, 1159, 896, false))
+			.window_crop(&portal_window(0, 0, 1159, 896, false), None)
 			.expect_err("unknown position must not be cropped");
 		assert_eq!(err.code.as_str(), "CaptureFailed");
 		assert!(err.message.contains("no known screen position"), "{err}");

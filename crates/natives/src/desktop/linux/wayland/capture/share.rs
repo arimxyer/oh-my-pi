@@ -18,7 +18,7 @@ use crate::desktop::{
 	control,
 	error::{CoreResult, DesktopError},
 	linux::wayland::{
-		PortalGeometry,
+		PortalGeometry, observer,
 		pipewire::{self, PipeWire, SpaPod, StreamEvents},
 		portal,
 	},
@@ -40,16 +40,13 @@ pub(in crate::desktop::linux::wayland) enum Shares {
 	PerCapture,
 	/// Captures read one share kept open between them.
 	Kept(KeptShare),
+	/// KWin can validate the selected monitor without another portal picker.
+	KWin(KWinShare),
 }
 
 impl Shares {
-	/// Keeps the share open on the compositors whose portal backend
-	/// (xdg-desktop-portal-hyprland, -wlr) sends a stream frames only on
-	/// damage, so a share opened on a still screen there gets no frame until
-	/// something changes. `compositor` is the process name of the Wayland
-	/// socket's owner; every other compositor, and an unknown one, opens a
-	/// share per capture, so its sharing indicator shows only while a capture
-	/// runs.
+	/// Keep damage-only streams warm and reuse KWin's approved monitor.
+	/// Unknown compositors retain the per-capture sharing indicator.
 	pub(in crate::desktop::linux::wayland) fn for_compositor(compositor: Option<&str>) -> Self {
 		// Nix starts a compositor as `.<name>-wrapped`, which `comm` cuts to 15
 		// bytes; Hyprland also installs itself as `hyprland`.
@@ -60,6 +57,7 @@ impl Shares {
 				.map_or(name, |(name, _)| name)
 		});
 		match name {
+			Some("kwin_wayland" | ".kwin_wayland-w") => Self::KWin(KWinShare::default()),
 			Some("Hyprland" | "hyprland" | "sway" | "river" | "labwc" | "wayfire") => {
 				Self::Kept(KeptShare::default())
 			},
@@ -74,14 +72,29 @@ impl Shares {
 		match self {
 			Self::PerCapture => super::capture(pw),
 			Self::Kept(share) => share.capture(pw),
+			Self::KWin(share) => {
+				let (frame, geometry) = share.request(pw, true)?;
+				Ok((
+					frame
+						.image
+						.ok_or_else(|| DesktopError::internal("PipeWire capture omitted pixels"))?,
+					geometry,
+					frame.received,
+				))
+			},
+		}
+	}
+
+	fn live(&self) -> Option<&Live> {
+		match self {
+			Self::Kept(share) => share.live.as_ref(),
+			Self::KWin(share) => share.live.as_ref(),
+			Self::PerCapture => None,
 		}
 	}
 
 	pub(in crate::desktop::linux::wayland) fn generation(&self) -> Option<u64> {
-		match self {
-			Self::Kept(share) => share.live.as_ref()?.generation(),
-			Self::PerCapture => None,
-		}
+		self.live()?.generation()
 	}
 
 	/// Read only the source already selected, never `capture_with`,
@@ -98,12 +111,8 @@ impl Shares {
 				"the selected Wayland monitor share expired, changed, or cannot be pinned",
 			)
 		};
-		let Self::Kept(share) = self else {
-			return Err(lost());
-		};
-		let live = share
-			.live
-			.as_ref()
+		let live = self
+			.live()
 			.filter(|l| l.generation() == Some(generation))
 			.ok_or_else(lost)?;
 		let guard = || {
@@ -129,6 +138,7 @@ impl Shares {
 		match self {
 			Self::PerCapture => super::geometry(pw),
 			Self::Kept(share) => share.geometry(pw),
+			Self::KWin(share) => share.request(pw, false).map(|(_, geometry)| geometry),
 		}
 	}
 }
@@ -543,6 +553,74 @@ impl Drop for Live {
 	}
 }
 
+#[derive(Default)]
+pub(in crate::desktop::linux::wayland) struct KWinShare {
+	live:    Option<Live>,
+	outputs: Option<Vec<observer::Output>>,
+}
+
+impl KWinShare {
+	fn request(
+		&mut self,
+		pw: pipewire::Loaded,
+		pixels: bool,
+	) -> CoreResult<(CapturedFrame, PortalGeometry)> {
+		control::check()?;
+		let pw = loaded(pw)?;
+		self.request_with(pixels, || Live::open(pw), observer::outputs)
+	}
+
+	// Bind portal coordinates to a unique connector, not just a rectangle:
+	// two equal-size monitors can trade places without a PipeWire resize.
+	fn request_with(
+		&mut self,
+		pixels: bool,
+		open: impl FnOnce() -> CoreResult<Live>,
+		outputs: impl Fn() -> Option<Vec<observer::Output>>,
+	) -> CoreResult<(CapturedFrame, PortalGeometry)> {
+		let before = outputs();
+		control::check()?;
+		let kept = self
+			.live
+			.take()
+			.filter(|live| live.generation().is_some() && before.is_some() && self.outputs == before);
+		let reused = kept.is_some();
+		let live = match kept {
+			Some(live) => live,
+			None => open()?,
+		};
+		let generation = live.generation();
+		let check = || {
+			control::check()?;
+			if generation.is_some() && live.generation() != generation {
+				return Err(stream_closed());
+			}
+			Ok(())
+		};
+		let frame = live
+			.request_checked(pixels, reused, &check)?
+			.ok_or_else(stream_closed)?;
+		let after = outputs();
+		check()?;
+		if before != after {
+			return Err(DesktopError::capture_failed("KWin output layout changed during capture"));
+		}
+		let geometry = PortalGeometry::new(live.position, live.size, frame.width, frame.height);
+		if generation.is_some()
+			&& after.as_ref().is_some_and(|screens| {
+				screens
+					.iter()
+					.filter(|s| s.matches(live.position, live.size))
+					.count()
+					== 1
+			}) {
+			self.outputs = after;
+			self.live = Some(live);
+		}
+		Ok((frame, geometry))
+	}
+}
+
 /// The `ScreenCast` stream captures read, kept open between them. A stream
 /// that closed after `STREAM_IDLE`, or that the user or the portal ended, is
 /// replaced only when a capture asks, through the same portal request the
@@ -644,11 +722,9 @@ mod tests {
 	use super::*;
 	use crate::desktop::error::ErrorCode;
 
-	/// Only the compositors whose portal backend sends frames only on damage
-	/// keep the share open; GNOME, KDE and any compositor not named open one
-	/// per capture, as do sessions whose compositor is unknown.
+	/// Never identify a different compositor from a partial name.
 	#[test]
-	fn only_compositors_with_a_damage_only_portal_keep_the_share_open() {
+	fn only_kwin_and_damage_only_compositors_keep_the_share_open() {
 		for (compositor, kept) in [
 			(Some("Hyprland"), true),
 			(Some("hyprland"), true),
@@ -659,14 +735,15 @@ mod tests {
 			(Some("labwc"), true),
 			(Some("wayfire"), true),
 			(Some("gnome-shell"), false),
-			(Some("kwin_wayland"), false),
+			(Some("kwin_wayland"), true),
+			(Some(".kwin_wayland-w"), true),
 			(Some("kwin_wayland_wr"), false),
 			(Some("niri"), false),
 			(Some(".niri-wrapped"), false),
 			(None, false),
 		] {
 			let shares = Shares::for_compositor(compositor);
-			assert_eq!(matches!(shares, Shares::Kept(_)), kept, "{compositor:?}");
+			assert_eq!(!matches!(shares, Shares::PerCapture), kept, "{compositor:?}");
 		}
 	}
 
@@ -823,6 +900,35 @@ mod tests {
 
 	fn answering(position: (i32, i32)) -> Live {
 		replying(position, |_| Ok(frame()))
+	}
+
+	#[test]
+	fn kwin_reuses_one_approved_stream_until_the_connector_changes() {
+		let mut share = KWinShare::default();
+		let name = Cell::new("DP-1");
+		let outputs = || {
+			Some(vec![
+				serde_json::from_value(serde_json::json!({
+					"name": name.get(), "x": 0, "y": 0, "width": 1, "height": 1
+				}))
+				.unwrap(),
+			])
+		};
+		let opens = Cell::new(0);
+		let open = || {
+			opens.set(opens.get() + 1);
+			Ok(answering((0, 0)))
+		};
+		for pixels in [true, false, true] {
+			share.request_with(pixels, open, outputs).unwrap();
+		}
+		assert_eq!(opens.get(), 1);
+		name.set("DP-2");
+		share.request_with(true, open, outputs).unwrap();
+		assert_eq!(opens.get(), 2);
+		share.request_with(true, open, || None).unwrap();
+		assert!(share.live.is_none());
+		assert_eq!(opens.get(), 3);
 	}
 
 	/// A new stream on a still screen: it knows its size, but no frame comes.

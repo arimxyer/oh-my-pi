@@ -186,6 +186,7 @@ chmod 755 "$staged"
 mv -fT -- "$staged" "$install_path"
 cmp -- "$built" "$install_path"
 "$install_path" --smoke-test
+bash "$repo/scripts/fork/install-kwin-bridge"
 git rev-parse HEAD >"$state"
 echo "Installed the patched omp ($(label HEAD)) at $install_path"
 
