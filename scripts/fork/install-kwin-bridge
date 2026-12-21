@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Install for the next Plasma login. Do not reload KWin or restart a running observer.
+set -euo pipefail
+case "${XDG_SESSION_TYPE:-}::${XDG_CURRENT_DESKTOP:-}:" in
+wayland:*:KDE:*) ;;
+*) exit 0 ;;
+esac
+
+src="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../packages/kwin-bridge" && pwd)"
+plugin=omp-kwin-bridge
+dest="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/scripts/$plugin"
+autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$plugin.desktop"
+if ! command -v kreadconfig6 >/dev/null || ! command -v kwriteconfig6 >/dev/null || ! /usr/bin/python3 -I -c 'import dbus.service; from gi.repository import GLib'; then
+	echo 'Skipping optional KWin bridge: install KDE 6 config tools, dbus-python and PyGObject.' >&2
+	exit 0
+fi
+
+# Only replace files owned by this package. A manual disable in System Settings wins.
+config=(--file kwinrc --group Plugins --key "${plugin}Enabled")
+enabled="$(kreadconfig6 "${config[@]}")"
+if { [[ -n $enabled ]] && ! kreadconfig6 "${config[@]}" --type bool; } ||
+	{ [[ -f $autostart ]] && kreadconfig6 --file "$autostart" --group 'Desktop Entry' --key Hidden --type bool; }; then
+	echo 'KWin bridge disabled in System Settings; skipping.'
+	exit 0
+fi
+stage="$(mktemp -d)"
+trap 'rm -rf -- "$stage"' EXIT
+# Desktop Entry applies string escaping before Exec quoting and field-code expansion.
+/usr/bin/python3 -I - "$dest/observe.py" >"$stage/start.desktop" <<'PY'
+import sys
+path = sys.argv[1]
+if not path.startswith('/') or '\n' in path or '\r' in path:
+    raise SystemExit('KWin bridge needs an absolute, single-line XDG data path')
+for char in '\\"`$':
+    path = path.replace(char, '\\' + char)
+path = path.replace('\\', '\\\\').replace('%', '%%')
+print(f'''[Desktop Entry]
+Type=Application
+Name=OMP Window Observer
+OnlyShowIn=KDE;
+Exec=/usr/bin/python3 -I "{path}" --session''')
+PY
+for file in contents/code/layout.js contents/ui/main.qml observe.py metadata.json; do
+	install -Dm644 "$src/$file" "$dest/$file"
+done
+install -Dm644 "$stage/start.desktop" "$autostart"
+if [[ -z $enabled ]]; then kwriteconfig6 "${config[@]}" --type bool true; fi
+echo 'Installed OMP Window Observer. Log out and back in to load the updated KWin bridge.'

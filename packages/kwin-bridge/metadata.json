@@ -1,0 +1,14 @@
+{
+	"KPackageStructure": "KWin/Script",
+	"KPlugin": {
+		"Id": "omp-kwin-bridge",
+		"Name": "OMP Window Observer",
+		"Description": "Report window layout changes to a local session bus listener",
+		"Version": "1.0",
+		"License": "MIT",
+		"EnabledByDefault": false
+	},
+	"X-Plasma-API": "declarativescript",
+	"X-Plasma-API-Minimum-Version": "6.0",
+	"X-Plasma-MainScript": "ui/main.qml"
+}

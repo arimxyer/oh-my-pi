@@ -51,6 +51,13 @@
 - On macOS, the agent cursor no longer appears over foreground windows when the agent is working in a window behind them ([#23503](https://github.com/can1357/oh-my-pi/pull/23503) by [@will-bogusz](https://github.com/will-bogusz)).
 - The macOS shell now matches Bash by using only the lowest eight bits of external command exit codes. For example, an exit code of 256 is treated as success ([#23430](https://github.com/can1357/oh-my-pi/pull/23430) by [@will-bogusz](https://github.com/will-bogusz)).
 - On Linux, `PowerAssertion` modes `idle` and `system` now prevent sleep during agent turns without blocking the screensaver, screen lock, or monitor power-off. Use `display` to prevent those screen behaviors ([#21908](https://github.com/can1357/oh-my-pi/issues/21908)).
+### Added
+
+- Wayland window screenshots can use the optional KWin bridge to locate unobstructed windows, including partially visible tiles on scaled displays.
+
+### Changed
+
+- On KDE Wayland, the KWin bridge can reuse one approved monitor share until you stop sharing or leave it idle for two minutes.
 
 ## [19.8.5] - 2026-12-20
 

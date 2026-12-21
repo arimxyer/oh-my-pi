@@ -8,6 +8,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY G
 export OMP_PATCH_BRANCH=patches/development
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
+export HOME="$work/home" XDG_DATA_HOME="$work/data path" XDG_CONFIG_HOME="$work/config"
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME DBUS_SESSION_BUS_ADDRESS=disabled:
+mkdir -p "$HOME" "$XDG_CONFIG_HOME"
 export REAL_CP="$(command -v cp)" REAL_CHMOD="$(command -v chmod)"
 export REAL_MV="$(command -v mv)" REAL_CMP="$(command -v cmp)"
 mkdir -p "$work/upstream" "$work/shims"
@@ -22,6 +25,8 @@ mkdir -p "$work/repo/scripts/fork" "$work/repo/packages/tui" "$work/repo/package
 git -C "$work/repo" config user.name Fixture
 git -C "$work/repo" config user.email fixture@example.invalid
 cp "$source_script" "$work/repo/scripts/fork/omp-update"
+cp "$(dirname "$source_script")/install-kwin-bridge" "$work/repo/scripts/fork/"
+cp -r "$(dirname "$source_script")/../../packages/kwin-bridge" "$work/repo/packages/"
 head="$(git -C "$work/repo" rev-parse HEAD)"
 
 cat >"$work/shims/bun" <<'SH'
@@ -135,3 +140,31 @@ for scenario in success cp chmod mv installed-smoke compare symlink existing-bac
 	[ "${#staged[@]}" = 0 ]
 	printf 'ok: %s\n' "$scenario"
 done
+
+plugin="$XDG_DATA_HOME/kwin/scripts/omp-kwin-bridge"
+entry="$XDG_CONFIG_HOME/autostart/omp-kwin-bridge.desktop"
+[[ ! -e $plugin && ! -e $entry ]]
+if command -v kreadconfig6 >/dev/null && command -v kwriteconfig6 >/dev/null &&
+	/usr/bin/python3 -I -c 'import dbus.service; from gi.repository import GLib' 2>/dev/null; then
+	export XDG_CURRENT_DESKTOP=KDE FIXTURE_OLD="$built"
+	update() {
+		printf 'previous-commit\n' >"$FIXTURE_STATE"
+		PATH="$work/shims:$FIXTURE_INSTALL_DIR:$PATH" FAIL_OPERATION=success OMP_INSTALL_PATH=omp \
+			bash "$work/repo/scripts/fork/omp-update" --force --no-push
+	}
+	update
+	kreadconfig6 --file kwinrc --group Plugins --key omp-kwin-bridgeEnabled --type bool
+	[[ -f $entry ]]
+	if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$entry"; fi
+	/usr/bin/python3 -I -c 'import shlex,sys; assert shlex.split(sys.argv[1]) == ["/usr/bin/python3","-I",sys.argv[2],"--session"]' \
+		"$(kreadconfig6 --file "$entry" --group 'Desktop Entry' --key Exec)" "$plugin/observe.py"
+	printf 'old\n' >"$plugin/contents/ui/main.qml"
+	update
+	for file in metadata.json contents/code/layout.js contents/ui/main.qml observe.py; do
+		cmp "$work/repo/packages/kwin-bridge/$file" "$plugin/$file"
+	done
+	kwriteconfig6 --file kwinrc --group Plugins --key omp-kwin-bridgeEnabled --type bool false
+	update
+	[[ $(kreadconfig6 --file kwinrc --group Plugins --key omp-kwin-bridgeEnabled) = false ]]
+	echo 'ok: KWin install, refresh and explicit disable'
+fi
