@@ -134,6 +134,9 @@ interface VcsSnapshot {
 	readonly activeRepoRoot?: string;
 }
 
+/** The account the usage facts belong to; `key` changes exactly when any of it does. */
+type UsageContext = Parameters<typeof quotaFromReports>[1] & { readonly key: string };
+
 /** See the module docs. */
 export class SessionStatusLine implements StatusLineModel {
 	readonly #revision = signal(0);
@@ -243,7 +246,7 @@ export class SessionStatusLine implements StatusLineModel {
 
 	readonly #sessionFacts = computed(() => this.#buildSessionFacts());
 	/** One account snapshot owns both its safe display and the quota attribution key. */
-	readonly #usageContext = computed(() => {
+	readonly #usageContext = computed((previous: UsageContext | undefined): UsageContext => {
 		this.#revision();
 		this.#toolRevision();
 		const session = this.#session;
@@ -257,7 +260,8 @@ export class SessionStatusLine implements StatusLineModel {
 			modelId ?? "",
 			JSON.stringify(identity ?? {}),
 		].join("\0");
-		return { provider, modelId, identity, key };
+		// A tool event that leaves the account alone keeps the snapshot, so the facts read from it stay put.
+		return previous?.key === key ? previous : { provider, modelId, identity, key };
 	});
 	readonly #context = computed((previous: StatusFacts["context"] | undefined) => this.#readContext(previous));
 	readonly #jobs = computed((previous: Pick<StatusFacts, "jobs" | "jobGlance"> | undefined) => {
@@ -1055,10 +1059,7 @@ export class SessionStatusLine implements StatusLineModel {
 		if (event) this.#onCodexResetFireworks?.(event);
 	}
 
-	#syncUsage(
-		context: Parameters<typeof quotaFromReports>[1] & { readonly key: string },
-		failedAt: number | undefined,
-	): void {
+	#syncUsage(context: UsageContext, failedAt: number | undefined): void {
 		const session = this.#session;
 		const { key, provider } = context;
 		if (key !== this.#usageKey) {

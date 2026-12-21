@@ -122,11 +122,8 @@ describe("/ports", () => {
 		const text = acpSlash({}, { cwd: "/tmp/project", report });
 		expect(await text.run(`/ports ${args}`)).toEqual({ consumed: true });
 		expect(text.printed()).toBe("Usage: /ports [details]");
-		const popup = tuiSlash({
-			session: {},
-			sessionManager: { getCwd: () => "/tmp/project" },
-			showCommandReport: report,
-		});
+		const sessionManager = { getCwd: () => "/tmp/project" };
+		const popup = tuiSlash({ session: { sessionManager }, sessionManager, showCommandReport: report });
 		expect(await popup.run(`/ports ${args}`)).toBe(true);
 		expect(popup.showStatus).toHaveBeenCalledWith("Usage: /ports [details]");
 		expect(report).not.toHaveBeenCalled();
