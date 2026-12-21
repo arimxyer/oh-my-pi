@@ -20,6 +20,39 @@ pub struct DesktopDisplay {
 	pub is_primary:   bool,
 }
 
+/// A virtual desktop. Its ID survives renumbering; its number is one-based.
+#[napi(object)]
+#[derive(Debug)]
+pub struct DesktopWorkspace {
+	pub id:     String,
+	pub name:   String,
+	pub number: u32,
+}
+
+/// A compositor surface, not necessarily accessible through the window API.
+#[napi(object)]
+#[derive(Debug)]
+pub struct DesktopWorkspaceWindow {
+	/// For correlation between listings only. Never a capture or input target.
+	pub surface_id:        String,
+	pub app:               String,
+	pub pid:               Option<u32>,
+	/// The ordinary window ID only when both lists identify a unique match.
+	pub window_id:         Option<String>,
+	pub workspace_ids:     Vec<String>,
+	pub on_all_workspaces: bool,
+	pub active:            bool,
+	pub minimized:         bool,
+}
+
+#[napi(object)]
+#[derive(Debug)]
+pub struct DesktopWorkspaceSnapshot {
+	pub current_id: String,
+	pub workspaces: Vec<DesktopWorkspace>,
+	pub windows:    Vec<DesktopWorkspaceWindow>,
+}
+
 /// One capturable top-level window in global logical desktop coordinates.
 #[napi(object)]
 #[derive(Debug, Clone)]

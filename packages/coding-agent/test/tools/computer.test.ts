@@ -135,6 +135,43 @@ const windowFixture: DesktopWindow = {
 	focused: true,
 };
 
+const workspaceSnapshot = {
+	currentId: "work",
+	workspaces: [
+		{ id: "work", name: "Work", number: 1 },
+		{ id: "chat", name: "Chat", number: 2 },
+		{ id: "empty", name: "Empty", number: 3 },
+	],
+	windows: [
+		{
+			surfaceId: "kwin-editor",
+			app: "org.Code.Editor",
+			pid: 123,
+			windowId: "42",
+			workspaceIds: ["work", "chat"],
+			onAllWorkspaces: false,
+			active: true,
+			minimized: false,
+		},
+		{
+			surfaceId: "kwin-unmatched",
+			app: "code-helper",
+			workspaceIds: ["chat"],
+			onAllWorkspaces: false,
+			active: false,
+			minimized: true,
+		},
+		{
+			surfaceId: "kwin-pinned",
+			app: "firefox",
+			workspaceIds: [],
+			onAllWorkspaces: true,
+			active: false,
+			minimized: false,
+		},
+	],
+};
+
 const axNode: AxNode = {
 	ref: "e1",
 	role: "button",
@@ -862,6 +899,7 @@ describe("computer prelude", () => {
 			[{ action: "run", code: "1", read_only: true }, "read"],
 			[{ action: "run", code: "1", read_only: false }, "exec"],
 			[call(["windows"]), "read"],
+			[call(["workspaces", { app: "Code" }]), "read"],
 			[call(["window", "42"], ["ax"]), "read"],
 			[call(["ref", "e1"], ["press"]), "exec"],
 			[call(["launch"]), "exec"],
@@ -1492,6 +1530,65 @@ describe("computer prelude", () => {
 });
 
 describe("computer worker round trips", () => {
+	it("reads workspace membership through direct JavaScript and read-only runs without losing empty desktops", async () => {
+		const native = Object.assign(new FakeNativeSession(), {
+			listWorkspaces: async () => workspaceSnapshot,
+		});
+		const direct = jsWorker(native);
+		expect(await direct("computer.workspaces()")).toEqual(workspaceSnapshot);
+		expect(await direct('computer.workspaces({ app: "CoDe" })')).toEqual({
+			...workspaceSnapshot,
+			windows: workspaceSnapshot.windows.slice(0, 2),
+		});
+		expect(
+			await worker(native).value('return await computer.workspaces({ app: "missing" })', { readOnly: true }),
+		).toEqual({ ...workspaceSnapshot, windows: [] });
+		expect(await direct('computer.workspaces({ app: "" })')).toEqual(workspaceSnapshot);
+		expect(await direct('computer.workspaces({ app: "fire" })')).toEqual({
+			...workspaceSnapshot,
+			windows: [workspaceSnapshot.windows[2]],
+		});
+	});
+
+	it("returns null for unavailable workspace discovery, including older native addons", async () => {
+		for (const native of [
+			new FakeNativeSession(),
+			Object.assign(new FakeNativeSession(), { listWorkspaces: async () => null }),
+			Object.defineProperty(new FakeNativeSession(), "listWorkspaces", {
+				configurable: true,
+				value: async () => undefined,
+			}),
+		]) {
+			expect(await jsWorker(native)("computer.workspaces()")).toBeNull();
+		}
+	});
+
+	it("returns workspace dictionaries from direct Python helpers with app-only filtering", async () => {
+		const native = Object.assign(new FakeNativeSession(), {
+			listWorkspaces: async () => workspaceSnapshot,
+		});
+		const result = await pyWorker(native)([
+			'snapshot = await computer.workspaces(app="FIRE")',
+			'print(snapshot["currentId"], [w["number"] for w in snapshot["workspaces"]])',
+			'pinned = snapshot["windows"][0]',
+			'print(pinned["surfaceId"], pinned["onAllWorkspaces"], pinned["workspaceIds"], pinned.get("windowId"))',
+		]);
+		expect(result.exitCode).toBe(0);
+		expect(result.output.trim().split("\n")).toEqual(["work [1, 2, 3]", "kwin-pinned True [] None"]);
+	});
+
+	it("rejects unsupported workspace filters and invalid app values before native discovery", async () => {
+		const listWorkspaces = vi.fn(async () => workspaceSnapshot);
+		const { error } = worker(Object.assign(new FakeNativeSession(), { listWorkspaces }));
+		expect((await error('return await desktop.workspaces({ window: "42" })')).message).toContain(
+			"workspaces: unknown option(s): window",
+		);
+		expect((await error("return await desktop.workspaces({ app: 42 })")).message).toContain(
+			"workspaces app requires a string",
+		);
+		expect(listWorkspaces).not.toHaveBeenCalled();
+	});
+
 	it("rejects unknown computer options and forwards drag buttons", async () => {
 		class OptionsSession extends FakeNativeSession {
 			readonly draggedButtons: Array<string | undefined> = [];

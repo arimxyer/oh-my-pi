@@ -177,6 +177,14 @@ While iPhone Mirroring shows a connection screen ("Connection Paused", "iPhone i
 
 A background scroll on iPhone Mirroring goes out as wheel events of at most 30 px per axis, 16 ms apart, since the phone moves each event only so far (about 128 px of a Safari page): up to 6,000 px, about 3.3 s of paced waits during which other omp sessions' input waits. A longer scroll is still 200 events, some of them over 30 px per axis, which was not measured on the phone; scroll further in calls of at most 6,000 px.
 
+### Finding applications across KDE desktops
+
+On KDE Wayland with the KWin bridge, `await computer.workspaces()` lists virtual desktops, including empty ones, without switching desktops or starting screen sharing. `await computer.workspaces({ app: "firefox" })` filters the window list by a case-insensitive substring of the compositor’s application class. The desktop list stays complete. An unavailable backend or bridge returns `null`, not an empty desktop.
+
+Match `currentId` and each window’s `workspaceIds` to `workspaces[].id`. Use `number` and `name` for display only: dynamic desktops can change order. A window with `onAllWorkspaces` appears once with an empty ID list. Membership alone does not mean the window is visible or accepts input.
+
+`surfaceId` identifies a compositor surface across listings. Only `windowId`, when present, can be passed to `computer.window()`. OMP omits it if accessibility is unavailable or multiple windows could match. Refresh the listing after layout changes.
+
 Wayland per-window native input and `raise()` remain unavailable without compositor-specific integration; use AX actions, or desktop input after focusing the target yourself.
 
 On Wayland, `type` presses the keys of the active keyboard layout. Text with a character that layout has no key for (other scripts, emoji) goes out whole as libei committed text where the compositor offers it (KDE Plasma 6.8 and later, built with libei 1.6). This route does not verify application delivery: a successful call means the text was sent, not that the focused application accepted it. A live Plasma 6.8.2 check delivered non-ASCII text to native Wayland Konsole but produced escape sequences instead in XWayland xterm. Read the result back with `win.observe()` or AX before relying on it. Such text cannot contain line breaks or tabs, so press Enter or Tab between `type` calls. Where the compositor does not offer committed text, GNOME included, it throws `InputFailed` before anything is typed.

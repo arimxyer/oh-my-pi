@@ -194,6 +194,11 @@ export declare class DesktopSession {
    */
   get escapeStops(): number
   listDisplays(): Promise<Array<DesktopDisplay>>
+  /**
+   * Virtual desktops and their applications, or null when discovery is
+   * unavailable.
+   */
+  listWorkspaces(): Promise<DesktopWorkspaceSnapshot | undefined | null>
   listWindows(): Promise<Array<DesktopWindow>>
   listApplications(options?: ApplicationQuery | undefined | null): Promise<Array<Application>>
   openApplication(id: string, options?: ApplicationOpenOptions | undefined | null): Promise<OpenedApplication>
@@ -2787,6 +2792,33 @@ export interface DesktopWindow {
  * with no desktop session and no permission prompt. Empty off macOS.
  */
 export declare function desktopWindowRoster(): Array<DesktopRosterWindow>
+
+/** A virtual desktop. Its ID survives renumbering; its number is one-based. */
+export interface DesktopWorkspace {
+  id: string
+  name: string
+  number: number
+}
+
+export interface DesktopWorkspaceSnapshot {
+  currentId: string
+  workspaces: Array<DesktopWorkspace>
+  windows: Array<DesktopWorkspaceWindow>
+}
+
+/** A compositor surface, not necessarily accessible through the window API. */
+export interface DesktopWorkspaceWindow {
+  /** For correlation between listings only. Never a capture or input target. */
+  surfaceId: string
+  app: string
+  pid?: number
+  /** The ordinary window ID only when both lists identify a unique match. */
+  windowId?: string
+  workspaceIds: Array<string>
+  onAllWorkspaces: boolean
+  active: boolean
+  minimized: boolean
+}
 
 /**
  * Detect macOS system appearance via CoreFoundation.

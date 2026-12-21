@@ -53,6 +53,7 @@
 - On Linux, `PowerAssertion` modes `idle` and `system` now prevent sleep during agent turns without blocking the screensaver, screen lock, or monitor power-off. Use `display` to prevent those screen behaviors ([#21908](https://github.com/can1357/oh-my-pi/issues/21908)).
 ### Added
 
+- Desktop sessions can list KDE virtual desktops and locate applications without switching desktops or sharing the screen.
 - Wayland window screenshots can use the optional KWin bridge to locate unobstructed windows, including partially visible tiles on scaled displays.
 
 ### Changed

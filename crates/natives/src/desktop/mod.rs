@@ -185,6 +185,7 @@ enum Response {
 	Paste(DesktopPasteResult),
 	ViewerBinding(DesktopViewerBinding),
 	Displays(Vec<DesktopDisplay>),
+	Workspaces(Option<DesktopWorkspaceSnapshot>),
 	Windows(Vec<DesktopWindow>),
 	Capture(DesktopCapture),
 	Observation(DesktopObservation),
@@ -314,6 +315,9 @@ enum Request {
 		reply: Reply,
 	},
 	ListDisplays {
+		reply: Reply,
+	},
+	ListWorkspaces {
 		reply: Reply,
 	},
 	ListWindows {
@@ -511,6 +515,7 @@ impl Request {
 			| Self::Viewer { reply, .. }
 			| Self::Capabilities { reply }
 			| Self::ListDisplays { reply }
+			| Self::ListWorkspaces { reply }
 			| Self::ListWindows { reply }
 			| Self::Capture { reply, .. }
 			| Self::CaptureRegion { reply, .. }
@@ -651,6 +656,7 @@ impl Request {
 			| Self::AxFocus { .. }
 			| Self::Capabilities { .. }
 			| Self::ListDisplays { .. }
+			| Self::ListWorkspaces { .. }
 			| Self::ListWindows { .. }
 			| Self::Capture { .. }
 			| Self::CaptureRegion { .. }
@@ -822,6 +828,7 @@ impl Request {
 			// covers it.
 			Self::Capabilities { .. }
 			| Self::ListDisplays { .. }
+			| Self::ListWorkspaces { .. }
 			| Self::ListWindows { .. }
 			| Self::ListApplications { .. }
 			| Self::OpenApplication { .. }
@@ -2227,6 +2234,7 @@ impl Worker {
 					.map(Response::Paste)
 			},
 			Request::ListDisplays { .. } => Ok(Response::Displays(self.backend()?.displays()?)),
+			Request::ListWorkspaces { .. } => Ok(Response::Workspaces(self.backend()?.workspaces()?)),
 			Request::ListWindows { .. } => Ok(Response::Windows(self.windows()?)),
 			Request::Capture { target, caps, .. } => {
 				Ok(Response::Capture(self.capture_full(target, caps, token)?))
@@ -3106,6 +3114,21 @@ impl DesktopSession {
 		Ok(task::blocking("desktop.listDisplays", (), move |_| {
 			match c.call(token, |reply| Request::ListDisplays { reply })? {
 				Response::Displays(v) => Ok(v),
+				_ => Err(DesktopError::internal("unexpected response")),
+			}
+			.map_err(Into::into)
+		}))
+	}
+
+	/// Virtual desktops and their applications, or null when discovery is
+	/// unavailable.
+	#[napi]
+	pub fn list_workspaces(&self) -> Result<task::Promise<Option<DesktopWorkspaceSnapshot>>> {
+		let c = Arc::clone(&self.core);
+		let token = c.cancellation.token();
+		Ok(task::blocking("desktop.listWorkspaces", (), move |_| {
+			match c.call(token, |reply| Request::ListWorkspaces { reply })? {
+				Response::Workspaces(v) => Ok(v),
 				_ => Err(DesktopError::internal("unexpected response")),
 			}
 			.map_err(Into::into)

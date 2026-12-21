@@ -23,7 +23,8 @@ use crate::desktop::{
 	keys::KeyName,
 	linux::ax::{self, AtSpiAx, AtSpiWindow, TextRoute, resolve_focus},
 	types::{
-		CaptureCaps, DesktopCapabilities, DesktopDisplay, DesktopWindow, DisplaySelector, Target,
+		CaptureCaps, DesktopCapabilities, DesktopDisplay, DesktopWindow, DesktopWorkspaceSnapshot,
+		DisplaySelector, Target,
 	},
 };
 
@@ -493,6 +494,20 @@ impl Backend for WaylandBackend {
 		})?;
 		self.displays = vec![geometry.display()];
 		frame.validate_layout(&self.displays)
+	}
+
+	fn workspaces(&mut self) -> CoreResult<Option<DesktopWorkspaceSnapshot>> {
+		let Some((snapshot, desktops)) = observer::workspaces() else {
+			return Ok(None);
+		};
+		// A surface need not expose accessibility at all. Only attach normal
+		// window handles when the accessible roster is complete.
+		let windows = self
+			.atspi_windows()
+			.ok()
+			.filter(|_| self.unanswered.is_empty());
+		control::check()?;
+		Ok(snapshot.inventory(desktops, windows.unwrap_or_default()))
 	}
 
 	fn windows(&mut self) -> CoreResult<Vec<DesktopWindow>> {
@@ -1071,7 +1086,13 @@ mod tests {
 		);
 	}
 
-	fn portal_window(x: i32, y: i32, width: u32, height: u32, position_known: bool) -> AtSpiWindow {
+	pub(super) fn portal_window(
+		x: i32,
+		y: i32,
+		width: u32,
+		height: u32,
+		position_known: bool,
+	) -> AtSpiWindow {
 		AtSpiWindow {
 			window: DesktopWindow {
 				id: "w".into(),

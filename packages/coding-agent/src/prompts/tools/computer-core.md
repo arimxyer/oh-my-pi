@@ -2,6 +2,7 @@ Control the host desktop from JavaScript or Python Eval with the global `compute
 
 <instruction>
 - `await computer.window({app?, title?})` resolves one window; on macOS `(await computer.apps.open(app)).window` launches an app only if needed.
+- `await computer.workspaces({app?})` reads KDE/KWin virtual desktops and window membership without changing focus; unsupported sessions return `null`. `app` filters windows only.
 - `await win.ax()` returns a text tree, one node per line with `[ref=eN]`. `win.find({role?, title?, value?})` returns elements; `win.ref("e5")` returns one.
 - Prefer AX for semantic controls: `el.press()`, `el.setValue(v)`, `el.type(text)`. Use `win.press("cmd+f")` and `win.type(text)` for keys.
 - Use `win.screenshot()` for canvases and custom-drawn controls. Click `x,y` are pixels of the latest full screenshot of the same target; `zoom` never changes that frame, and AX coordinates are global, never mix them.

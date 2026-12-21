@@ -95,6 +95,7 @@
 		"holdMouse",
 		"displays",
 		"windows",
+		"workspaces",
 		"screenshot",
 		"zoom",
 		"click",

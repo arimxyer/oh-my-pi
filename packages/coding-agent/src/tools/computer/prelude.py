@@ -455,6 +455,9 @@ def _make_computer():
         async def windows(self, *args, **kwargs):
             return await self._method("windows", args, kwargs)
 
+        async def workspaces(self, *args, **kwargs):
+            return await self._method("workspaces", args, kwargs)
+
         async def window(self, *args, **kwargs):
             """Resolve one window by id ("74" or 74) or by `app`/`title` filter keywords."""
             snapshot = await self._method("window", args, kwargs)

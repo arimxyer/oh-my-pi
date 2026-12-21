@@ -106,7 +106,7 @@ type NativeFeatureSurface = Pick<
 export interface NativeDesktopSession
 	extends
 		NativeFeatureSurface,
-		Partial<Pick<DesktopSession, "canvasBasis" | "menuTree" | "setAgentCursorAppearance">> {
+		Partial<Pick<DesktopSession, "canvasBasis" | "menuTree" | "setAgentCursorAppearance" | "listWorkspaces">> {
 	readonly capabilities: DesktopCapabilities;
 	/** Lock and display-sleep state, read without waiting behind queued native work. */
 	readonly screenState: DesktopScreenState;
@@ -2777,6 +2777,18 @@ export class ComputerWorkerCore {
 				},
 			},
 			displays: (): Promise<DesktopDisplay[]> => nativeRead(getContext, () => session.listDisplays()),
+			workspaces: async (options?: { app?: string }) => {
+				strictOptions(options, ["app"], "workspaces");
+				const app = options?.app;
+				if (app !== undefined) validateString(app, "workspaces app");
+				const query = app?.toLocaleLowerCase();
+				const snapshot = (await nativeRead(getContext, () => session.listWorkspaces?.())) ?? null;
+				if (!snapshot || !query) return snapshot;
+				return {
+					...snapshot,
+					windows: snapshot.windows.filter(window => window.app.toLocaleLowerCase().includes(query)),
+				};
+			},
 			display: async (selector: string): Promise<object> => {
 				const { signal } = getContext();
 				if (typeof selector !== "string" || !selector)
