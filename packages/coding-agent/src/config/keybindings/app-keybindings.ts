@@ -212,7 +212,7 @@ export const KEYBINDINGS = {
 		description: "Send a /btw answer's steering prompt to the main session",
 	},
 	"app.btw.fold": {
-		defaultKeys: "alt+s",
+		defaultKeys: "alt+z",
 		description: "Fold or expand the latest aside or /btw note",
 	},
 	"app.clipboard.pasteImage": {

@@ -233,7 +233,6 @@ function imageRows(cx: PaintContext, image: UiNode): Block {
 /** A thought owns its header hit and body, so an activity branch can paint it at a narrower width. */
 function paintThinking(node: UiNode, cx: PaintContext): Block {
 	const term = termOf<SectionTerm>(node);
-	if (term.hidden) return { rows: [] };
 	const section = propsOf<{ collapsed?: boolean }>(node);
 	const head = node.children()[0];
 	const header = head

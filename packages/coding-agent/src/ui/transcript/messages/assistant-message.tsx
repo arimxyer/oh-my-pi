@@ -243,7 +243,6 @@ type Part =
 			durationMs?: number;
 			elapsedMs: number;
 			startedAt?: number;
-			hidden: boolean;
 			spaceAfter: boolean;
 	  }
 	| {
@@ -328,6 +327,8 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 	const now = model.now ?? Date.now;
 	/** Thinking sections a native terminal folded or opened, by content index. */
 	const toggled = signal<ReadonlyMap<number, boolean>>(new Map());
+	/** When each hidden live thought was first seen (epoch ms), for one whose stream carries no start. */
+	const hiddenSeen = new Map<number, number>();
 	const toggleThinking = (index: number, collapsed: boolean): void => {
 		const next = new Map(toggled());
 		next.set(index, collapsed);
@@ -542,6 +543,20 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 					} else if (figure.kind !== "chart") out.set(`${figure.kind}:${slot()}`, figure);
 				}
 			} else if (content.type === "thinking") {
+				// Hidden thinking: one live row for the adjacent run that holds the tail, with no body sent to Tern.
+				if (
+					hide &&
+					native &&
+					!folded &&
+					live &&
+					tail !== undefined &&
+					tail >= i &&
+					displayed.content.slice(i, tail + 1).every(block => block.type === "thinking" && !block.narration)
+				) {
+					let start = hiddenSeen.get(i);
+					if (start === undefined) hiddenSeen.set(i, (start = content.thinkingTiming?.startedAt ?? untrack(now)));
+					if (!out.has("thinking-status")) out.set("thinking-status", { kind: "thinkingStatus", start, tokens });
+				}
 				const section = sections.get(i);
 				if (!section) {
 					thinkingIndex++;
@@ -570,7 +585,6 @@ export function AssistantMessageBlock(props: { model: AssistantMessageModel }): 
 						durationMs: section.durationMs,
 						elapsedMs: section.elapsedMs,
 						startedAt: section.startedAt,
-						hidden: hide,
 						spaceAfter: lastVisible > section.end,
 					});
 					if (!hide && !collapsed && thinkingRenderers.length > 0) {
@@ -1012,13 +1026,12 @@ function ReplyPart(props: {
 						return duration === undefined ? undefined : Math.max(0, Math.round(duration));
 					}}
 					term={() => ({
-						hidden: thinking()?.hidden,
 						spaceAfter: thinking()?.spaceAfter,
 					})}
 				>
 					{() =>
 						live() ? (
-							<row key="head" gap="sm" title={title}>
+							<row key="head" gap="sm" title={() => thinkingTokenTitle(thinking()?.tokens)}>
 								<spinner style="starburst" role="omp.thinking.spin" />
 								<text spans={[{ t: "Thinking…", s: "muted" }]} />
 								<elapsed
@@ -1036,7 +1049,11 @@ function ReplyPart(props: {
 								}}
 							</row>
 						) : (
-							<text key="head" spans={() => [{ t: thoughtLabel(thinking()), s: "muted" }]} title={title} />
+							<text
+								key="head"
+								spans={() => [{ t: thoughtLabel(thinking()), s: "muted" }]}
+								title={() => thinkingTokenTitle(thinking()?.tokens)}
+							/>
 						)
 					}
 					<md
