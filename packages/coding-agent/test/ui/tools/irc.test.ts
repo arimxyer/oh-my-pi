@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { createRoot, createSurface, isUiNode } from "@oh-my-pi/pi-tui";
+import { createRoot, createSurface, isUiNode, signal } from "@oh-my-pi/pi-tui";
 import { createTerminalDriver } from "@oh-my-pi/pi-tui/driver/index";
 import { TermBackend } from "@oh-my-pi/pi-tui/term/backend";
 import { memoryTerminal } from "@oh-my-pi/pi-tui/testing/memory-terminal";

@@ -50,6 +50,8 @@ async function useSharedClient(target: TestDaemon): Promise<void> {
 		else process.env[DAEMON_DIR_ENV] = previousDir;
 		if (previousTcp !== undefined) process.env[DAEMON_TCP_ENV] = previousTcp;
 	};
+	// An earlier file can leave the shared client connected to another daemon.
+	await closeDaemonClient();
 	await daemonClient();
 }
 

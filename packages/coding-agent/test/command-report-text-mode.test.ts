@@ -149,7 +149,7 @@ describe("text-mode command reports on a real terminal core", () => {
 });
 
 describe("fullscreen command reports on a real terminal core", () => {
-	const h = useModeHarness("@pi-command-report-fullscreen-", ROWS);
+	const h = useModeHarness({ terminal: { columns: 120, rows: ROWS }, settingsOverrides: { "git.enabled": false } });
 	afterEach(() => vi.restoreAllMocks());
 
 	async function mountTranscript(): Promise<void> {

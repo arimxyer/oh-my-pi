@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it, vi } from "bun:test";
 import type { AsyncJobSnapshotItem } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { jsx, signal } from "@oh-my-pi/pi-tui";
 import { cfgTuiScreen } from "../../src/modes/settings";
-import { useModeHarness } from "../helpers/ucodingagen28";
+import { useModeHarness } from "../helpers/tcodingagen19";
 
 const ROWS = 32;
 const shows = (screen: string[], text: string) => screen.some(row => row.includes(text));
 const rowOf = (screen: string[], text: string) => screen.findIndex(row => row.includes(text));
 
 describe("the jobs sheet over a live fullscreen session", () => {
-	const h = useModeHarness("@pi-jobs-sheet-", ROWS);
+	const h = useModeHarness({ terminal: { columns: 120, rows: ROWS }, settingsOverrides: { "git.enabled": false } });
 	afterEach(() => vi.restoreAllMocks());
 
 	/** The viewed session's jobs, served from a list the test changes like the job manager would. */

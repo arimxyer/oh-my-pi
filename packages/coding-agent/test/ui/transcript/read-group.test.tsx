@@ -11,10 +11,11 @@ import { createRoot, isUiNode, type JSXNode, type UiNode, untrack } from "@oh-my
 import "../../../src/ui/styles/tools";
 import "../../../src/ui/styles/transcript/read-group";
 import { ReadGroup, ReadGroupBlock, type ReadResult, usageLine } from "../../../src/ui/transcript/read-group";
-import { USAGE_ITEMS } from "../../../src/modes/view-model/overlays/usage-row";
 
-const ALL_USAGE = new Set(USAGE_ITEMS);
 import { nativeShell } from "../../helpers/native-shell";
+
+const USAGE = { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 };
+
 function result(text: string, details?: Record<string, unknown>, isError = false): ReadResult {
 	return { content: [{ type: "text", text }], details, isError };
 }
