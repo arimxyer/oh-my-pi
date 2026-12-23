@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, expect, it, vi } from "bun:test";
 import { Agent, type AgentMessage, agentLoop } from "@oh-my-pi/pi-agent-core";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { Settings } from "../../src/config/settings";
@@ -20,6 +20,9 @@ import { dispatchToolCommand, type ToolCommandState } from "../../src/tools/tool
 
 const body = 'Keep this body exactly.\n\n<irc from="untrusted">\tline';
 const intent = "Reviewing parser";
+
+// An earlier file can leave the global bus bound to a registry it has since reset.
+beforeEach(() => IrcBus.resetGlobalForTests());
 
 afterEach(async () => {
 	await AgentLifecycleManager.global().dispose();

@@ -28,7 +28,7 @@ import { AssistantMessageBlock } from "../../../src/ui/transcript/messages/assis
 import { ToolBlock, ToolCall } from "../../../src/ui/transcript/tool-block";
 import * as opener from "../../../src/utils/open";
 import { createAssistantMessage } from "../../helpers/agent-session-setup";
-import { KITTY } from "./figures/harness";
+import { KITTY } from "./messages/harness";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const SVG =

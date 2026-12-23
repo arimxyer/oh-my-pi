@@ -12,7 +12,7 @@ import * as clipboard from "../src/utils/clipboard";
 import * as services from "../src/launch/services";
 import type { UnitSnapshot } from "../src/daemon/protocol";
 import * as activityClient from "../src/stats/activity-client";
-import { useModeHarness } from "./helpers/ucodingagen28";
+import { useModeHarness } from "./helpers/tcodingagen19";
 
 const shows = (screen: string[], text: string) => screen.some(row => row.includes(text));
 
@@ -28,7 +28,7 @@ describe("fullscreen sidebar integration", () => {
 		vi.spyOn(projectPorts, "watchProjectServices").mockResolvedValue(() => {});
 		vi.spyOn(services, "listProjectServices").mockResolvedValue([]);
 	});
-	const h = useModeHarness("@pi-sidebar-", 32);
+	const h = useModeHarness({ terminal: { columns: 120, rows: 32 }, settingsOverrides: { "git.enabled": false } });
 	beforeEach(() => {
 		const waitFor = h.term.waitFor;
 		// Fail with the live viewport before Bun's test deadline tears down the terminal engine.
@@ -46,7 +46,7 @@ describe("fullscreen sidebar integration", () => {
 		});
 		const child = new AgentSession({
 			agent: new Agent({ initialState: { model: h.session.model, tools: [], messages: [] } }),
-			sessionManager: SessionManager.create(h.dir.path(), h.dir.path()),
+			sessionManager: SessionManager.create(h.dir, h.dir),
 			settings: childSettings,
 			modelRegistry: h.session.modelRegistry,
 		});
@@ -665,7 +665,7 @@ describe("fullscreen sidebar integration", () => {
 		let unit: UnitSnapshot = {
 			id: "service-fixture",
 			kind: "proc",
-			scope: { kind: "project", dir: h.dir.path() },
+			scope: { kind: "project", dir: h.dir },
 			key: "fixture-service",
 			label: "fixture-service",
 			generation: "one",
@@ -678,7 +678,7 @@ describe("fullscreen sidebar integration", () => {
 			leases: 1,
 			supervised: true,
 			command: "fixture-command",
-			cwd: h.dir.path(),
+			cwd: h.dir,
 			policy: { hold: "leases", idleMs: 0, onIdle: "stop", restart: "no", survive: "exec" },
 		};
 		const history: UnitSnapshot[] = [
