@@ -1104,13 +1104,15 @@ export class BtwController {
 			throwOnDrop: true,
 			onPromptQueued: (messages: readonly AgentMessage[]) => {
 				queued = true;
-				// A held queue entry is not a refusal, nor receipt acceptance.
-				settle(true);
 				const aside = inject?.aside;
 				const message = messages.at(-1);
-				if (!aside || !message) return;
-				this.#watchAsideDelivery(aside, message);
-				showInAsideCard(message, () => this.#cardShown(aside));
+				if (aside && message) {
+					this.#watchAsideDelivery(aside, message);
+					showInAsideCard(message, () => this.#cardShown(aside));
+				}
+				// A held queue entry is not a refusal, nor receipt acceptance. Settled after the watch starts,
+				// so a card whose request main can still give back is not marked sent.
+				settle(true);
 			},
 			onPromptAdmitted: () => {
 				admitted = true;
