@@ -1,6 +1,5 @@
-import { isRecord } from "@oh-my-pi/pi-utils";
+import { isRecord, splitUrlScheme } from "@oh-my-pi/pi-utils";
 import { extractUriScheme, parseInternalUrl } from "../../internal-urls/parse";
-import { splitUrlScheme } from "../../internal-urls/url-scheme";
 
 interface ActivityResult {
 	readonly details?: unknown;

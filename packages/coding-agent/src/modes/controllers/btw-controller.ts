@@ -1542,8 +1542,8 @@ export class BtwController {
 	/**
 	 * Steers `target` with `text` (a new turn when idle). Text a side answer wrote goes as a
 	 * `btw → main` message (`BTW_INJECT_MESSAGE_TYPE`), never run as a command; the user's own submission
-	 * goes as their prompt, templates unexpanded. `settle` hears once whether it went: true once admitted; false when
-	 * dropped or refused before reaching the transcript or steer queue, with the reason when there is one.
+	 * goes as their prompt, templates unexpanded. `settle` reports queueing or admission; a dropped
+	 * or refused send reports false, including a queued prompt reclaimed before admission.
 	 * A later failure stays sent so it is never sent twice. While deferred extensions load, the send
 	 * waits under `key`, and `dispose()` runs `cancel` for it instead.
 	 */
@@ -1618,7 +1618,7 @@ export class BtwController {
 					if (card) showInAsideCard(message, () => this.#cardShown(card) || this.#returns(card));
 				}
 				// A held queue entry is not a refusal, nor receipt acceptance. Settled after the delivery
-				// watch starts, so `settle` sees a steer the user can still withdraw.
+				// watch starts, so a card whose request can still be withdrawn is not marked sent.
 				settle(true);
 			},
 			onPromptAdmitted: () => {

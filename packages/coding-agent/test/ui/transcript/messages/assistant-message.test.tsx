@@ -568,7 +568,7 @@ describe("merged thinking sections", () => {
 		const secret = "never-show-merged-thinking-secret";
 		const obfuscator = new SecretObfuscator([], "K".repeat(43));
 		const named = obfuscator.registerNamedSecret("deploy-token", secret);
-		const unknown = "$$C2FFEE$$";
+		const unknown = "$$C2FFEE7KQ4M2$$";
 		const message = signal(assistant([], 0));
 		const extensionTexts: string[] = [];
 		const renderer: AssistantThinkingRenderer = context => {
@@ -588,7 +588,13 @@ describe("merged thinking sections", () => {
 		const terminal = single(<AssistantMessageBlock model={model} />);
 
 		// Include both an unfinished payload and the first closing delimiter, then finish the unknown token.
-		for (const tail of [named.slice(0, -2), named.slice(0, -1), "$$D15C0", "$$D15C0$", "$$D15C0$$"]) {
+		for (const tail of [
+			named.slice(0, -2),
+			named.slice(0, -1),
+			"$$D15C07KQ4M2Z",
+			"$$D15C07KQ4M2Z$",
+			"$$D15C07KQ4M2Z$$",
+		]) {
 			extensionTexts.length = 0;
 			message.set(
 				assistant(
