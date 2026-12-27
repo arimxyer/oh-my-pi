@@ -570,6 +570,13 @@ describe("InteractiveMode tray", () => {
 		return { built: await mockSession(mock), mock, requested: requested.promise };
 	};
 
+	const recording = {
+		type: "audio",
+		data: "YXVkaW8=",
+		mimeType: "audio/wav",
+		sourcePath: "local://clip.wav",
+	} as const;
+
 	it("stops only the viewed subagent on the working row's Stop, clicked in Tern while the composer reads Skip & send", async () => {
 		const main = await working();
 		session = main.built;
@@ -586,13 +593,18 @@ describe("InteractiveMode tray", () => {
 		const turns = [session.prompt("main work"), agent.prompt("agent work")];
 		await Promise.all([main.requested, child.requested]);
 		sub("TrayNext", { session: agent, status: "running" });
-		await agent.prompt("one more thing", { streamingBehavior: "steer" });
+		await agent.prompt("one more thing", {
+			streamingBehavior: "steer",
+			richText: ["one more thing ", { type: "audio", n: 1, link: "/tmp/clip.wav" }],
+			audios: [recording],
+		});
 
 		// Main asks, then the user opens the running agent and types.
 		const asked = new AbortController();
 		const form = mode.getToolUIContext()?.formDialog?.("<form><input name='db'></form>", { signal: asked.signal });
 		await mode.focusAgentSession("TrayNext");
-		mode.composer.setText("half a thought");
+		const newer = { ...recording, data: "bmV3" };
+		mode.composer.setRichText(["half a thought ", { type: "audio", n: 1 }], [], [], [newer], ["/tmp/newer.wav"]);
 		const stop = ui.node("row", "stop");
 		const drawn = [...ui.tern.docs.values()].flatMap(doc => [...doc.nodes.values()].map(node => node.p.role));
 		expect(drawn).toContain("omp.composer.skip");
@@ -610,7 +622,14 @@ describe("InteractiveMode tray", () => {
 		await agent.waitForIdle();
 		expect([session.isStreaming, agent.isStreaming]).toEqual([true, false]);
 		expect(child.mock.calls).toHaveLength(1);
-		expect(mode.composer.text()).toBe("one more thing\n\nhalf a thought");
+		expect(mode.composer.richText()).toEqual([
+			"one more thing ",
+			{ type: "audio", n: 2, link: "/tmp/clip.wav" },
+			"\n\nhalf a thought ",
+			{ type: "audio", n: 1, link: "/tmp/newer.wav" },
+		]);
+		expect(mode.composer.pendingAudios).toEqual([newer, recording]);
+		expect(mode.composer.pendingAudioLinks).toEqual(["/tmp/newer.wav", "/tmp/clip.wav"]);
 		expect(mode.focusedAgentId).toBe("TrayNext");
 
 		asked.abort();
@@ -767,7 +786,7 @@ describe("InteractiveMode tray", () => {
 		sub("TrayNext", { session: agent, status: "running" });
 		// Stop reads the tray's last build, which has to hold the agent.
 		await traySynced();
-		await agent.prompt("one more thing", { streamingBehavior: "steer" });
+		await agent.prompt("one more thing", { streamingBehavior: "steer", audios: [recording] });
 		const warned = spyOn(mode, "showWarning");
 		const stopped = spyOn(agent, "abort");
 
@@ -779,7 +798,11 @@ describe("InteractiveMode tray", () => {
 		expect(mode.composer.text()).toBe("");
 		expect(warned.mock.calls.map(([message]) => message)).toEqual([expect.stringContaining("TrayNext")]);
 		mode.composer.field.handlers.onKey?.(keyEvent("up"));
-		expect(mode.composer.text()).toBe("one more thing");
+		expect(mode.composer.richText()).toEqual([
+			"one more thing ",
+			expect.objectContaining({ type: "audio", n: 1, link: recording.sourcePath }),
+		]);
+		expect(mode.composer.pendingAudios).toEqual([recording]);
 	});
 
 	it("offers no Stop on a maintenance row that names no key: nothing would stop it", async () => {

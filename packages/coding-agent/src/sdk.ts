@@ -5576,14 +5576,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			costGate: currentCostGate(),
 			usageLedger: sessionManager,
 		}));
-		// Each conversation owns its sent forms and frame cache. Only the main loop journals savings.
-		const createTransformProviderContext = (
-			dateCwdReminder = new DateCwdReminderInjector(),
-			sent = new SentImages({ epoch: sentFormEpoch }),
-			onToolResultSavings?: SnapcompactSavingsSink,
-		) => {
-			// Getter-backed options apply live settings on the next request.
-			const snapcompactInline = new SnapcompactInlineTransformer(
+		// Getter-backed options apply live settings on the next request.
+		const createFrameCache = (onToolResultSavings?: SnapcompactSavingsSink) =>
+			new SnapcompactInlineTransformer(
 				{
 					get renderSystemPrompt() {
 						return cfgSnapcompactSystemPrompt.get(settings);
@@ -5602,6 +5597,15 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				// The shared broker defers rasterization until a provider fetches a frame.
 				blobBroker,
 			);
+		// Side requests replay the main prefix. Reuse their rendered frames without pruning the
+		// main loop's cache or writing to its savings journal. Sent forms still fork per replay.
+		let replayFrames: SnapcompactInlineTransformer | undefined;
+		const replayFrameCache = () => (replayFrames ??= createFrameCache());
+		const createTransformProviderContext = (
+			dateCwdReminder = new DateCwdReminderInjector(),
+			sent = new SentImages({ epoch: sentFormEpoch }),
+			snapcompactInline = createFrameCache(),
+		) => {
 			return async (context: Context, transformModel: Model, signal?: AbortSignal): Promise<Context> => {
 				// First, so the obfuscator also redacts secrets a description read off an image.
 				let transformed = await imageDescriptions.transform(context, transformModel, signal);
@@ -5664,7 +5668,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		const transformProviderContext = createTransformProviderContext(
 			mainReminder,
 			sentImages,
-			createSnapcompactSavingsRecorder(() => sessionManager.getSessionFile() ?? null),
+			createFrameCache(createSnapcompactSavingsRecorder(() => sessionManager.getSessionFile() ?? null)),
 		);
 		const onPayload = async (payload: unknown, model?: Model, signal?: AbortSignal) => {
 			return await extensionRunner.emitBeforeProviderRequest(payload, model, signal);
@@ -5886,7 +5890,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			// `/btw` and asides read the main conversation's cached prompt: its reminders, and its images as sent. What
 			// they add to the images stays theirs.
 			transformSideProviderContext: (context, model, signal) =>
-				createTransformProviderContext(mainReminder, sentImages.fork())(context, model, signal),
+				createTransformProviderContext(mainReminder, sentImages.fork(), replayFrameCache())(context, model, signal),
 			steeringMode: cfgSteeringMode.get(settings),
 			followUpMode: cfgFollowUpMode.get(settings),
 			interruptMode: cfgInterruptMode.get(settings),
@@ -7447,6 +7451,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 							record: () => {},
 						}),
 						sentImages.fork(),
+						replayFrameCache(),
 					),
 					temperature: agent.temperature,
 					topP: agent.topP,

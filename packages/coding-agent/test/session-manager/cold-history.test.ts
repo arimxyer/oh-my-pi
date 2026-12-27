@@ -75,7 +75,7 @@ it(
 	2 * COLLECT_DEADLINE_MS + 5_000,
 );
 
-it("services an append between cold reads without publishing the replacement early", async () => {
+it.each(["rewrite", "branch"] as const)("services an append between cold reads during a %s", async operation => {
 	using dir = TempDir.createSync("omp-cold-rewrite-");
 	const manager = SessionManager.create(dir.path(), dir.path());
 	managers.push(manager);
@@ -107,7 +107,7 @@ it("services an append between cold reads without publishing the replacement ear
 	kept.message.content = "edited kept prompt";
 
 	let skew = 0;
-	let input: Promise<{ snapshot: string; id: string }> | undefined;
+	let input: Promise<{ snapshot: string | undefined; id: string }> | undefined;
 	let inputServiced = false;
 	let servicedBeforeSecondRead: boolean | undefined;
 	const realNow = performance.now.bind(performance);
@@ -119,9 +119,13 @@ it("services an append between cold reads without publishing the replacement ear
 					// Force one slice boundary regardless of disk speed, then run input on the next turn.
 					skew += 1000;
 					input = setImmediate().then(() => {
+						const destination = manager.getSessionFile()!;
 						const id = manager.appendMessage({ role: "user", content: "during rewrite", timestamp: 4 });
 						inputServiced = true;
-						return { snapshot: fs.readFileSync(file, "utf8"), id };
+						return {
+							snapshot: fs.existsSync(destination) ? fs.readFileSync(destination, "utf8") : undefined,
+							id,
+						};
 					});
 				}
 				return readFirst.call(this);
@@ -133,17 +137,25 @@ it("services an append between cold reads without publishing the replacement ear
 				return readSecond.call(this);
 			},
 		});
-		await manager.rewriteEntries();
+		if (operation === "branch") await manager.createUserBranchedSession(keptId);
+		else await manager.rewriteEntries();
 	} finally {
 		clock.mockRestore();
 	}
 	if (!input) throw new Error("The rewrite did not read the cold field");
 	const { snapshot, id } = await input;
 	expect(servicedBeforeSecondRead).toBe(true);
-	expect(snapshot.startsWith(original)).toBe(true);
-	expect(snapshot).toContain("during rewrite");
+	const published = manager.getSessionFile()!;
+	if (operation === "branch") {
+		expect(published).not.toBe(file);
+		expect(snapshot).toBeUndefined();
+		expect(await Bun.file(file).text()).toBe(original);
+	} else {
+		expect(snapshot?.startsWith(original)).toBe(true);
+		expect(snapshot).toContain("during rewrite");
+	}
 
-	const reopened = await SessionManager.open(file, dir.path());
+	const reopened = await SessionManager.open(published, dir.path());
 	managers.push(reopened);
 	expect(reopened.getEntries().map(entry => entry.id)).toEqual(manager.getEntries().map(entry => entry.id));
 	expect(messageJson(reopened, olderId)).toContain(older);

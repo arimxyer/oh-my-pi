@@ -1316,9 +1316,20 @@ export class InputController {
 			this.#restoreEntriesToEditor(unsent);
 		} else if (unsent.length > 0) {
 			// Not every one was typed in this composer: a collab guest's was not.
-			for (const { text, richText } of unsent) this.ctx.composer.addToHistory(text, richText);
+			for (const entry of unsent) this.#rememberAgentDraft(entry);
 			this.#warnUnsent(id);
 		}
+	}
+
+	/** A withdrawn prompt or Ctrl+Enter follow-up has no Composer.submit snapshot for Up to recall. */
+	#rememberAgentDraft({ text, richText, images, imageLinks, audios, audioLinks }: RestoredQueuedMessage): void {
+		if (shouldSkipHistory(text)) return;
+		this.ctx.composer.addToHistory(text, richText, {
+			images: images ?? [],
+			links: imageLinks ?? [],
+			audios: audios ?? [],
+			audioLinks: audioLinks ?? [],
+		});
 	}
 
 	/** For a message to agent `id` that comes back while another view is open: that view's editor would send it elsewhere. */
@@ -2636,6 +2647,15 @@ export class InputController {
 		if (!matchesBuiltin && this.ctx.session.hasPendingDeferredExtensions) {
 			await this.ctx.session.loadDeferredExtensions();
 		}
+		// The composer may hold a newer draft by now: only record this one. A follow-up carries no
+		// submit snapshot, so its attachments are remembered with it.
+		const remember = () => {
+			if (streamingBehavior === "followUp" && (images || audios)) {
+				this.#rememberAgentDraft({ text, richText, images, imageLinks, audios, audioLinks });
+			} else if (!shouldSkipHistory(text)) {
+				this.ctx.composer.addToHistory(text, richText);
+			}
+		};
 		const fileInvocation = text ? parseFileSlashInvocation(text) : undefined;
 		const isKnownSlashDraft =
 			fileInvocation !== undefined &&
@@ -2644,7 +2664,7 @@ export class InputController {
 				this.#isKnownNonBuiltinSlashCommandToken(fileInvocation.name));
 		if (text && (isKnownSlashDraft || isCommandDraft(text, richText))) {
 			if (this.ctx.viewSession !== target) {
-				this.ctx.composer.addToHistory(text, richText);
+				remember();
 				this.#warnUnsent(id);
 				return;
 			}
@@ -2659,8 +2679,7 @@ export class InputController {
 		}
 		const resume =
 			streamingBehavior === "steer" && !images && !audios && isContinueShortcut(this.ctx.settings, text, false);
-		// The composer may hold a newer draft by now: only record this one.
-		if (!shouldSkipHistory(text)) this.ctx.composer.addToHistory(text, richText);
+		remember();
 		if (hold) {
 			const taken = await this.#offerAside(target, target.sessionManager, hold, {
 				question: richTextToLlmText(richText ?? text, { obfuscator: localObfuscator(target) }),
@@ -3614,8 +3633,8 @@ export class InputController {
 
 	/**
 	 * Merge queued entries (oldest→newest) ahead of the current draft, folding
-	 * their images back into the pending-image buffer and refreshing the pending
-	 * bar. Shared by the Alt+Up dequeue (one entry) and the Esc restore-all path.
+	 * their attachments back into the pending media slots and refreshing the pending
+	 * bar. Shared by dequeue, Esc restore-all, and Stop on a focused agent.
 	 * `queued` restores the entries as one `=>` queue message: ahead of an empty
 	 * draft, or as the first item of a draft already in that form; any other draft
 	 * keeps the plain merge. Returns the number of entries restored.

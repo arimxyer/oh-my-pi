@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, ImageContent } from "@oh-my-pi/pi-ai";
-import type { RichTextPart } from "@oh-my-pi/pi-wire";
-import { expandUnwrappedPastes, legacyTextToRichText, richTextToPlainCopy } from "../atoms";
+import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { expandUnwrappedPastes, legacyTextToRichText, readMessageAudios, richTextToPlainCopy } from "../atoms";
 import { MAGIC_KEYWORDS } from "../modes/magic-keywords";
 import type { RestoredQueuedMessage } from "./agent-session-types";
 import { type CustomMessage, readQueueChipText, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "./messages";
@@ -196,5 +196,33 @@ export function queueChipText(message: AgentMessage): string {
 export function toRestoredQueuedMessage(message: AgentMessage): RestoredQueuedMessage {
 	const richText = queueChipRichText(message);
 	const text = readMessageRichText(message) ? richTextToPlainCopy(richText) : queueChipText(message);
-	return { text, richText, images: queuedImageContent(message) };
+	const restored: RestoredQueuedMessage = { text, richText, images: queuedImageContent(message) };
+	if (message.role !== "user" && message.role !== "custom") return restored;
+	const audios = readMessageAudios(message.content);
+	if (!audios.length) return restored;
+
+	// A chip can name the original file while its recording points to the session's kept copy.
+	const links: (string | undefined)[] = [];
+	function collectLinks(parts: readonly RichTextPart[]): void {
+		for (const part of parts) {
+			if (typeof part === "string") continue;
+			if (part.type === "paste" && typeof part.content !== "string") collectLinks(flattenRichText(part.content));
+			if (part.type === "audio") links[part.n - 1] = part.link ?? audios[part.n - 1]?.sourcePath;
+		}
+	}
+	collectLinks(richText);
+	// Non-composer prompts can carry recordings without inline chips. Unreferenced slots are
+	// discarded on submission, so give each such recording a chip when it returns to the editor.
+	let withChips: RichTextPart[] | undefined;
+	for (const [index, audio] of audios.entries()) {
+		if (index in links) continue;
+		links[index] = audio.sourcePath;
+		withChips ??= [...richText];
+		if (withChips.length) withChips.push(" ");
+		withChips.push({ type: "audio", n: index + 1, link: audio.sourcePath, duration: audio.durationSeconds });
+	}
+	restored.richText = withChips ?? richText;
+	restored.audios = audios;
+	restored.audioLinks = links;
+	return restored;
 }

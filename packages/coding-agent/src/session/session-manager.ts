@@ -1475,6 +1475,8 @@ export class SessionManager {
 	#sessionFileRelocating: { source: string; dest: string; copying?: boolean } | null = null;
 	/** Atomic entry batch currently staged for a full-file commit. */
 	#atomicEntryBatch: AtomicEntryBatch | undefined;
+	/** A staged user fork has no appendable journal until its first atomic publish. */
+	#publishingFork = false;
 
 	#artifactManager: ArtifactManager | null = null;
 	#artifactManagerLocalRoot: string | null = null;
@@ -2556,7 +2558,7 @@ export class SessionManager {
 
 	#appendToSessionFile(entry: SessionEntry): void {
 		if (this.#released || !this.#persist || !this.#sessionFile) return;
-		if (this.#atomicEntryBatch && !this.#atomicEntryBatch.appendOnly) {
+		if (this.#publishingFork || (this.#atomicEntryBatch && !this.#atomicEntryBatch.appendOnly)) {
 			this.#fileIsCurrent = false;
 			this.#rewriteRequired = true;
 			this.#atomicRewriteDirty = true;
@@ -3904,7 +3906,13 @@ export class SessionManager {
 				for (const entry of inherited) stagedIds.add(entry.id);
 				this.#index.rebuild(this.#entries);
 				this.#index.setLeaf(leaf);
-				await this.#rewriteAtomically();
+				this.#fileIsCurrent = false;
+				this.#publishingFork = true;
+				try {
+					await this.#rewriteAtomically();
+				} finally {
+					this.#publishingFork = false;
+				}
 			} catch (error) {
 				// Ordinary completed messages can arrive during an async whole-session fork.
 				const arrived = stagedIds.size ? this.#entries.filter(entry => !stagedIds.has(entry.id)) : [];
@@ -4140,6 +4148,7 @@ export class SessionManager {
 		this.#moveWriter.assertWritable();
 		if (!this.#persist || !this.#sessionFile) return;
 		if (this.#atomicEntryBatch) throw new Error("Cannot synchronously flush during an atomic session batch.");
+		if (this.#publishingFork) throw new Error("Cannot synchronously flush during an atomic session fork.");
 		if (this.#diskFailure) throw this.#diskFailure;
 		if (this.#fileIsCurrent && !this.#rewriteRequired) {
 			this.#writer?.flushSync?.();

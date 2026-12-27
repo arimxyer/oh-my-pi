@@ -1,11 +1,8 @@
-/**
- * Regression: when a submission with images is delivered to a focused subagent
- * (`#submitToFocusedSession`) and `viewSession.prompt` rejects, the controller
- * must restore both `text` AND `pendingImages` / `pendingImageLinks`; only the
- * text used to come back, so the pasted image vanished on retry.
- */
+/** Failed focused submissions keep their attachments in the original editor or in recall history after a view switch. */
 import { describe, expect, it, vi } from "bun:test";
 import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
+import { PromptDroppedError } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import { keyEvent } from "./helpers/input-harness";
 import { createInputContext, pngImage, submitDraft } from "./helpers/tcodingagen16";
 
 describe("InputController focused submit restore-on-error", () => {
@@ -93,6 +90,45 @@ describe("InputController focused submit restore-on-error", () => {
 			]);
 		},
 	);
+
+	it("recalls dropped follow-up media after a view switch without replacing main's draft", async () => {
+		const entered = Promise.withResolvers<void>();
+		const dropped = Promise.withResolvers<boolean>();
+		const prompt = vi.fn(() => {
+			entered.resolve();
+			return dropped.promise;
+		});
+		const t = createInputContext({ ctx: { focusedAgentId: "Worker", viewSession: { prompt } } });
+		const controller = new InputController(t.ctx);
+		const image = pngImage();
+		const audio = { type: "audio", data: "c291bmQ=", mimeType: "audio/wav" } as const;
+		t.editor.setRichText(
+			["review ", { type: "image", n: 1 }, { type: "audio", n: 1 }],
+			[image],
+			["/tmp/task.png"],
+			[audio],
+			["/tmp/task.wav"],
+		);
+		const original = t.editor.richText();
+		const sending = controller.handleFollowUp();
+		await entered.promise;
+		Object.assign(t.ctx, { focusedAgentId: undefined, viewSession: t.session });
+		t.editor.setText("main draft");
+		dropped.reject(new PromptDroppedError());
+		await sending;
+		expect(t.editor.text()).toBe("main draft");
+		expect(t.fn.showWarning).toHaveBeenCalledWith(expect.stringContaining("Worker"));
+		expect(t.fn.showError).not.toHaveBeenCalled();
+		expect(t.session.prompt).not.toHaveBeenCalled();
+
+		t.editor.clearDraft({ recall: false });
+		t.editor.field.handlers.onKey?.(keyEvent("up"));
+		expect(t.editor.richText()).toEqual(original);
+		expect(t.editor.pendingImages).toEqual([image]);
+		expect(t.editor.pendingImageLinks).toEqual(["/tmp/task.png"]);
+		expect(t.editor.pendingAudios).toEqual([audio]);
+		expect(t.editor.pendingAudioLinks).toEqual(["/tmp/task.wav"]);
+	});
 
 	it.each(["enter", "followUp"] as const)("keeps unsupported side-route audio without dispatch on %s", async via => {
 		const audio = { type: "audio", data: "c291bmQ=", mimeType: "audio/wav" } as const;

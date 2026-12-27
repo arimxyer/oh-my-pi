@@ -1920,10 +1920,10 @@ export class Composer {
 	 * Remember a prompt for Up/Down recall (and in the history store). The text of the last
 	 * submission the app received recalls as that draft, chips and attachments included.
 	 */
-	addToHistory(text: string, richText?: RichText): void {
+	addToHistory(text: string, richText?: RichText, media?: Omit<DraftState, "document">): void {
 		const trimmed = text.trim();
 		const submitted = this.#submitted;
-		if (submitted && submitted.sent.trim() === trimmed) {
+		if (!media && submitted && submitted.sent.trim() === trimmed) {
 			this.#submitted = undefined;
 			const safe = richTextToPlainCopy(submitted.entry.state!.document.toRichText()).trim();
 			if (safe) this.#persistHistory?.(safe);
@@ -1933,12 +1933,11 @@ export class Composer {
 		if (richText !== undefined) {
 			const safe = richTextToPlainCopy(richText).trim();
 			if (safe) this.#persistHistory?.(safe);
-			const document = AtomDocument.fromRichText(richText, this.#symbols);
-			if (document.text.trim())
-				this.#remember({
-					text: document.text,
-					state: { document, images: [], links: [], audios: [], audioLinks: [] },
-				});
+			const document = AtomDocument.fromRichText(richText, this.#symbols, media?.images, media?.audios);
+			if (document.text.trim()) {
+				const slots = media ?? { images: [], links: [], audios: [], audioLinks: [] };
+				this.#remember({ text: document.text, state: { document, ...slots } });
+			}
 			return;
 		}
 		if (!trimmed) return;
