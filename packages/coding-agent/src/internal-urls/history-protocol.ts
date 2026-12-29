@@ -21,8 +21,8 @@
  *   bare history://current reads the same unless an agent is named `current`. With
  *   `?detail=`, `?budget=` or `?turns=` either reads as a `history://<id>` transcript.
  * - history://current/archive - Text of the tool calls and results the caller's
- *   SnapCompact archive covers: after the latest reset, before the archiving
- *   compaction's first kept entry. Not gated on experimental context management.
+ *   SnapCompact archive covers, excluding history that an earlier compaction
+ *   already summarized without an archive. Not gated on experimental context management.
  */
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, Model, ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";

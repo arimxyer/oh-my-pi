@@ -592,13 +592,40 @@ export function clampProviderContextImageBytes(
 	}
 }
 
-/** Image blocks of `context`; with `archiveOnly`, those of summary (rewritten-history) messages, as {@link capArchiveFrameBytes}. */
-export function countImageBlocks(context: Context, archiveOnly = false): number {
+/** On a snapcompact archive frame: tells it from other images after later transforms rewrite the request. */
+const kArchiveFrame = Symbol("providerImageBudget.archiveFrame");
+
+interface ArchiveFrame extends ImageContent {
+	[kArchiveFrame]?: true;
+}
+
+/**
+ * Marks the archive frames of `context`, the images of summary (rewritten-history) user messages, for
+ * {@link countArchiveFrames}, and returns whether there are any. Copies made by spreading keep the mark.
+ */
+export function markArchiveFrames(context: Context): boolean {
+	let marked = false;
+	for (const message of context.messages) {
+		if (message.role !== "user" || message.historyRewriteAt === undefined || !Array.isArray(message.content)) {
+			continue;
+		}
+		for (const part of message.content) {
+			if (part.type !== "image") continue;
+			(part as ArchiveFrame)[kArchiveFrame] = true;
+			marked = true;
+		}
+	}
+	return marked;
+}
+
+/** Frames {@link markArchiveFrames} marked that `context` still carries as images. */
+export function countArchiveFrames(context: Context): number {
 	let count = 0;
 	for (const message of context.messages) {
 		if (!Array.isArray(message.content)) continue;
-		if (archiveOnly && (message.role !== "user" || message.historyRewriteAt === undefined)) continue;
-		for (const part of message.content) if (part.type === "image") count++;
+		for (const part of message.content) {
+			if (part.type === "image" && (part as ArchiveFrame)[kArchiveFrame]) count++;
+		}
 	}
 	return count;
 }

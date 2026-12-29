@@ -465,7 +465,7 @@ function ShellInput(props: {
 			role="omp.tool.bash.command"
 			presentation={props.presentation}
 			lang="bash"
-			replayEpoch={props.context.shellReplayEpoch}
+			replayEpoch={() => props.context.shellReplayEpoch}
 			liveOrigin={props.liveOrigin}
 			stream={props.stream}
 			cwd={props.cwd}

@@ -16,6 +16,7 @@ import * as settingsStream from "@oh-my-pi/pi-coding-agent/session/settings-stre
 import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
 import { GrepTool } from "@oh-my-pi/pi-coding-agent/tools/grep";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
+import * as natives from "@oh-my-pi/pi-natives";
 import { getAgentDir, setAgentDir } from "@oh-my-pi/pi-utils";
 import { seededRandom } from "@oh-my-pi/pi-utils/seeded-random";
 import * as snapcompact from "@oh-my-pi/snapcompact";
@@ -500,16 +501,21 @@ describe("snapcompact archive read by another model", () => {
 		expectText(forClaude, [], NO_REASONING);
 	});
 
+	const uncoveredGlyph = "\u0378";
 	it.each([
-		["no installed font covers it", (capacity: number) => "abcd0123\u0378".repeat(4 * capacity)],
+		["no installed font covers it", (capacity: number) => `abcd0123${uncoveredGlyph}`.repeat(4 * capacity)],
 		[
 			"its frames would hold the glyphs no font covers",
 			(capacity: number) =>
-				`${"abcd0123".repeat((35 * capacity) / 8)}${"\u0378".repeat(capacity / 2)}${"abcd0123".repeat(capacity / 8)}`,
+				`${"abcd0123".repeat((35 * capacity) / 8)}${uncoveredGlyph.repeat(capacity / 2)}${"abcd0123".repeat(capacity / 8)}`,
 		],
 	])(
 		"sends a model that reads another frame shape the archive as text within its window share when %s",
 		async (_, source) => {
+			const resolveFont = natives.resolveSnapcompactFont;
+			vi.spyOn(natives, "resolveSnapcompactFont").mockImplementation(chars =>
+				chars.includes(uncoveredGlyph) ? Promise.resolve(null) : resolveFont(chars),
+			);
 			const reader = await setup(gpt);
 			// Two frames of this shape fit the archive share (0.6 of the compaction threshold, less the text edges) of
 			// either window, so both readers share one render, and the smaller reads after the larger warmed it.

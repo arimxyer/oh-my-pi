@@ -535,19 +535,51 @@ describe("AgentSession model persistence", () => {
 		return summary.blocks?.filter(block => block.type === "image").length ?? 0;
 	}
 
-	/** Resumes a session whose archive was compacted on the official Anthropic API. */
-	function resumeArchivedSession() {
+	/** Resumes a session whose archive was compacted on the official Anthropic API, keeping a user turn with `images`. */
+	function resumeArchivedSession(images: ImageContent[] = []) {
 		const sessionManager = SessionManager.create(tempDir.path(), path.join(tempDir.path(), "archived"));
 		sessionManager.appendModelChange(S45);
+		const content = [{ type: "text" as const, text: "continue" }, ...images];
 		appendFrameArchive(
 			sessionManager,
-			sessionManager.appendMessage({ role: "user", content: "continue", timestamp: Date.now() }),
+			sessionManager.appendMessage({ role: "user", content, timestamp: Date.now() }),
 		);
 		return sdkSession(sessionManager, settingsWith({ default: S45 }));
 	}
 
 	it("restores a snapcompact archive at the resumed model's frame payload budget", async () => {
 		expect(archiveImages((await resumeArchivedSession()).messages)).toBe(3);
+	});
+
+	/** Continues `active` against a stubbed provider and returns the request it sent. */
+	async function continuedRequest(active: AgentSession): Promise<Context> {
+		let request: Context | undefined;
+		active.agent.streamFn = (_model, context) => {
+			request = context;
+			const stream = new AssistantMessageEventStream();
+			const message = createAssistantMessage("done");
+			stream.push({ type: "done", reason: "stop", message });
+			stream.end(message);
+			return stream;
+		};
+		await active.agent.continue();
+		await active.waitForIdle();
+		if (!request) throw new Error("Expected a provider request");
+		return request;
+	}
+
+	it("records every archive frame a request carried when it omits an unreadable image", async () => {
+		const data = Buffer.from("not a png").toString("base64");
+		const active = await resumeArchivedSession([{ type: "image", data, mimeType: "image/png" }]);
+
+		const request = await continuedRequest(active);
+
+		const sent = request.messages.flatMap(message =>
+			Array.isArray(message.content) ? message.content.filter(block => block.type === "image") : [],
+		);
+		expect(sent).toHaveLength(3);
+		const reply = active.messages.at(-1);
+		expect(reply?.role === "assistant" && reply.contextSnapshot?.archiveFrames).toBe(3);
 	});
 
 	/** Switches a session archived on the official Anthropic API to `target`, then returns the archive frames of its next request. */
@@ -559,20 +591,11 @@ describe("AgentSession model persistence", () => {
 		const summary = active.messages.find(message => message.role === "compactionSummary");
 
 		await switchModel(active, target);
-		let request: Context | undefined;
-		active.agent.streamFn = (_model, context) => {
-			request = context;
-			const stream = new AssistantMessageEventStream();
-			const message = createAssistantMessage("done");
-			stream.push({ type: "done", reason: "stop", message });
-			stream.end(message);
-			return stream;
-		};
-		await active.agent.continue();
+		const request = await continuedRequest(active);
 
 		// The agent keeps the archive it was built with; only the request is capped.
 		expect(active.messages.find(message => message.role === "compactionSummary")).toBe(summary);
-		const requestSummary = request?.messages.find(
+		const requestSummary = request.messages.find(
 			message => message.role === "user" && message.historyRewriteAt !== undefined,
 		);
 		if (requestSummary?.role !== "user" || !Array.isArray(requestSummary.content)) {

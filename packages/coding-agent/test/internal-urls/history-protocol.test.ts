@@ -22,6 +22,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-sessi
 import { buildSessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
 import { type SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { snapcompactRecoveryHint } from "@oh-my-pi/pi-coding-agent/session/snapcompact-recovery";
 import { MemorySessionStorage } from "@oh-my-pi/pi-coding-agent/session/session-storage";
 import { installPeerBridge, PeerAgentSession } from "@oh-my-pi/pi-coding-agent/thread/peer-agent-session";
 import type { MainThreadLink, WorkerThreadLink } from "@oh-my-pi/pi-coding-agent/thread/protocol";
@@ -1425,6 +1426,27 @@ describe("history://current/archive", () => {
 		const later = exchange(sm, "c-later", "LATER");
 		sm.appendCompaction("summary", undefined, later, 10, { method: "handoff" });
 		await expect(resolveArchive(session)).rejects.toThrow("no SnapCompact archive");
+	});
+
+	it("starts the archive at the kept tail of a compaction that did not archive, carrying later archives", async () => {
+		const sm = SessionManager.inMemory(os.tmpdir());
+		exchange(sm, "c-summarized", "SUMMARIZED_SECRET");
+		const handoffKept = sm.appendMessage(user("handoff kept"));
+		exchange(sm, "c-handoff-tail", "HANDOFF_TAIL_NEEDLE");
+		sm.appendCompaction("handoff document", undefined, handoffKept, 10, { method: "handoff" });
+		const firstKept = sm.appendMessage(user("first kept"));
+		snapcompact(sm, firstKept);
+		exchange(sm, "c-later", "LATER_NEEDLE");
+		// The second SnapCompact carries the first one's archive forward.
+		snapcompact(sm, sm.appendMessage(user("later kept")));
+		const session = archiveSession(sm, { isToolActive: () => true });
+
+		const text = (await resolveArchive(session)).content;
+		expect(text).toContain("HANDOFF_TAIL_NEEDLE");
+		expect(text).toContain("LATER_NEEDLE");
+		expect(text).not.toContain("SUMMARIZED_SECRET");
+		expect(snapcompactRecoveryHint(session, ["c-summarized"])).toBe("");
+		expect(snapcompactRecoveryHint(session, ["c-handoff-tail"])).toContain(ARCHIVE);
 	});
 
 	it("has no archive once a reset follows the SnapCompact boundary", async () => {

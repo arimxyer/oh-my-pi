@@ -281,10 +281,11 @@ import {
 } from "./session/messages";
 import {
 	capArchiveFrameBytes,
-	countImageBlocks,
 	clampProviderContextImageBytes,
 	clampProviderContextImages,
+	countArchiveFrames,
 	dropUnreadableContextImages,
+	markArchiveFrames,
 } from "./session/provider-image-budget";
 import { clampProviderContextAudio } from "./session/provider-audio-budget";
 import { loadProviderMedia } from "./session/provider-media";
@@ -5613,11 +5614,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				transformed = clampProviderContextAudio(transformed, transformModel, cfgImagesEvictionStep.get(settings));
 				transformed = obfuscateProviderContext(secrets.obfuscator, transformed);
 				// The archive was sized for the model active at the last context build; a model switch may have lowered the budget.
-				const archived = countImageBlocks(transformed, true) > 0;
+				const archived = markArchiveFrames(transformed);
 				transformed = capArchiveFrameBytes(transformed, transformModel);
-				const archiveFrames = archived ? countImageBlocks(transformed, true) : 0;
 				transformed = await snapcompactInline.transform(transformed, transformModel, sent);
-				const images = archived ? countImageBlocks(transformed) : 0;
 				const evictedImages = sent.evictedFor(transformModel);
 				transformed = clampProviderContextImages(
 					transformed,
@@ -5650,10 +5649,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 					cfgImagesEvictionStep.get(settings),
 					evictedImages,
 				);
-				// At least this many: every image the limits above left out is taken to be a frame.
-				sent.archiveFrames = archived
-					? Math.max(0, archiveFrames - Math.max(0, images - countImageBlocks(transformed)))
-					: undefined;
+				// Only the frames themselves: the limits and the decode guard above drop other images too.
+				sent.archiveFrames = archived ? countArchiveFrames(transformed) : undefined;
 				// Keep per-request volatility out of the system prompt: the date/cwd
 				// reminder rides on the first user turn so open-weight providers keep
 				// their tool-schema prefix cache (#7404).

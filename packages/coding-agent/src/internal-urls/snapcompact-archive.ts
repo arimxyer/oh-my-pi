@@ -3,6 +3,8 @@
  * branch. `history://current/archive` reads the span; hints check it exists.
  * Finding the bounds reads no message bodies.
  */
+import { getPreservedOpenAiRemoteCompactionData } from "@oh-my-pi/pi-agent-core/compaction";
+import { getCompactionV2PreserveData } from "@oh-my-pi/pi-agent-core/compaction/compaction-v2-streaming";
 import type { ToolCall, ToolResultMessage } from "@oh-my-pi/pi-ai";
 import * as snapcompact from "@oh-my-pi/snapcompact";
 import { isReplacedAttempt } from "../session/messages";
@@ -14,12 +16,37 @@ import { ownedSessionJournal } from "../tools/context-notes";
 export interface SnapcompactArchiveSpan {
 	/** The caller's live branch as its model reads it, pruning applied; owned by its session manager: never mutate it. */
 	branch: readonly SessionEntry[];
-	/** First archived index: just after the latest reset boundary, else 0. */
+	/** First archived index, see {@link archiveStart}. */
 	start: number;
 	/** End of the archive (exclusive): the compaction's first kept entry. */
 	end: number;
 	/** The compaction whose archive the model context attaches. */
 	compaction: CompactionEntry;
+}
+
+/**
+ * The first index SnapCompact received for the archive of the compaction at
+ * `index`, at or after `floor`. Its preparation carries an earlier archive
+ * forward. A compaction without one (handoff, summary, …) left only its summary,
+ * so the archive starts at the tail that compaction kept.
+ */
+function archiveStart(branch: readonly SessionEntry[], index: number, floor: number): number {
+	for (let i = index - 1; i >= floor; i--) {
+		const entry = branch[i];
+		if (entry.type !== "compaction") continue;
+		// SnapCompact re-expands past a provider-native OpenAI replay payload.
+		const { preserveData, firstKeptEntryId, providerReplayThroughEntryId } = entry;
+		if (getCompactionV2PreserveData(preserveData) || getPreservedOpenAiRemoteCompactionData(preserveData)) continue;
+		if (snapcompact.getPreservedArchive(preserveData)) continue;
+		let kept = branch.findLastIndex((other, at) => at < i && other.id === firstKeptEntryId);
+		if (kept < 0 && firstKeptEntryId === "" && providerReplayThroughEntryId) {
+			// An empty snapshot tail: turns appended while compacting follow the snapshot.
+			const snapshot = branch.findLastIndex((other, at) => at < i && other.id === providerReplayThroughEntryId);
+			if (snapshot >= 0) kept = snapshot + 1;
+		}
+		return Math.max(kept < 0 ? i + 1 : kept, floor);
+	}
+	return floor;
 }
 
 /**
@@ -35,9 +62,10 @@ export function snapcompactArchiveSpan(session: ToolSession): SnapcompactArchive
 	const branch = manager.getModelBranchView?.() ?? manager.getBranch();
 	const compaction = getReadableCompactionEntry(branch, session.getActiveModel?.());
 	if (!compaction || !snapcompact.getPreservedArchive(compaction.preserveData)) return undefined;
-	const start = branch.findLastIndex(entry => entry.type === "reset_boundary") + 1;
+	const floor = branch.findLastIndex(entry => entry.type === "reset_boundary") + 1;
 	const index = branch.lastIndexOf(compaction);
-	if (index <= start) return undefined;
+	if (index <= floor) return undefined;
+	const start = archiveStart(branch, index, floor);
 	// A kept entry outside this stretch belongs to another window or branch.
 	for (let end = index - 1; end >= start; end--) {
 		if (branch[end].id === compaction.firstKeptEntryId) return { branch, start, end, compaction };

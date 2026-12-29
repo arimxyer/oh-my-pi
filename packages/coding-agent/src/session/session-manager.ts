@@ -4986,7 +4986,11 @@ export class SessionManager {
 		return entry.id;
 	}
 
-	/** Record usage on its initiating branch without moving a successor branch or session. */
+	/**
+	 * Record usage on its initiating branch without moving a successor branch or session.
+	 * A conversation read can follow intervening usage entries on the same branch,
+	 * so overlapping side requests can all refresh the prompt-cache status.
+	 */
 	appendModelUsage(
 		usage: ModelUsageRecord,
 		owner: { sessionId: string; parentId: string | null },
@@ -4995,18 +4999,28 @@ export class SessionManager {
 			return undefined;
 		}
 		const activeLeafId = this.#index.leafId();
+		let parentId = owner.parentId;
+		if (usage.conversationReadAt !== undefined && activeLeafId !== parentId) {
+			let cursor = activeLeafId;
+			while (cursor !== null && cursor !== parentId) {
+				const entry = this.#index.get(cursor);
+				if (entry?.type !== "model_usage") break;
+				cursor = entry.parentId;
+			}
+			if (cursor === parentId) parentId = activeLeafId;
+		}
 		const entry: ModelUsageEntry = {
 			type: "model_usage",
 			id: generateId(this.#index),
-			parentId: owner.parentId,
+			parentId,
 			timestamp: nowIso(),
 			runtime: currentRuntimeIdentity(),
 			...usage,
-			...(activeLeafId !== owner.parentId ? { activeLeafId } : {}),
+			...(activeLeafId !== parentId ? { activeLeafId } : {}),
 		};
 		this.#recordEntry(entry);
 		// Through #setLeaf so an in-flight atomic batch restores this leaf, not the usage entry, on rollback.
-		if (activeLeafId !== owner.parentId) this.#setLeaf(activeLeafId);
+		if (activeLeafId !== parentId) this.#setLeaf(activeLeafId);
 		return entry.id;
 	}
 
