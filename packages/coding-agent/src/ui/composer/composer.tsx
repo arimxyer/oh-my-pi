@@ -717,6 +717,7 @@ export class Composer {
 		audios?: readonly (AudioContent | undefined)[],
 		audioLinks?: readonly (string | undefined)[],
 	): void {
+		this.#draftGeneration++;
 		this.#promptReceipt = undefined;
 		this.#recalledState = false;
 		this.#vimBrowse = null;
@@ -754,6 +755,16 @@ export class Composer {
 	/** Changes whenever the draft changes, including resets and attachment completion. */
 	draftRevision(): number {
 		return this.#revision;
+	}
+
+	#draftGeneration = 0;
+
+	/**
+	 * Changes when the draft as a whole is replaced (set, cleared, submitted, or a history entry
+	 * recalled), not on edits: work that lands late checks it so its result never enters another draft.
+	 */
+	draftGeneration(): number {
+		return this.#draftGeneration;
 	}
 
 	#promptReceipt?: PromptReceipt;
@@ -1340,13 +1351,27 @@ export class Composer {
 
 	/**
 	 * Hold `run` (a submission) until the draft's attachments still loading are in or gone. False
-	 * when none loads: the caller goes ahead now. A new draft drops what is held.
+	 * when none loads: the caller goes ahead now. A new draft drops what is held, as does a
+	 * {@link holdScope} that no longer matches.
 	 */
 	afterAttachments(run: () => void): boolean {
 		if (!this.#hasPendingLoad()) return false;
-		this.#afterLoads.push(run);
+		const current = this.holdScope?.();
+		this.#afterLoads.push(
+			current
+				? () => {
+						if (current()) run();
+					}
+				: run,
+		);
 		return true;
 	}
+
+	/**
+	 * Called as work is held for attachments; the work runs only if the returned check still holds
+	 * then. The app binds a held submission to the draft and recipient it was sent for.
+	 */
+	holdScope: (() => () => boolean) | undefined;
 
 	/** Whether work waits for the draft's attachments ({@link afterAttachments}): input typed meanwhile comes after it. */
 	waitingForAttachments(): boolean {
@@ -2089,6 +2114,7 @@ export class Composer {
 		this.#vimEdits.clear();
 		this.#closeCompletion();
 		this.#revision++;
+		this.#draftGeneration++;
 		this.#recalledState = false;
 		this.pendingImages.length = 0;
 		this.pendingImageLinks.length = 0;
@@ -2108,6 +2134,7 @@ export class Composer {
 	/** Load history entry `index` (−1: the draft browsing started from). Up opens a tall entry at its top. */
 	#recall(index: number, from: "up" | "down"): void {
 		this.#promptReceipt = undefined;
+		this.#draftGeneration++;
 		if (this.#historyIndex === -1) {
 			this.#historyDraft = {
 				cursor: this.#cursor(),

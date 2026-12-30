@@ -11,6 +11,7 @@
 import * as fs from "node:fs/promises";
 import type { ToolTier } from "@oh-my-pi/pi-agent-core";
 import { SHELL_PROCESS_SELECTOR } from "@oh-my-pi/pi-utils";
+import type { ProcSpec } from "../daemon/daemon-types";
 import { getActiveSkills } from "../extensibility/skills";
 import { LocalProtocolHandler, resolveLocalRoot } from "../internal-urls/local-protocol";
 import { InternalUrlRouter } from "../internal-urls/router";
@@ -20,10 +21,13 @@ import { TIER_RANK } from "../tools/approval";
 import { quotePosixArgument } from "../utils/shell-quote";
 import { type ShellProcessSpec, shellProcessArgs } from "./shell-process-protocol";
 
-/** The program and arguments that run `spec` as a shell process of this build. */
-export function shellProcessCommand(spec: ShellProcessSpec): { application: string; args: string[] } {
+/**
+ * The program and arguments that run `spec` as a shell process of this build.
+ * `shellProcess` marks a daemon {@link ProcSpec} built from them as one.
+ */
+export function shellProcessCommand(spec: ShellProcessSpec): Pick<ProcSpec, "application" | "args" | "shellProcess"> {
 	const [application, ...entry] = resolveCliEntryCmd();
-	return { application, args: [...entry, SHELL_PROCESS_SELECTOR, ...shellProcessArgs(spec)] };
+	return { application, args: [...entry, SHELL_PROCESS_SELECTOR, ...shellProcessArgs(spec)], shellProcess: true };
 }
 
 /** One `urlmap` command mounting `host` at `url`. */

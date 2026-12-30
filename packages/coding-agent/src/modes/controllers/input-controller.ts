@@ -44,6 +44,7 @@ import { PromptDroppedError } from "../../session/agent-session";
 import {
 	type AgentViewSession,
 	type AgentViewSessionManager,
+	isLocalAgentSession,
 	localObfuscator,
 } from "../../session/agent-session-handle";
 import type { DequeuedMessage, PromptFollowUp, RestoredQueuedMessage } from "../../session/agent-session-types";
@@ -534,11 +535,12 @@ export class InputController {
 		if (spans.length > 0) {
 			void this.#duringProtectedPaste(async () => {
 				const sessionId = this.ctx.session.sessionId;
+				const current = this.#draftScope();
 				const rich = await this.#namePastedSecrets(text, spans);
 				if (this.ctx.session.sessionId !== sessionId) return;
 				if (collapsesPaste(text)) {
 					const lineCount = text.split("\n").length;
-					if (this.#largePasteOpensMenu(lineCount)) await this.presentLargePasteMenu(rich, lineCount);
+					if (this.#largePasteOpensMenu(lineCount)) await this.presentLargePasteMenu(rich, lineCount, current);
 					else this.ctx.composer.insertTextAttachment(rich);
 				} else {
 					this.ctx.composer.insertRichText(rich);
@@ -1292,7 +1294,7 @@ export class InputController {
 	handleStop(): void {
 		const id = this.ctx.focusedAgentId;
 		if (id) void this.stopAgent(id, this.ctx.viewSession);
-		else this.handleInterrupt({ confirmed: true });
+		else this.handleInterrupt({ confirmed: true, stop: true });
 	}
 
 	/** Stop subagent `id`'s turn. Messages still queued for it come back unsent, ahead of the draft. */
@@ -1338,7 +1340,11 @@ export class InputController {
 	}
 
 	/** The interrupt (Esc in the composer, Stop on the main session): cancels side panels, maintenance, the loop, the turn; twice on an empty draft, the rewind. */
-	handleInterrupt(options?: { readonly confirmed?: boolean }): void {
+	handleInterrupt(options?: {
+		readonly confirmed?: boolean;
+		/** The Stop control: ends the turn instead of only dismissing a yield-to-ask form. */
+		readonly stop?: boolean;
+	}): void {
 		const confirmed = options?.confirmed === true;
 		// `/mcp test` advertises Esc until each owner's post-settlement grace expires.
 		// Cancel every overlapping test before any main-turn or side-channel action.
@@ -1404,12 +1410,16 @@ export class InputController {
 			if (aborted) return;
 		}
 
-		if (vocalizer.isSpeaking()) {
+		// Stop also ends the turn a spoken yield-to-ask question holds open.
+		const stopsYieldAsk = options?.stop === true && this.ctx.session.hasPendingYieldAsk;
+		if (stopsYieldAsk || vocalizer.isSpeaking()) {
 			// Playback from the completed response can overlap the next agent
 			// turn. Silence it before interrupting any ongoing main-turn work.
 			vocalizer.clear();
-			this.ctx.lastEscapeTime = 0;
-			return;
+			if (!stopsYieldAsk) {
+				this.ctx.lastEscapeTime = 0;
+				return;
+			}
 		}
 
 		if (this.ctx.loopModeEnabled) {
@@ -1459,7 +1469,8 @@ export class InputController {
 		// before the loader's abort.
 		const awaitingAsyncWork = this.ctx.eventController.isAwaitingAsyncWork();
 		if (this.ctx.working === "turn" && !awaitingAsyncWork) {
-			if (this.ctx.session.hasPendingYieldAsk && this.ctx.cancelAsk()) {
+			// Dismissing the form lets the turn settle (and `session_stop` hooks continue it); Stop aborts.
+			if (!options?.stop && this.ctx.session.hasPendingYieldAsk && this.ctx.cancelAsk()) {
 				this.ctx.lastEscapeTime = 0;
 				return;
 			}
@@ -2376,6 +2387,8 @@ export class InputController {
 		// expansion, `/queue`, mode commands), the same as for the follow-up key. The returned promise
 		// settles when this submission's dispatch ends.
 		this.ctx.composer.onSubmit = (text, richText) => this.#trackSubmission(text, richText, submit);
+		// A submission held for attachments must not go out with another draft, session or agent.
+		this.ctx.composer.holdScope = () => this.#draftScope();
 	}
 
 	/**
@@ -4011,6 +4024,7 @@ export class InputController {
 		}
 		// The paste lands where it started, even if a dialog takes focus while its images are checked.
 		const destination = this.#composerTakesPaste() ? "composer" : this.#focusedPromptPasteTarget();
+		const current = this.#draftScope();
 		// A Send click (which no input hold sees) waits for the paste's parts, as for its loading chips.
 		const reserved = destination === "composer" ? this.ctx.composer.reserveAttachments() : undefined;
 		// Later input waits while the images are checked, as it does for their loading chips.
@@ -4046,7 +4060,7 @@ export class InputController {
 					let n = this.ctx.composer.keptImageCount();
 					const text = parts.map(part => (typeof part === "string" ? part : `[image ${++n}]`)).join("");
 					if (collapsesPaste(text)) {
-						await this.#pasteLargeRichText(text, lineCount, images, hold);
+						await this.#pasteLargeRichText(text, lineCount, images, hold, current);
 						return;
 					}
 				}
@@ -4078,14 +4092,14 @@ export class InputController {
 		lineCount: number,
 		images: readonly ImageContent[],
 		hold: PasteHold,
+		current: () => boolean,
 	): Promise<void> {
 		await this.#duringProtectedPaste(async () => {
 			hold.release();
-			const sessionId = this.ctx.session.sessionId;
 			const spans = isSecretsPasteEnabled(cfgSecretsEnabled.get(this.ctx.settings)) ? detectPastedSecrets(text) : [];
 			const content = spans.length > 0 ? await this.#namePastedSecrets(text, spans) : text;
-			if (this.ctx.session.sessionId !== sessionId) return;
-			await this.presentLargePasteMenu(content, lineCount);
+			// The images go wherever the text went: nowhere, when the menu dropped it.
+			if (!(await this.presentLargePasteMenu(content, lineCount, current))) return;
 			// The composer that took the text, not whatever holds focus once the menu closes.
 			await this.#trackImagePaste(chips => {
 				const sink = this.#editorImageSink(chips);
@@ -4456,15 +4470,40 @@ export class InputController {
 		return threshold > 0 && lineCount > threshold;
 	}
 
+	/** The session a composer draft goes to: the viewed agent's, unless an approval dialog holds the composer for main. */
+	#recipient(): AgentViewSession {
+		return this.ctx.focusedAgentId && !this.ctx.approvalOwnsComposer ? this.ctx.viewSession : this.ctx.session;
+	}
+
+	/**
+	 * Whether the draft, conversation and receiving agent a paste or submission started in are still
+	 * the current ones. What arrives later (after a dialog or a file write) is dropped otherwise,
+	 * never put or sent elsewhere.
+	 */
+	#draftScope(): () => boolean {
+		const sessionId = this.ctx.sessionManager.getSessionId();
+		const recipient = this.#recipient();
+		// Main's conversation is `sessionId`; a viewed agent has its own, which can be replaced too.
+		const agent = recipient === this.ctx.session ? undefined : recipient.sessionManager;
+		const agentSessionId = agent?.getSessionId();
+		const draft = this.ctx.composer.draftGeneration();
+		return () =>
+			this.ctx.sessionManager.getSessionId() === sessionId &&
+			this.#recipient() === recipient &&
+			agent?.getSessionId() === agentSessionId &&
+			this.ctx.composer.draftGeneration() === draft;
+	}
+
 	/**
 	 * Present the large-paste menu and apply the chosen action: wrap in `<attachment>` tags (a text
 	 * chip that expands to the wrapped block on submit), save the text to a file and reference its
 	 * path so the agent can `read` it on demand, paste inline (a text chip), or insert the raw text
 	 * into the editor as ordinary editable text (useful when the clipboard lives on a remote client
 	 * and the host-clipboard raw-paste shortcut cannot reach it). Cancelling (Esc) falls back to the
-	 * inline chip, so the pasted content is never lost.
+	 * inline chip, so the pasted content is never lost. False when nothing was inserted because the
+	 * paste's draft or session (`current`) is gone.
 	 */
-	async presentLargePasteMenu(content: RichText, lineCount: number): Promise<void> {
+	async presentLargePasteMenu(content: RichText, lineCount: number, current = this.#draftScope()): Promise<boolean> {
 		const WRAPPED_BLOCK = "Attach as a wrapped block";
 		const LOCAL_FILE = "Attach as local file";
 		const INLINE = "Paste inline";
@@ -4479,7 +4518,9 @@ export class InputController {
 			{ label: INLINE, description: "Collapse the text to an inline chip", icon: "tag" },
 			{ label: EDITABLE_TEXT, description: "Insert the raw text into the editor, uncollapsed", icon: "pen" },
 		];
-		if (typeof content === "string") {
+		// A file needs the receiving agent's `local://` store, unknown for one homed on another thread.
+		const recipient = this.#recipient();
+		if (typeof content === "string" && (recipient === this.ctx.session || isLocalAgentSession(recipient))) {
 			// The menu opens on its first option, so leading with the file also makes it the default.
 			options.splice(this.#prefersPasteFile(lineCount) ? 0 : 1, 0, {
 				label: LOCAL_FILE,
@@ -4503,12 +4544,17 @@ export class InputController {
 			choice = undefined;
 		}
 
+		if (!current()) {
+			this.ctx.showStatus("Paste discarded: the draft or session changed");
+			return false;
+		}
+
 		switch (choice) {
 			case WRAPPED_BLOCK:
 				this.ctx.composer.insertTextAttachment(content, { wrapped: true });
 				break;
 			case LOCAL_FILE:
-				if (typeof content === "string") await this.#attachPasteAsFile(content, lineCount);
+				if (typeof content === "string") return this.#attachPasteAsFile(content, lineCount, current);
 				break;
 			case EDITABLE_TEXT:
 				this.ctx.composer.insertRichText(content);
@@ -4518,22 +4564,30 @@ export class InputController {
 				this.ctx.composer.insertTextAttachment(content);
 				break;
 		}
+		return true;
 	}
 
 	/**
 	 * Save a large paste to the session's `local://` store and insert a clean `local://paste-N.md`
 	 * reference into the editor so the agent can `read` it on demand — instead of inlining the text or
 	 * leaking a raw temp path. Falls back to an inline text chip when the write fails, so the
-	 * content is never lost.
+	 * content is never lost. Submissions wait for the write; false when the draft or session it was
+	 * pasted in (`current`) is gone by then, and nothing was inserted.
 	 */
-	async #attachPasteAsFile(text: string, lineCount: number): Promise<void> {
+	async #attachPasteAsFile(text: string, lineCount: number, current: () => boolean): Promise<boolean> {
+		// The menu has closed: without this, Enter or Send would submit the draft without the paste.
+		const release = this.ctx.composer.reserveAttachments();
 		try {
-			// Mirror the exact mapping the read tool's local:// resolver uses so a later
-			// `read local://paste-N.md` lands on the file written here.
-			const localRoot = resolveLocalRoot({
-				getArtifactsDir: () => this.ctx.sessionManager.getArtifactsDir(),
-				getSessionId: () => this.ctx.sessionManager.getSessionId(),
-			});
+			// The receiving agent's `local://` mapping, so a later `read local://paste-N.md` there
+			// lands on the file written here.
+			const recipient = this.#recipient();
+			const localRoot =
+				recipient !== this.ctx.session && isLocalAgentSession(recipient)
+					? recipient.localRoot
+					: resolveLocalRoot({
+							getArtifactsDir: () => this.ctx.sessionManager.getArtifactsDir(),
+							getSessionId: () => this.ctx.sessionManager.getSessionId(),
+						});
 			let name: string;
 			let filePath: string;
 			do {
@@ -4542,15 +4596,28 @@ export class InputController {
 				filePath = path.join(localRoot, name);
 			} while (await Bun.file(filePath).exists());
 			await Bun.write(filePath, text);
+			if (!current()) {
+				this.ctx.showStatus(
+					`Saved ${lineCount} pasted lines to local://${name}, not inserted: the draft or session changed`,
+				);
+				return false;
+			}
 			this.ctx.composer.insertText(`local://${name} `);
 			this.ctx.showStatus(`Saved ${lineCount} pasted lines to local://${name}`);
 		} catch (error) {
 			logger.warn("failed to save large paste to file", {
 				error: error instanceof Error ? error.message : String(error),
 			});
+			if (!current()) {
+				this.ctx.showError("Failed to save paste to a file");
+				return false;
+			}
 			this.ctx.composer.insertTextAttachment(text);
 			this.ctx.showError("Failed to save paste to a file — attached as a text chip instead");
+		} finally {
+			release();
 		}
+		return true;
 	}
 
 	/**

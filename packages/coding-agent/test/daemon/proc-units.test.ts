@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { Process, ProcessStatus } from "@oh-my-pi/pi-natives";
+import { SHELL_PROCESS_SELECTOR } from "@oh-my-pi/pi-utils";
 import type { DaemonCompletionEvent, DaemonEvent, DaemonNotifyEvent, DaemonOp } from "../../src/daemon/protocol";
+import { quotePosixArgv } from "../../src/utils/shell-quote";
 import { type DaemonConn, pidAlive, rejection, shProc, TestDaemon, until } from "../fixtures/daemon-proc-harness";
 
 let daemon: TestDaemon | undefined;
@@ -213,6 +215,19 @@ describe.skipIf(process.platform === "win32")("daemon proc units", () => {
 		await until(async () => (await conn.describe("requested")).state === "stopping" || undefined, "stopping state");
 		expect((await stopped).unit).toMatchObject({ state: "exited", exitCode: 143, exitReason: "stopped" });
 	});
+
+	it("stop sends TERM to the children of an ordinary script whose argv looks like a shell process launch", async () => {
+		const { conn, root } = await startDaemon();
+		const handler = path.join(import.meta.dir, "../fixtures/service-term-handler.ts");
+		const script = path.join(root, "ordinary.sh");
+		await Bun.write(script, `${quotePosixArgv([process.execPath, handler, "0"])} & wait\n`);
+		const proc = shProc("", root, readyOn("^ready$"));
+		await conn.openProc("selector-data", { ...proc, args: [script, SHELL_PROCESS_SELECTOR, "--", "echo payload"] });
+
+		await stop(conn, "selector-data");
+
+		expect(await Bun.file(path.join(root, "cleaned")).exists()).toBe(true);
+	}, 30_000);
 
 	it("stop naming a stale generation leaves the relaunched process running; the current generation stops it", async () => {
 		const { conn, root } = await startDaemon();

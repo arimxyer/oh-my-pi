@@ -12,7 +12,7 @@ import * as path from "node:path";
 import { killProcessFamily, Process, type PtyRunResult, PtySession, processOutputFiles } from "@oh-my-pi/pi-natives";
 import { truncateHead, truncateHeadBytes, truncateTail, truncateTailBytes } from "../tools/streaming-output";
 import type { DaemonReadySpec } from "./daemon-types";
-import { errorMessage, isEnoent, logger, SHELL_PROCESS_SELECTOR, withTimeout } from "@oh-my-pi/pi-utils";
+import { errorMessage, isEnoent, logger, withTimeout } from "@oh-my-pi/pi-utils";
 import { TerminalQueryResponder } from "@oh-my-pi/pi-utils/vterm";
 import { compileNotifyPattern, type NotifyBatch, OutputNotifier } from "../async/notify";
 import { hostHasInheritableConsole } from "../eval/py/spawn-options";
@@ -488,7 +488,7 @@ async function terminateUnitProcess(
 	if (entry.snapshot.adopted) return terminateAdopted(target, gracefulMs);
 	await target.terminate({
 		group: true,
-		rootForwardsTerm: entry.proc?.args.includes(SHELL_PROCESS_SELECTOR),
+		rootForwardsTerm: entry.proc?.shellProcess,
 		gracefulMs,
 		timeoutMs,
 	});

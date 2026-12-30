@@ -16,6 +16,7 @@ import type { InteractiveModeContext, SubmittedUserInput } from "@oh-my-pi/pi-co
 import { encodeRawPng } from "@oh-my-pi/pi-coding-agent/utils/png-encode";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
 import type { InputEvent } from "@oh-my-pi/pi-tui/driver/index";
+import type { Composer } from "../src/ui/composer/composer";
 import type { InputHarness } from "./helpers/input-harness";
 import { beginSettingsTest, restoreSettingsTestState, type SettingsTestState } from "./helpers/settings-test-state";
 import { createInputContext, fakeNode, nextCall } from "./helpers/tcodingagen16";
@@ -50,6 +51,20 @@ function createContext(
 
 const lines = (count: number) => Array.from({ length: count }, (_, i) => `line ${i}`).join("\n");
 
+/** Holds `Bun.write` until `release`, which fails the write when given an error. */
+function holdWrites() {
+	const started = Promise.withResolvers<void>();
+	const gate = Promise.withResolvers<Error | undefined>();
+	const write = Bun.write;
+	vi.spyOn(Bun, "write").mockImplementation((async (file: string, data: string) => {
+		started.resolve();
+		const failure = await gate.promise;
+		if (failure) throw failure;
+		return write(file, data);
+	}) as typeof Bun.write);
+	return { started: started.promise, release: (failure?: Error) => gate.resolve(failure) };
+}
+
 afterEach(() => {
 	vi.restoreAllMocks();
 });
@@ -66,7 +81,7 @@ describe("InputController.handleLargePaste gate", () => {
 		"threshold %p, file threshold %p, %p lines: menu=%p, else stages a chip",
 		(threshold, autoFileThreshold, count, menu) => {
 			const t = createContext({ threshold, autoFileThreshold });
-			t.menu.mockResolvedValue();
+			t.menu.mockResolvedValue(true);
 			t.controller.handleLargePaste("payload", count);
 			if (menu) expect(t.menu).toHaveBeenCalledWith("payload", count);
 			else expect(t.menu).not.toHaveBeenCalled();
@@ -77,7 +92,7 @@ describe("InputController.handleLargePaste gate", () => {
 
 	it("routes a threshold-sized paste through the menu once its read is in, leaving a short one to the composer", async () => {
 		const t = createContext({ wired: true });
-		t.menu.mockResolvedValue();
+		t.menu.mockResolvedValue(true);
 		expect(t.paste("short")).toBe("composer");
 		expect(t.editor.text()).toBe("short");
 		t.editor.setText("");
@@ -172,6 +187,130 @@ describe("InputController.presentLargePasteMenu file attachment", () => {
 		expect(await saved("paste-1.md")).toBe("previous");
 		expect(await saved("paste-2.md")).toBe("line one\nline two");
 	});
+
+	/** Picks the file option with its write held open; `write()` lets the write through. */
+	async function pickFileWithDeferredWrite() {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+		const t = createContext({ choice: "Attach as local file", artifactsDir: dir, wired: true });
+		const onInputCallback = vi.fn((_input: SubmittedUserInput) => {});
+		Object.assign(t.ctx, { onInputCallback });
+		t.controller.setupEditorSubmitHandler();
+		const { started, release } = holdWrites();
+		t.editor.setText("draft ");
+		const attached = t.controller.presentLargePasteMenu("payload", 100);
+		await started;
+		return {
+			...t,
+			onInputCallback,
+			write: () => {
+				release();
+				return attached;
+			},
+		};
+	}
+
+	it.each(["Enter", "Send"])("holds %s until the confirmed file reference is in the draft", async route => {
+		const t = await pickFileWithDeferredWrite();
+		const submitted = nextCall(t.onInputCallback);
+		if (route === "Enter") t.press("enter");
+		else t.editor.submit();
+		// A submission that did not wait would reach the app within this turn of the event loop.
+		const turn = Promise.withResolvers<void>();
+		setImmediate(turn.resolve);
+		await turn.promise;
+		expect(t.onInputCallback).not.toHaveBeenCalled();
+
+		await t.write();
+		await submitted;
+		expect(t.onInputCallback.mock.calls[0]![0].text).toBe("draft local://paste-1.md");
+		expect(t.editor.text()).toBe("");
+	});
+
+	/** What a test changes to move the draft somewhere else. */
+	interface Test {
+		ctx: InteractiveModeContext;
+		editor: Composer;
+		press(id: string): unknown;
+	}
+	const anotherSession = (t: Test) => Object.assign(t.ctx.sessionManager, { getSessionId: () => "other" });
+	/** Puts subagent `sub` in view, with `agent` as its session. */
+	const viewAgent = (t: Test, agent: object = {}) =>
+		Object.assign(t.ctx, {
+			focusedAgentId: "sub",
+			viewSession: { sessionManager: { getSessionId: () => "sub" }, ...agent },
+		});
+
+	it.each<[string, (t: Test) => void]>([
+		["replaced", t => t.editor.setText("newer draft")],
+		["left for another session", anotherSession],
+		["left for another agent's view", t => viewAgent(t)],
+	])("does not send a held Send once the draft is %s", async (_case, leave) => {
+		const t = await pickFileWithDeferredWrite();
+		t.editor.submit();
+		leave(t);
+		const left = t.editor.richText();
+		await t.write();
+		// A submission released by the write would reach the app within this turn of the event loop.
+		const turn = Promise.withResolvers<void>();
+		setImmediate(turn.resolve);
+		await turn.promise;
+		expect(t.onInputCallback).not.toHaveBeenCalled();
+		expect(t.editor.richText()).toEqual(left);
+	});
+
+	it("saves a paste for a viewed agent in that agent's local:// store", async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+		const t = createContext({ choice: "Attach as local file", artifactsDir: path.join(dir, "main") });
+		const localRoot = path.join(dir, "agent");
+		viewAgent(t, { localRoot });
+		await t.controller.presentLargePasteMenu("payload", 100);
+		expect(t.editor.text()).toBe("local://paste-1.md ");
+		expect(await Bun.file(path.join(localRoot, "paste-1.md")).text()).toBe("payload");
+	});
+
+	it("offers no file for an agent homed on another thread", async () => {
+		const t = createContext();
+		viewAgent(t, { instanceKey: "other-thread:1" });
+		await t.controller.presentLargePasteMenu("payload", 100);
+		expect(t.showHookSelector.mock.calls[0]?.[1]).not.toContainEqual(
+			expect.objectContaining({ label: "Attach as local file" }),
+		);
+	});
+
+	it.each<[string, (t: Test) => void]>([
+		["cleared", t => t.editor.clearDraft()],
+		["replaced", t => t.editor.setText("")],
+		[
+			"swapped for a recalled prompt",
+			t => {
+				t.editor.addToHistory("earlier prompt");
+				t.editor.setText("");
+				t.press("up");
+			},
+		],
+		["left for another session", anotherSession],
+		["left for another agent's view", t => viewAgent(t)],
+	])("inserts nothing when the draft is %s during the menu or the write", async (_case, leave) => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-paste-test-"));
+		for (const during of ["menu", "write", "failed write"]) {
+			const t = createContext({ artifactsDir: dir, wired: true });
+			const chooser = Promise.withResolvers<string>();
+			t.showHookSelector.mockReturnValue(chooser.promise);
+			const writes = holdWrites();
+			const attached = t.controller.presentLargePasteMenu("payload", 100);
+			if (during === "menu") leave(t);
+			chooser.resolve("Attach as local file");
+			if (during !== "menu") {
+				await writes.started;
+				leave(t);
+			}
+			const left = t.editor.richText();
+			writes.release(during === "failed write" ? new Error("disk full") : undefined);
+			expect(await attached).toBe(false);
+			expect(t.editor.richText()).toEqual(left);
+			vi.mocked(Bun.write).mockRestore();
+		}
+	});
 });
 
 describe("InputController rich paste over the large-paste threshold", () => {
@@ -246,6 +385,27 @@ describe("InputController rich paste over the large-paste threshold", () => {
 		const [input] = onInputCallback.mock.calls[0]!;
 		expect(input.text).toStartWith("local://paste-1.md ");
 		expect(input.images).toEqual([expect.objectContaining({ data: picture, mimeType: "image/png" })]);
+	});
+
+	it("drops the images with the text when the draft is cleared during the file write", async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rich-paste-test-"));
+		const t = createContext({ threshold: 50, choice: "Attach as local file", artifactsDir: dir, wired: true });
+		const writes = holdWrites();
+		const attachImage = vi.spyOn(t.editor, "attachImage");
+		pasteHtml(t);
+		await writes.started;
+		t.editor.clearDraft();
+		t.editor.setText("next");
+		const discarded = nextCall(t.fn.showStatus);
+		writes.release();
+		await discarded;
+		// The images would attach within the same turn as the discarded text.
+		const turn = Promise.withResolvers<void>();
+		setImmediate(turn.resolve);
+		await turn.promise;
+
+		expect(attachImage).not.toHaveBeenCalled();
+		expect(t.editor.richText()).toEqual(["next"]);
 	});
 
 	it("keeps its images with its text in the composer when another dialog takes focus as the menu closes", async () => {

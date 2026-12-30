@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
 import { cfgConfirmClear, cfgConfirmInterrupt } from "@oh-my-pi/pi-coding-agent/modes/settings";
+import { vocalizer } from "@oh-my-pi/pi-coding-agent/tts/vocalizer";
 import { createInputContext } from "./helpers/tcodingagen16";
 
 beforeEach(async () => {
@@ -143,5 +144,25 @@ describe("InputController confirmInterrupt", () => {
 		controller.handleInterrupt({ confirmed: true });
 		expect(confirm).toHaveBeenCalledTimes(1);
 		expect(t.session.abort).toHaveBeenCalledTimes(1);
+	});
+
+	it("Stop silences and aborts a turn held open by a question form; Esc only silences", () => {
+		const speaking = vi.spyOn(vocalizer, "isSpeaking").mockReturnValue(true);
+		const clear = vi.spyOn(vocalizer, "clear");
+		const cancelAsk = vi.fn(() => true);
+		const t = createInputContext({
+			ctx: { settings: Settings.instance, working: "turn", cancelAsk },
+			session: { isStreaming: true, hasPendingYieldAsk: true },
+		});
+		const controller = new InputController(t.ctx);
+		controller.handleInterrupt();
+		expect(clear).toHaveBeenCalledTimes(1);
+		expect(t.session.abort).not.toHaveBeenCalled();
+
+		controller.handleStop();
+		expect(clear).toHaveBeenCalledTimes(2);
+		expect(cancelAsk).not.toHaveBeenCalled();
+		expect(t.session.abort).toHaveBeenCalledTimes(1);
+		speaking.mockRestore();
 	});
 });

@@ -162,7 +162,7 @@ import {
 	SessionAtomRefs,
 } from "../atoms";
 import type { ModelRoleLookup } from "../modes/view-model/overlays/model-browser";
-import { ASYNC_NOTIFY_MESSAGE_TYPE } from "./transcript/messages";
+import { ASYNC_NOTIFY_MESSAGE_TYPE, BTW_INJECT_MESSAGE_TYPE } from "./transcript/messages";
 import {
 	asyncJobState,
 	isSettledJobFrame,
@@ -11739,18 +11739,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	 */
 	async prompt(text: string, options?: PromptOptions): Promise<boolean> {
 		if (this.#collabReplica) throw new CollabReplicaTurnError();
-		return this.#admitSubmission(async () => {
-			const cancelledYieldAsk = this.#recovery.cancelPendingYieldAsk();
-			if (cancelledYieldAsk && !options?.streamingBehavior) {
-				await this.#drainAgentEndMaintenance();
-				while (this.#promptInFlightCount > 0 && !this.agent.state.isStreaming && !this.#isDisposed) {
-					const { promise, resolve } = Promise.withResolvers<void>();
-					this.#inFlightDrainWaiters.add(resolve);
-					await promise;
-				}
-			}
-			return this.#prompt(text, options);
-		});
+		return this.#admitSubmission(() => this.#prompt(text, options));
+	}
+
+	/**
+	 * New input superseded a turn-end yield-to-ask. Without a queue mode it also waits for the turn
+	 * the ask held open to unwind, so it starts a turn of its own.
+	 */
+	async #waitForSupersededTurn(): Promise<void> {
+		await this.#drainAgentEndMaintenance();
+		while (this.#promptInFlightCount > 0 && !this.agent.state.isStreaming && !this.#isDisposed) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			this.#inFlightDrainWaiters.add(resolve);
+			await promise;
+		}
 	}
 
 	/**
@@ -12102,6 +12104,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 					text = customResult;
 				}
 			}
+		}
+
+		// Only input bound for the model supersedes an open yield-to-ask: local commands leave it up.
+		if (this.#recovery.cancelPendingYieldAsk() && !options?.streamingBehavior) {
+			await this.#waitForSupersededTurn();
 		}
 
 		// File-based slash commands (markdown files from commands/ directories), only while the text
@@ -12469,6 +12476,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 
 			const queued = await this.#queueCustomMessage(message, streamingBehavior, {
 				queueChipText: options?.queueChipText,
+				queueOnly: options?.queueOnly,
 				prependMessages: queuedNotices,
 				onPromptAdmitted: onPromptQueuedAdmitted,
 				onPromptQueued: options?.onPromptQueued,
@@ -12521,6 +12529,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			}
 			const queued = await this.#queueCustomMessage(message, streamingBehavior, {
 				queueChipText: options?.queueChipText,
+				queueOnly: options?.queueOnly,
 				preprocessed: { content: preparedMessage.content },
 				prependMessages: queuedNotices,
 				onPromptAdmitted: onPromptQueuedAdmitted,
@@ -14385,6 +14394,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		deliverAs: "steer" | "followUp" | "aside",
 		options?: {
 			queueChipText?: string;
+			/** The message only parks for a later delivery. */
+			queueOnly?: boolean;
 			/** Content already normalized by the caller; skips re-normalizing. */
 			preprocessed?: { content: CustomMessage<T>["content"] };
 			/** Hidden notices published immediately before this message, in the same synchronous group. */
@@ -14446,6 +14457,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		} else {
 			for (const notice of prependMessages) this.agent.steer(notice);
 			this.agent.steer(normalizedAppMessage);
+			// A /btw answer sent to main is new parent work: an open yield-to-ask must not park it.
+			if (
+				!options?.queueOnly &&
+				message.customType === BTW_INJECT_MESSAGE_TYPE &&
+				message.attribution === "user"
+			) {
+				this.#recovery.cancelPendingYieldAsk();
+			}
 		}
 		onPromptQueued?.([...prependMessages, normalizedAppMessage]);
 		onPromptAdmitted?.();

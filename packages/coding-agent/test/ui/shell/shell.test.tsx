@@ -109,7 +109,7 @@ describe("Transcript", () => {
 		expect(transcript.separator(a.node, c1.node)).toBe(1);
 	});
 
-	it("settles nested content after its hold and follows later lazy children", () => {
+	it("settles nested content after its hold and follows later lazy children", async () => {
 		const transcript = new Transcript();
 		const pending = signal(true);
 		const open = signal(false);
@@ -136,6 +136,7 @@ describe("Transcript", () => {
 		expect(built).toBe(0);
 
 		pending.set(false);
+		await Promise.resolve();
 		expect(isSettled(block.node)).toBe(true);
 		expect(isSettled(nested)).toBe(true);
 		open.set(true);

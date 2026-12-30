@@ -45,6 +45,11 @@ export interface UnitPolicy {
 export interface ProcSpec {
 	application: string;
 	args: string[];
+	/**
+	 * The process is a shell process (set by `shellProcessCommand` only): it forwards TERM to what it runs,
+	 * so a stop signals it alone. Arguments never decide this; an ordinary program's may look the same.
+	 */
+	shellProcess?: boolean;
 	env: Record<string, string>;
 	cwd: string;
 	pty: boolean;

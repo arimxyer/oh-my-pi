@@ -1001,6 +1001,62 @@ describe("AgentLifecycleManager", () => {
 		},
 	);
 
+	it.each(["release", "park"] as const)(
+		"releaseOwned stops the wait of a stalled %s cleanup at its deadline, sparing the host's agents",
+		async stage => {
+			const deadline = new AbortController();
+			vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+			let disposeWait: AbortSignal | undefined;
+			let hookWait: AbortSignal | undefined;
+			const disposing = Promise.withResolvers<void>();
+			// Cooperative cleanup: it ends only when the lifecycle stops waiting for it.
+			const untilStopped = (wait: AbortSignal | undefined) => {
+				const { promise, resolve } = Promise.withResolvers<void>();
+				if (wait?.aborted) resolve();
+				else wait?.addEventListener("abort", () => resolve(), { once: true });
+				return promise;
+			};
+			const child = {
+				dispose: (_options: unknown, wait?: AbortSignal) => {
+					disposeWait = wait;
+					disposing.resolve();
+					return untilStopped(wait);
+				},
+			} as unknown as AgentSession;
+			const host = makeSessionStub();
+			sub("Child", { ownerKey: "helper-key", session: child, status: "idle" });
+			sub("Host-Sub", { session: host.session, status: "idle" });
+			lifecycle.adopt("Child", {
+				idleTtlMs: 0,
+				onRelease: wait => {
+					hookWait = wait;
+					return untilStopped(wait);
+				},
+			});
+			lifecycle.adopt("Host-Sub", { idleTtlMs: 0 });
+			const removed = Promise.withResolvers<void>();
+			registry.onChange(event => {
+				if (event.type === "removed" && event.ref.id === "Child") removed.resolve();
+			});
+
+			const park = stage === "park" ? lifecycle.park("Child") : undefined;
+			if (park) await disposing.promise;
+			const released = lifecycle.releaseOwned("helper-key");
+			await disposing.promise;
+			expect(disposeWait?.aborted).toBe(false);
+			deadline.abort();
+			await released;
+			await park;
+			await removed.promise;
+
+			expect(disposeWait?.aborted).toBe(true);
+			expect(hookWait?.aborted).toBe(true);
+			expect(lifecycle.has("Host-Sub")).toBe(true);
+			expect(registry.get("Host-Sub")).toMatchObject({ status: "idle", session: host.session });
+			expect(host.disposeCalls()).toBe(0);
+		},
+	);
+
 	it("a new top-level owner can cold-revive after the previous global lifecycle was disposed", async () => {
 		await lifecycle.dispose(Date.now());
 		const revived = makeSessionStub();

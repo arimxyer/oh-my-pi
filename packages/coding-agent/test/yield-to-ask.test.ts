@@ -18,6 +18,7 @@ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-session-events";
 import { convertToLlm } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+import { BTW_INJECT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import * as yieldToAsk from "@oh-my-pi/pi-coding-agent/session/yield-to-ask";
 import {
 	buildYieldToAskState,
@@ -540,6 +541,128 @@ describe("AgentSession yield-to-ask lifecycle", () => {
 			.map(block => block.text)
 			.join("");
 		expect(lastText).toBe("Handled the steered request instead.");
+	});
+
+	it("dismisses the open ask when a /btw answer is sent to the main chat as a custom steer", async () => {
+		const dialogOpened = Promise.withResolvers<void>();
+		let dialogAborted = false;
+		const extracted = renderExtractedAskHtml({
+			kind: "form",
+			fields: [
+				{
+					name: "commit",
+					legend: "Commit the fix?",
+					multi: false,
+					options: [
+						{ value: "commit", label: "Commit it", checked: true },
+						{ value: "hold", label: "Leave uncommitted" },
+					],
+				},
+			],
+		})!;
+		vi.spyOn(yieldToAsk, "classifyYieldToAsk")
+			.mockResolvedValueOnce({ shouldExtract: true, scores: POSITIVE_SCORES })
+			.mockResolvedValue({
+				shouldExtract: false,
+				scores: { ...POSITIVE_SCORES, asksGreenlight: 0.01, actionKind: "none" },
+			});
+		vi.spyOn(yieldToAsk, "extractYieldAskForm").mockResolvedValueOnce(extracted);
+
+		const { session, mock } = await createYieldAskHarness(
+			[
+				{ content: ['Say "commit" and I will commit it.'], stopReason: "stop" },
+				{ content: ["Handled the /btw answer."], stopReason: "stop" },
+			],
+			{
+				formDialog: (_html, options) => {
+					dialogOpened.resolve();
+					const { promise, resolve } = Promise.withResolvers<ExtensionFormDialogResult | undefined>();
+					options?.signal?.addEventListener(
+						"abort",
+						() => {
+							dialogAborted = true;
+							resolve(undefined);
+						},
+						{ once: true },
+					);
+					return promise;
+				},
+			},
+		);
+
+		const firstPrompt = session.prompt("fix X");
+		await dialogOpened.promise;
+
+		await session.promptCustomMessage(
+			{ customType: BTW_INJECT_MESSAGE_TYPE, content: "side answer", display: true, attribution: "user" },
+			{ streamingBehavior: "steer" },
+		);
+		await firstPrompt;
+		await session.waitForRunEnd();
+
+		expect(dialogAborted).toBe(true);
+		const lastText = session
+			.getLastAssistantMessage()
+			?.content.filter(block => block.type === "text")
+			.map(block => block.text)
+			.join("");
+		expect(lastText).toBe("Handled the /btw answer.");
+		expect(mock.calls).toHaveLength(2);
+		expect(JSON.stringify(mock.calls[1]!.context.messages).split("side answer")).toHaveLength(2);
+	});
+
+	it("leaves the open ask up while a locally handled extension command runs", async () => {
+		const dialogOpened = Promise.withResolvers<void>();
+		const dialogAnswer = Promise.withResolvers<ExtensionFormDialogResult | undefined>();
+		let dialogAborted = false;
+		const extracted = renderExtractedAskHtml({
+			kind: "form",
+			fields: [
+				{
+					name: "commit",
+					legend: "Commit the fix?",
+					multi: false,
+					options: [
+						{ value: "commit", label: "Commit it", checked: true },
+						{ value: "hold", label: "Leave uncommitted" },
+					],
+				},
+			],
+		})!;
+		vi.spyOn(yieldToAsk, "classifyYieldToAsk").mockResolvedValueOnce({
+			shouldExtract: true,
+			scores: POSITIVE_SCORES,
+		});
+		vi.spyOn(yieldToAsk, "extractYieldAskForm").mockResolvedValueOnce(extracted);
+
+		const { session, mock } = await createYieldAskHarness(
+			[{ content: ['Say "commit" and I will commit it.'], stopReason: "stop" }],
+			{
+				formDialog: (_html, options) => {
+					dialogOpened.resolve();
+					options?.signal?.addEventListener("abort", () => (dialogAborted = true), { once: true });
+					return dialogAnswer.promise;
+				},
+			},
+		);
+		const handler = vi.fn(async () => {});
+		vi.spyOn(session.extensionRunner!, "getCommand").mockReturnValue({
+			name: "ping",
+			handler,
+			extensionPath: "test",
+		});
+
+		const firstPrompt = session.prompt("fix X");
+		await dialogOpened.promise;
+		await session.prompt("/ping", { streamingBehavior: "steer" });
+
+		expect(handler).toHaveBeenCalledTimes(1);
+		expect(dialogAborted).toBe(false);
+		expect(session.hasPendingYieldAsk).toBe(true);
+		dialogAnswer.resolve(undefined);
+		await firstPrompt;
+		await session.waitForRunEnd();
+		expect(mock.calls).toHaveLength(1);
 	});
 
 	it("skips classification when ask tool is disabled, in rpc/externalHost modes, in subagents, or when setting is off", async () => {

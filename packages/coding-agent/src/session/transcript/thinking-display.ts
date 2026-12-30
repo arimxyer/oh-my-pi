@@ -389,7 +389,17 @@ export interface ThinkingSection {
 	readonly startedAt?: number;
 }
 
-/** Merge adjacent thoughts; a native host can keep its timeline across invisible template fillers. */
+/** A thought that holds only headlines; its whole received text decides, not the revealed prefix. */
+function isHeadlineThought(block: AssistantMessage["content"][number] | undefined, proseOnly: boolean): boolean {
+	if (block?.type !== "thinking" || block.narration) return false;
+	const raw = "rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : block.thinking;
+	return thinkingHeadlines(formatThinkingForDisplay(raw, proseOnly)) !== undefined;
+}
+
+/**
+ * Merge adjacent thoughts; headline summaries also run on across an empty text block. A native host
+ * can keep its timeline across any empty text and invisible template fillers.
+ */
 export function thinkingSections(
 	content: AssistantMessage["content"],
 	proseOnly: boolean,
@@ -406,7 +416,15 @@ export function thinkingSections(
 		let measured = true;
 		for (; i < content.length; i++) {
 			const block = content[i]!;
-			if (options.mergePlaceholders && block.type === "text" && !canonicalizeMessage(block.text)) continue;
+			if (block.type === "text" && !canonicalizeMessage(block.text)) {
+				if (
+					options.mergePlaceholders ||
+					(isHeadlineThought(content[i - 1], proseOnly) && isHeadlineThought(content[i + 1], proseOnly))
+				) {
+					continue;
+				}
+				break;
+			}
 			if (block.type !== "thinking" || block.narration) break;
 			// Display messages already carry formatted text alongside the original.
 			const raw = "rawThinking" in block && typeof block.rawThinking === "string" ? block.rawThinking : undefined;

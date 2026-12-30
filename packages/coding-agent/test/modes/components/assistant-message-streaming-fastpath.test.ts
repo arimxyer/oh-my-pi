@@ -92,16 +92,19 @@ describe("headline-only thinking in a terminal", () => {
 	/** The words painted bold, in order. */
 	const bold = (live: Block) =>
 		[...live.rows().matchAll(/\x1b\[1m(.*?)\x1b\[(?:22|0)?m/g)].map(([, run]) => Bun.stripANSI(run!)).filter(Boolean);
-	/** The painted text rows, trimmed, blank ones kept between them. */
+	/** The fork folds settled thoughts under a header: these cases read an expanded thought's body. */
+	const thinkingBlock = (flags: Flags = {}) => block({ ...flags, expandThinking: true });
+	/** The painted text rows without the fold headers, trimmed, blank ones kept between them. */
 	const lines = (live: Block) =>
 		live
 			.plain()
 			.trim()
 			.split("\n")
-			.map(row => row.trim());
+			.map(row => row.trim())
+			.filter(row => !/^[▸▾] /.test(row));
 
 	it("runs the headlines of adjacent items together as one paragraph", () => {
-		const live = block();
+		const live = thinkingBlock();
 		try {
 			live.message.set(
 				msg([
@@ -120,11 +123,21 @@ describe("headline-only thinking in a terminal", () => {
 		}
 	});
 
+	it("keeps a streaming headline run together across an empty text block", () => {
+		const live = thinkingBlock({ transient: true, reduceMotion: true });
+		try {
+			live.message.set(msg([thought("**Reading files**"), said(""), thought("**Checking tests**")]));
+			expect(lines(live)).toEqual(["Reading files... Checking tests..."]);
+		} finally {
+			live.term.dispose();
+		}
+	});
+
 	it.each([
 		["the answer starts", said("Answer")],
 		["a tool call arrives", { type: "toolCall", id: "call_1", name: "read", arguments: {} } as const],
 	])("keeps only the current headline bold, dots included, until %s", (_, next) => {
-		const live = block({ transient: true });
+		const live = thinkingBlock({ transient: true });
 		const thoughts = [thought("**Reading files**\n\n**Checking `lease` tests**"), thought("**Fixing locks**")];
 		try {
 			live.message.set(msg(thoughts));
@@ -143,7 +156,7 @@ describe("headline-only thinking in a terminal", () => {
 	it.each(["1. Reading files", "# Heading fix", "- Dashes", "> Quotes", "<div> layout", "2) Second"])(
 		"does not read a settled headline as a Markdown block: %s",
 		title => {
-			const live = block();
+			const live = thinkingBlock();
 			try {
 				live.message.set(msg([thought(`**${title}**\n\n**Checking tests**`)]));
 				expect(lines(live)).toEqual([`${title}... Checking tests...`]);
@@ -158,7 +171,7 @@ describe("headline-only thinking in a terminal", () => {
 		["a sentence opening in bold", "**Note** that the cache is cold.", "Note that the cache is cold."],
 		["a bold list", "**First**\n- item", "- item"],
 	])("keeps %s as written, apart from its neighbours' headlines", (_, thinking, body) => {
-		const live = block();
+		const live = thinkingBlock();
 		try {
 			live.message.set(msg([thought("**Reading files**"), thought(thinking)]));
 			const rows = lines(live);
@@ -171,7 +184,7 @@ describe("headline-only thinking in a terminal", () => {
 	});
 
 	it("types each title in place at every cut, then splits off a title whose body arrives", () => {
-		const live = block({ transient: true });
+		const live = thinkingBlock({ transient: true });
 		const second = "**Checking tests**";
 		try {
 			for (let end = 1; end <= second.length; end++) {
@@ -187,7 +200,7 @@ describe("headline-only thinking in a terminal", () => {
 	});
 
 	it("does not take a title for a headline while its received body waits to be revealed", () => {
-		const live = block({ transient: true });
+		const live = thinkingBlock({ transient: true });
 		const revealing = { ...thought("**Checking tests**"), rawThinking: "**Checking tests**\n\nThey fail." };
 		try {
 			live.message.set(msg([thought("**Reading files**"), revealing]));
@@ -198,7 +211,7 @@ describe("headline-only thinking in a terminal", () => {
 	});
 
 	it("paces the idle dots by the measured time between titles and settles on the ellipsis", () => {
-		const live = block({ transient: true });
+		const live = thinkingBlock({ transient: true });
 		const show = (...titles: string[]) => {
 			live.message.set(msg([thought(titles.map(title => `**${title}**`).join("\n\n"))]));
 			return lines(live)[0];
@@ -225,7 +238,7 @@ describe("headline-only thinking in a terminal", () => {
 	it("keeps the current headline's words on their rows while its dots cycle at the edge", () => {
 		// Around these widths "lock" fits its row with fewer dots than three.
 		for (let columns = 26; columns <= 36; columns++) {
-			const live = block({ transient: true });
+			const live = thinkingBlock({ transient: true });
 			try {
 				live.term.resize(columns, 20);
 				live.message.set(msg([thought("**Reading files**\n\n**Fixing lock**")]));
@@ -242,7 +255,7 @@ describe("headline-only thinking in a terminal", () => {
 	});
 
 	it("draws a still ellipsis under reduced motion", () => {
-		const live = block({ transient: true, reduceMotion: true });
+		const live = thinkingBlock({ transient: true, reduceMotion: true });
 		try {
 			live.message.set(msg([thought("**Reading files**")]));
 			expect(lines(live)).toEqual(["Reading files..."]);

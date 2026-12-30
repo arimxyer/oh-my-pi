@@ -105,7 +105,7 @@ export interface AdoptOptions {
 	revive?: AgentReviver;
 	/**
 	 * Releases resources that must survive parking but end with the agent lifecycle. `wait`
-	 * aborts when the lifecycle stops waiting for it (its teardown deadline); the release goes on.
+	 * aborts when the lifecycle stops waiting for it (its teardown or owner-release deadline); the release goes on.
 	 */
 	onRelease?: (wait?: AbortSignal) => Promise<void>;
 	/**
@@ -150,6 +150,8 @@ interface ParkInFlight {
 	cancelled: boolean;
 	/** True once the live session has been detached and status is parked. */
 	detached: boolean;
+	/** Aborts when a release of this ref stops waiting; the dispose in flight then stops holding its worker. */
+	abandon: AbortController;
 }
 
 interface RevivingAgent {
@@ -286,8 +288,8 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 	#disposed = false;
 	/**
 	 * Aborts at {@link dispose}'s deadline. Every dispose, revive and `onRelease` this manager awaits
-	 * gets it, started before teardown or during it: a call still running then may never answer, and
-	 * must stop holding a subagent worker (and the process) alive.
+	 * gets it (an owner release adds its own deadline), started before teardown or during it: a call
+	 * still running then may never answer, and must stop holding a subagent worker (and the process) alive.
 	 */
 	readonly #teardown = new AbortController();
 	/** Latest deadline a {@link dispose} call asked for; {@link #teardown} aborts when it is reached. */
@@ -473,6 +475,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 			},
 			cancelled: false,
 			detached: false,
+			abandon: new AbortController(),
 		};
 
 		park.promise = (async () => {
@@ -508,7 +511,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 				this.#registry.setStatus(id, "parked", ref);
 
 				try {
-					await session.dispose(undefined, this.#teardown.signal);
+					await session.dispose(undefined, AbortSignal.any([this.#teardown.signal, park.abandon.signal]));
 				} catch (error) {
 					logger.warn("AgentLifecycleManager.park: session dispose failed", { id, error: String(error) });
 				}
@@ -741,6 +744,16 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 	 * reopens the transcript.
 	 */
 	async release(id: string, expected?: AgentRefExpectation, options?: AgentReleaseOptions): Promise<boolean> {
+		return this.#release(id, expected, options, this.#teardown.signal);
+	}
+
+	/** {@link release}, with the `wait` every awaited cleanup gets: it aborts when the caller stops waiting. */
+	async #release(
+		id: string,
+		expected: AgentRefExpectation | undefined,
+		options: AgentReleaseOptions | undefined,
+		wait: AbortSignal,
+	): Promise<boolean> {
 		const adopted = this.#adopted.get(id);
 		const current = this.#registry.get(id);
 		const currentMatches =
@@ -760,7 +773,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		}
 		fence[kind]++;
 		try {
-			await this.#releaseRef(id, ref, adopted, options);
+			await this.#releaseRef(id, ref, adopted, options, wait);
 			return true;
 		} finally {
 			fence[kind]--;
@@ -773,6 +786,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		ref: AgentRef,
 		adopted: AdoptedAgent | undefined,
 		options: AgentReleaseOptions | undefined,
+		wait: AbortSignal,
 	): Promise<void> {
 		const onRelease = adopted && adopted.ref === ref ? adopted.onRelease : undefined;
 		if (adopted?.ref === ref) {
@@ -785,7 +799,11 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		if (park && park.ref === ref) {
 			// Prefer cancel when the session is still live so release owns dispose.
 			if (!park.detached) park.cancel();
+			const abandon = (): void => park.abandon.abort();
+			if (wait.aborted) abandon();
+			else wait.addEventListener("abort", abandon, { once: true });
 			await park.promise;
+			wait.removeEventListener("abort", abandon);
 		}
 
 		const live = this.#registry.get(id) === ref ? ref.session : null;
@@ -813,13 +831,13 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 			// dispose the captured session, even when tombstone persistence fails.
 			if (live) {
 				try {
-					await live.dispose(options?.dispose, this.#teardown.signal);
+					await live.dispose(options?.dispose, wait);
 				} catch (error) {
 					logger.warn("AgentLifecycleManager.release: session dispose failed", { id, error: String(error) });
 				}
 			}
 			try {
-				await onRelease?.(this.#teardown.signal);
+				await onRelease?.(wait);
 			} catch (error) {
 				logger.warn("AgentLifecycleManager.release: owned resource cleanup failed", {
 					id,
@@ -848,7 +866,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 			},
 			{ once: true },
 		);
-		await this.#releaseAll(refs, deadlineAt, deadline);
+		await this.#releaseAll(refs, deadlineAt, deadline, this.#teardown.signal);
 		this.#revivals.clear();
 		this.#parks.clear();
 		this.#persistedReviverFactory = undefined;
@@ -875,11 +893,18 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 	}
 
 	#releaseWithinGrace(refs: readonly AgentRef[]): Promise<void> {
-		return this.#releaseAll(refs, Date.now() + AGENT_RELEASE_GRACE_MS, AbortSignal.timeout(AGENT_RELEASE_GRACE_MS));
+		const deadlineAt = Date.now() + AGENT_RELEASE_GRACE_MS;
+		const deadline = AbortSignal.timeout(AGENT_RELEASE_GRACE_MS);
+		return this.#releaseAll(refs, deadlineAt, deadline, AbortSignal.any([this.#teardown.signal, deadline]));
 	}
 
-	/** Releases `refs`, waiting no longer than `deadline`, which fires at `deadlineAt`. */
-	async #releaseAll(refs: readonly AgentRef[], deadlineAt: number, deadline: AbortSignal): Promise<void> {
+	/** Releases `refs`, waiting no longer than `deadline`, which fires at `deadlineAt`; their cleanups get `wait`. */
+	async #releaseAll(
+		refs: readonly AgentRef[],
+		deadlineAt: number,
+		deadline: AbortSignal,
+		wait: AbortSignal,
+	): Promise<void> {
 		// A turn still running (a revived or woken agent) is cut off by this
 		// teardown, not stopped: its session records a process exit, so
 		// `omp --restore` goes on with it.
@@ -887,7 +912,8 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		await Promise.all(
 			refs.map(async ref => {
 				const { id } = ref;
-				const release = this.release(id, ref, ref.status === "running" ? cutOff : undefined).then(() => {});
+				const running = ref.status === "running";
+				const release = this.#release(id, ref, running ? cutOff : undefined, wait).then(() => {});
 				try {
 					await untilAborted(deadline, () => release);
 				} catch (error) {
