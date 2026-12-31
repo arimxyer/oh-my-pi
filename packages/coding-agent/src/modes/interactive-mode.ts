@@ -4628,6 +4628,7 @@ export class InteractiveMode implements InteractiveModeContext {
 			transcript.repairInPlace(live, () => {
 				transcript.setInsertionPoint(transcript.blocks().find(block => live.has(block)));
 				replayHistory();
+				this.restorePendingExecRuns();
 				placeUnsaved();
 			});
 			// A collapsed chat fits Tern's budget again; the full one would only have its oldest rows evicted anew.

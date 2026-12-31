@@ -45,6 +45,7 @@ import type {
 import { sanitizeDisplaySingleLine } from "../../extensibility/inventory/display-text";
 import { buildWireReferenceResolver, type WireReferenceResolver } from "../../atoms";
 import { type AgentViewSession, isLocalAgentSession, localObfuscator } from "../../session/agent-session-handle";
+import type { SessionEntry } from "../../session/session-entries";
 import type { RequestTrace } from "../../session/request-trace";
 import type { BashExecutionMessage, PythonExecutionMessage } from "../../session/transcript/messages";
 import type { ToolActivityMode } from "../settings";
@@ -223,13 +224,30 @@ interface PendingRun {
 	readonly restoredFrom?: BashExecutionMessage | PythonExecutionMessage;
 }
 
-/** A live run not yet represented by a persisted transcript entry. */
+/**
+ * A live run the journal does not hold yet, so a rebuild cannot replay it. A run that ends mid-turn
+ * stays here past its recording callback: its message is queued until the next prompt.
+ */
 interface UnrecordedRun extends PendingRun {
 	readonly session: AgentViewSession;
 	readonly sessionId: string;
-	readonly parentId: string | null;
+	/** The journal entry the row follows. */
+	parentId: string | null;
+	/** Started while the agent streamed: the journal appends it after that turn. */
+	readonly midTurn: boolean;
+	/** Still in the pending slot. */
 	deferred: boolean;
 	block?: TranscriptBlock;
+}
+
+/** Whether `entries` hold the message `pending` was recorded as, which then replays in its place. */
+function isJournaled({ message, provisional }: UnrecordedRun, entries: readonly SessionEntry[]): boolean {
+	const recorded = message.peek();
+	// The journal keeps the recorded object itself; two runs can share every field, down to the millisecond.
+	return (
+		recorded !== provisional &&
+		entries.findLast(entry => entry.type === "message" && entry.message === recorded) !== undefined
+	);
 }
 
 /** See the module docs. */
@@ -1452,6 +1470,7 @@ export class TranscriptPresenter {
 				session,
 				sessionId: session.sessionManager.getSessionId(),
 				parentId: session.sessionManager.getLeafId(),
+				midTurn: options?.deferred === true,
 				deferred: options?.deferred === true,
 			});
 		}
@@ -1466,7 +1485,10 @@ export class TranscriptPresenter {
 			block,
 			record: recorded => {
 				message.set(recorded);
-				this.#unrecordedRuns.delete(run);
+				const unrecorded = this.#unrecordedRuns.get(run);
+				if (unrecorded && isJournaled(unrecorded, unrecorded.session.sessionManager.getEntries())) {
+					this.#unrecordedRuns.delete(run);
+				}
 			},
 		};
 	}
@@ -1485,6 +1507,24 @@ export class TranscriptPresenter {
 			if (unrecorded) unrecorded.deferred = false;
 			this.#mountRun(pending);
 		}
+		this.#reconcileUnrecordedRuns();
+	}
+
+	/**
+	 * Drop the runs the journal now holds, and move the anchor of each mounted mid-turn run still queued to
+	 * the end of the journal, where its message will be appended: a rebuild would otherwise draw it above
+	 * the reply it ran beside.
+	 */
+	#reconcileUnrecordedRuns(): void {
+		if (this.#unrecordedRuns.size === 0) return;
+		const session = this.#host.viewSession;
+		const manager = session.sessionManager;
+		const entries = manager.getEntries();
+		for (const [run, pending] of this.#unrecordedRuns) {
+			if (pending.session !== session || pending.sessionId !== manager.getSessionId()) continue;
+			if (isJournaled(pending, entries)) this.#unrecordedRuns.delete(run);
+			else if (pending.midTurn && !pending.deferred) pending.parentId = manager.getLeafId();
+		}
 	}
 
 	/** Drop the deferred runs (a session switch). */
@@ -1500,8 +1540,13 @@ export class TranscriptPresenter {
 		const session = this.#host.viewSession;
 		const manager = session.sessionManager;
 		const branch = manager.getBranch();
+		const entries = manager.getEntries();
 		for (const [run, pending] of this.#unrecordedRuns) {
-			if (pending.session !== session || pending.sessionId !== manager.getSessionId()) {
+			if (
+				pending.session !== session ||
+				pending.sessionId !== manager.getSessionId() ||
+				isJournaled(pending, entries)
+			) {
 				this.#unrecordedRuns.delete(run);
 				continue;
 			}
@@ -1572,7 +1617,10 @@ export class TranscriptPresenter {
 	): JSXNode {
 		const { display } = this.#host;
 		effect(() => {
-			if (run.status() !== "running") this.#unrecordedRuns.delete(run);
+			if (run.status() === "running") return;
+			// A run that ends with no record (a failed execution) has nothing to replay.
+			const unrecorded = this.#unrecordedRuns.get(run);
+			if (unrecorded && unrecorded.message.peek() === unrecorded.provisional) this.#unrecordedRuns.delete(run);
 		});
 		effect(() => {
 			const value = display.toolOutputExpanded();

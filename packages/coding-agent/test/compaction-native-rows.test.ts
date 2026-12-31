@@ -14,6 +14,7 @@ import { TempDir } from "@oh-my-pi/pi-utils";
 import type { FakeTern } from "../../tui/test/native/fake-tern";
 import { cfgDisplayCollapseCompacted } from "../src/modes/settings";
 import { initTheme } from "../src/ui/theme/service";
+import { ExecRun } from "../src/ui/transcript/exec-run";
 import { createModeTerminal } from "./helpers/mode-terminal";
 import { nativeShell } from "./helpers/native-shell";
 
@@ -310,6 +311,32 @@ describe("compaction in Tern", () => {
 		}
 		await drain(ui);
 		expect(drawn(ui, PROMPT)).toBe(1);
+	});
+
+	it("keeps a queued run's exit row through an auto-compaction that redraws in place", async () => {
+		const kept = fillSession();
+		await using ui = await nativeShell(mode.shell);
+		mode.rebuildChatFromMessages();
+		const run = new ExecRun({ kind: "bash", source: "manual-queued" });
+		const presentation = mode.presentExecRun(run, { deferred: true });
+		presentation.record({
+			role: "bashExecution",
+			command: run.source,
+			output: "QUEUED-OUTPUT",
+			exitCode: 7,
+			cancelled: false,
+			truncated: false,
+			timestamp: 303,
+		});
+		run.setComplete(7, false, { output: "QUEUED-OUTPUT" });
+		mode.flushPendingExecRuns();
+		await drain(ui);
+		expect(drawn(ui, "QUEUED-OUTPUT")).toBe(1);
+
+		await compact(kept);
+		await drain(ui);
+		expect(drawn(ui, "QUEUED-OUTPUT")).toBe(1);
+		expect(drawn(ui, "exit 7")).toBe(1);
 	});
 
 	it("drops the rows a collapsed history no longer holds", async () => {

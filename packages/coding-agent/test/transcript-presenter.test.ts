@@ -983,6 +983,72 @@ describe("extension transcript presenters", () => {
 		},
 	);
 
+	it("replays a run that ended mid-turn, after the reply, until the journal holds its queued record", async () => {
+		appendReply("BEFORE-RUN", 1);
+		await startRendered();
+		const run = new ExecRun({ kind: "bash", source: "manual-queued" });
+		const presentation = mode.presentExecRun(run, { deferred: true });
+		// A native surface mounts the row mid-stream; the record waits for the next prompt.
+		mode.flushPendingExecRuns();
+		const recorded = {
+			role: "bashExecution" as const,
+			command: run.source,
+			output: "QUEUED-OUTPUT",
+			exitCode: 7,
+			cancelled: false,
+			truncated: false,
+			timestamp: 3,
+		};
+		presentation.record(recorded);
+		run.setComplete(7, false, { output: recorded.output });
+		appendReply("MID-TURN-REPLY", 2);
+		mode.flushPendingExecRuns();
+		const expectOnceAfterReply = () => {
+			const text = chat();
+			expect(text.split("$ manual-queued").length - 1).toBe(1);
+			expect(text.split("QUEUED-OUTPUT").length - 1).toBe(1);
+			expect(text).toContain("exit 7");
+			expect(text.indexOf("MID-TURN-REPLY")).toBeLessThan(text.indexOf("$ manual-queued"));
+		};
+		mode.rebuildChatFromMessages();
+		expectOnceAfterReply();
+		await mode.renderInitialMessages({ clearTerminalHistory: true });
+		expectOnceAfterReply();
+
+		session.sessionManager.appendMessage(recorded);
+		session.sessionManager.appendMessage({ role: "user", content: "NEXT-PROMPT", timestamp: 4 });
+		await mode.renderInitialMessages({ clearTerminalHistory: true });
+		expectOnceAfterReply();
+		expect(chat().indexOf("$ manual-queued")).toBeLessThan(chat().indexOf("NEXT-PROMPT"));
+	});
+
+	it("keeps a queued run apart from a journaled one recorded in the same millisecond", async () => {
+		await startRendered();
+		const record = (output: string) => ({
+			role: "bashExecution" as const,
+			command: "manual-twin",
+			output,
+			exitCode: 0,
+			cancelled: false,
+			truncated: false,
+			timestamp: 3,
+		});
+		const finish = (output: string, journaled: boolean) => {
+			const run = new ExecRun({ kind: "bash", source: "manual-twin" });
+			const presentation = mode.presentExecRun(run, { deferred: true });
+			const recorded = record(output);
+			if (journaled) session.sessionManager.appendMessage(recorded);
+			presentation.record(recorded);
+			run.setComplete(0, false, { output });
+		};
+		finish("JOURNALED-TWIN", true);
+		finish("QUEUED-TWIN", false);
+		mode.flushPendingExecRuns();
+		await mode.renderInitialMessages({ clearTerminalHistory: true });
+		expect(chat().split("JOURNALED-TWIN").length - 1).toBe(1);
+		expect(chat().split("QUEUED-TWIN").length - 1).toBe(1);
+	});
+
 	it("keeps a deferred manual run through replay and removes its preview once the recorded row is replayed", async () => {
 		await startRendered();
 		const run = new ExecRun({ kind: "bash", source: "manual-deferred" });

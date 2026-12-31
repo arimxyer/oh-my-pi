@@ -46,6 +46,16 @@
 - A message sent to a subagent just as it starts working is now answered instead of coming back as "Not sent".
 - omp no longer exits with an error when an RPC client disconnects while the project is being moved: it waits for the move, then closes the session ([#25258](https://github.com/can1357/oh-my-pi/pull/25258) by [@pasquale95](https://github.com/pasquale95)).
 - Tern shows screenshots from tools and eval cells at full quality instead of the smaller, recompressed copy sent to the model.
+### Fixed
+
+- Fixed a `!` or `$` run that ended during a reply vanishing from the transcript when it was redrawn before the next prompt.
+- Pressing Enter or Send while a large paste is still being saved as a local file now waits for the file reference, so the reference no longer lands in the next draft.
+- Fixed prompt-cache status missing a side request's cache read when another side request from the same point finished first.
+- Limited SnapCompact recovery to tool calls and results that the archive covers.
+- Fixed text-only retries sometimes rejecting a prompt that fits after removing archive frames.
+- Sending a `/btw` answer to the main chat now dismisses a pending follow-up question form and runs the answer, instead of waiting for the form.
+- Stop now ends the turn while a follow-up question form is open, instead of only dismissing the form and letting `session_stop` hooks continue.
+- Extension and custom slash commands that run locally no longer dismiss a pending follow-up question form.
 
 ## [19.9.1] - 2026-12-30
 
@@ -145,15 +155,6 @@
 - Killing an `&` job or a subagent now tells the agent once how it ended, with its last output, instead of also listing it as running or completed and sending a completion notice later ([#24422](https://github.com/can1357/oh-my-pi/pull/24422) by [@will-bogusz](https://github.com/will-bogusz))
 - SnapCompact keeps background job results and matching output lines from jobs and services in archived history ([#23394](https://github.com/can1357/oh-my-pi/pull/23394) by [@will-bogusz](https://github.com/will-bogusz))
 - `grep` and `ast_grep` now head matches from web pages with the page's URL instead of a cache file name, and no longer lose matches when two jq filters (`?q=`) read one JSON URL ([#24404](https://github.com/can1357/oh-my-pi/pull/24404) by [@will-bogusz](https://github.com/will-bogusz))
-### Fixed
-
-- Pressing Enter or Send while a large paste is still being saved as a local file now waits for the file reference, so the reference no longer lands in the next draft.
-- Fixed prompt-cache status missing a side request's cache read when another side request from the same point finished first.
-- Limited SnapCompact recovery to tool calls and results that the archive covers.
-- Fixed text-only retries sometimes rejecting a prompt that fits after removing archive frames.
-- Sending a `/btw` answer to the main chat now dismisses a pending follow-up question form and runs the answer, instead of waiting for the form.
-- Stop now ends the turn while a follow-up question form is open, instead of only dismissing the form and letting `session_stop` hooks continue.
-- Extension and custom slash commands that run locally no longer dismiss a pending follow-up question form.
 
 ## [19.9.0] - 2026-12-29
 

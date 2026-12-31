@@ -254,6 +254,7 @@ export const repairHeredocContinuations = (...args) => callWasmExport("repairHer
 export const resolveSnapcompactFont = (...args) => callWasmExport("resolveSnapcompactFont", args);
 export const restoreConsoleInputMode = (...args) => callWasmExport("restoreConsoleInputMode", args);
 export const runShellMain = (...args) => callWasmExport("runShellMain", args);
+export const scanProjectTcpListeners = (...args) => callWasmExport("scanProjectTcpListeners", args);
 export const search = (...args) => callWasmExport("search", args);
 export const setHangulCompatJamoWidthOverride = (...args) => callWasmExport("setHangulCompatJamoWidthOverride", args);
 export const shellBuiltins = (...args) => callWasmExport("shellBuiltins", args);

@@ -145,7 +145,8 @@ test("a six-row write has no fold marker and counts only fully hidden lines when
 	expect(rows).toHaveLength(6);
 	expect(rows.at(-1)).toContain("five");
 	expect(rows.join("")).not.toContain("…");
-	expect(preview(`${content}\nsix\nseven`).at(-1)).toMatch(/… 2 more lines .*Expand/);
+	// The click-title hint wraps onto a second row at this width.
+	expect(preview(`${content}\nsix\nseven`).slice(6).join(" ")).toMatch(/… 2 more lines .*Expand/);
 });
 
 test("mixed broadcast receipts never count queued or revived messages as delivered", () => {
