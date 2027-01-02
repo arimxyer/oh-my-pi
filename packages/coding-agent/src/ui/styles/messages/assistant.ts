@@ -50,7 +50,7 @@ import { paintTranscriptImage } from "../image";
 import { terminalPaddingX } from "../terminal-padding";
 import { imageLink } from "../tools/file-common";
 import { hexFg, paddedText, propsOf, termOf } from "./fill";
-import { THINKING_TEXT_STYLE } from "./thinking";
+import { paintThinkingBody, THINKING_TEXT_STYLE } from "./thinking";
 import { paintRichTextChips } from "./user";
 
 /** Most idle dots after a live thought's last headline. */
@@ -77,6 +77,8 @@ interface ProseTerm {
 
 interface SectionTerm {
 	spaceAfter?: boolean;
+	/** A side answer's thought: no header and no fold in terminals. */
+	bodyOnly?: boolean;
 }
 
 interface ErrorTerm {
@@ -276,6 +278,7 @@ function imageRows(cx: PaintContext, image: UiNode): Block {
 /** A thought owns its header hit and body, so an activity branch can paint it at a narrower width. */
 function paintThinking(node: UiNode, cx: PaintContext): Block {
 	const term = termOf<SectionTerm>(node);
+	if (term.bodyOnly) return paintThinkingBody(node, cx);
 	const section = propsOf<{ collapsed?: boolean }>(node);
 	const head = node.children()[0];
 	const header = head

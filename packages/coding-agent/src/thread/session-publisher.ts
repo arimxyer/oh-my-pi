@@ -65,6 +65,7 @@ import {
 	isHiddenUserCompanion,
 	isUserAuthoredQueuedMessage,
 	toRestoredQueuedMessage,
+	watchQueuedDelivery,
 } from "../session/queued-messages";
 import type { RawSseDebugDelta } from "../debug/raw-sse-buffer";
 import type { RequestTrace, RequestTraceState } from "../session/request-trace";
@@ -748,8 +749,20 @@ function localModel(session: AgentSession, model: Model): Model {
 /** Worker-side implementation of {@link SessionHostProtocol}; commands flush state before their result posts. */
 export const SESSION_HOST_SERVE: RpcServe<SessionPublisher, SessionHostProtocol> = {
 	prompt: async (publisher, text, options) => settle(publisher, publisher.session.prompt(text, options)),
-	promptCustomMessage: async (publisher, message, options) =>
-		settle(publisher, publisher.session.promptCustomMessage(message, options)),
+	promptCustomMessage: async (publisher, message, options) => {
+		const { session } = publisher;
+		const onQueuedDelivery = options?.onQueuedDelivery;
+		// Main holds copies of what is queued: the delivery is watched here, from the moment it is queued.
+		const watched = onQueuedDelivery && {
+			...options,
+			onPromptQueued: (queued: readonly AgentMessage[]) => {
+				options?.onPromptQueued?.(queued);
+				const sent = queued.at(-1);
+				if (sent) watchQueuedDelivery(session, sent, onQueuedDelivery);
+			},
+		};
+		return settle(publisher, session.promptCustomMessage(message, watched ?? options));
+	},
 	steer: async (publisher, text, images, options) => settle(publisher, publisher.session.steer(text, images, options)),
 	abort: async (publisher, options) => settle(publisher, publisher.session.abort(options)),
 	dispose: async (publisher, options) => settle(publisher, publisher.session.dispose(options)),

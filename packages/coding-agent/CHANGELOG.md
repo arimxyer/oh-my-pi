@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Mid-turn asides that a stopped or failed agent never took go back to the editor with their images, once, and only while the editor writes to the agent they were sent to
+
+### Fixed
+
+- Stopping a subagent that only waits for a background job no longer sends its undecided asides and starts a new turn
+- A second `Enter` in another agent's view no longer forces a held aside into a direct steer
+- A subagent's returned aside no longer lands in the editor while a main-session approval owns it
+- Asides to a subagent on a worker thread are marked passed on only once it takes them, and show when you withdraw them
+- A returned aside waits while a `/btw` note or tangent has the editor
+- A request that a worker-thread subagent took no longer shows a second time below its aside
+
 ## [19.9.2] - 2027-01-01
 
 ### Added

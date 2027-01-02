@@ -1690,8 +1690,16 @@ export class InteractiveMode implements InteractiveModeContext {
 			rules: session.ttsrManager?.getRules(),
 		};
 	}
-	approvalOwnsComposer = false;
+	#approvalOwnsComposer = false;
 	composerOwner?: ComposerOwner;
+	get approvalOwnsComposer(): boolean {
+		return this.#approvalOwnsComposer;
+	}
+	set approvalOwnsComposer(owns: boolean) {
+		this.#approvalOwnsComposer = owns;
+		// The composer is the focused agent's again: give it the asides it never took.
+		if (!owns) this.#btwController.returnUnsentDrafts();
+	}
 	get focusedAgentId(): string | undefined {
 		return this.#focusController.focusedAgentId;
 	}
@@ -2293,7 +2301,11 @@ export class InteractiveMode implements InteractiveModeContext {
 			this.#btwController.isFocused();
 			this.#tangents.focused();
 			this.#extensionUiController.composerAsk();
-			untrack(() => this.syncComposerState());
+			untrack(() => {
+				this.syncComposerState();
+				// A note or tangent that let go of the composer gives its agent the unsent asides back.
+				this.#btwController.returnUnsentDrafts();
+			});
 		});
 		// Idle, the status row keeps the working row's trailer; the status facts follow renames, pins and events.
 		// Also tracks cache-expiry / idle-timeout edges so a pending cold-resume compaction chip appears on time.
@@ -2953,7 +2965,7 @@ export class InteractiveMode implements InteractiveModeContext {
 				if (event.type === "agent_end") {
 					const last = event.messages.findLast(message => message.role === "assistant");
 					// The run closed: its /btw side topic hands back what it has not judged.
-					if (!this.session.isRunActive) this.#btwController.endWorkingSpan(runOutcome(last));
+					if (!this.session.isRunActive) this.#btwController.endWorkingSpan(runOutcome(event));
 					if (last?.stopReason === "error" && this.loopModeEnabled && this.loopPrompt) {
 						this.pauseLoop();
 					} else if (this.onInputCallback) {

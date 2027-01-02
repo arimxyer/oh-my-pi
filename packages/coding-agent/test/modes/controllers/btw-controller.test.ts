@@ -90,7 +90,7 @@ function held() {
 	return { pending, turn: vi.fn((_args: TurnArgs) => pending.promise) as Turn };
 }
 
-type FakeEvent = { type: string; message?: unknown; messages?: unknown[] };
+type FakeEvent = { type: string; message?: unknown; messages?: unknown[]; stopped?: true };
 type FakeSession = Session & {
 	queuedMessages: unknown[];
 	emit(event: FakeEvent): void;
@@ -1658,7 +1658,35 @@ describe("BtwController while working", () => {
 			expect(main.prompt).not.toHaveBeenCalled();
 		});
 
-		it("leaves undecided messages unsent on their cards when its run is stopped, and the user's draft alone", async () => {
+		it("returns the asides of a Stop that cut off only the subagent's wait, and sends none", async () => {
+			const { ctx, controller, composer, worker, showWorker } = pair();
+			showWorker();
+			await controller.askWhileWorking(said("check the footer"));
+			await controller.askWhileWorking(said("and the header"));
+			worker.session.emit({ type: "agent_end", messages: [assistantMessage("Waiting")], stopped: true });
+			worker.session.emitRunState("idle");
+			await drain();
+			expect(worker.prompt).not.toHaveBeenCalled();
+			expect(composer.text()).toBe("check the footer\n\nand the header");
+			expect(cardText(ctx, "check the footer")).toContain("Back in the editor");
+		});
+
+		it("holds a subagent's returned message while a main approval owns the composer", async () => {
+			const { ctx, controller, composer, showWorker, endRun } = pair();
+			showWorker();
+			await controller.askWhileWorking(said("check the footer"));
+			ctx.approvalOwnsComposer = true;
+			endRun("aborted");
+			await drain();
+			// Enter would steer main now.
+			expect(composer.text()).toBe("");
+
+			ctx.approvalOwnsComposer = false;
+			controller.returnUnsentDrafts();
+			expect(composer.text()).toBe("check the footer");
+		});
+
+		it("keeps a stopped subagent's message out of main's draft and gives it back on the subagent's view", async () => {
 			const { ctx, controller, composer, worker, showWorker, showMain, endRun } = pair();
 			showWorker();
 			await controller.askWhileWorking(said("check the footer"));
@@ -1669,6 +1697,12 @@ describe("BtwController while working", () => {
 			expect(worker.prompt).not.toHaveBeenCalled();
 			expect(composer.text()).toBe("for main");
 			expect(cardText(ctx, "check the footer")).toContain("Not sent");
+
+			composer.setRichText([]);
+			showWorker();
+			await controller.placeNotes();
+			await controller.placeNotes();
+			expect(composer.text()).toBe("check the footer");
 		});
 
 		it("answers a queued main aside in main's own history while a subagent is on screen", async () => {
@@ -1978,7 +2012,7 @@ describe("BtwController while working", () => {
 		await drain();
 		await drain();
 		const card = nodeText(firstCard()!.node);
-		expect(card).toContain("Not sent");
+		expect(card).toContain("Back in the editor");
 		expect(card).not.toContain("Passed to the agent");
 		expect(isSettled(firstCard()!.node)).toBe(true);
 	});
@@ -2047,7 +2081,7 @@ describe("BtwController while working", () => {
 		await drain();
 		await drain();
 		const card = nodeText(firstCard()!.node);
-		expect(card).toContain("Not sent");
+		expect(card).toContain("Back in the editor");
 		expect(card).not.toContain("Passed to the agent");
 		expect(isSettled(firstCard()!.node)).toBe(true);
 	});
@@ -2081,7 +2115,7 @@ describe("BtwController while working", () => {
 		await drain();
 		await drain();
 		const card = nodeText(spanCard()!.node);
-		expect(card).toContain("Not sent");
+		expect(card).toContain("Back in the editor");
 		expect(card).not.toContain("Passed to the agent");
 		expect(isSettled(spanCard()!.node)).toBe(true);
 	});
@@ -2837,7 +2871,7 @@ describe("BtwController while working", () => {
 		expect(transcriptCards(ctx, "rename the module")).toHaveLength(0);
 	});
 
-	it("when main is stopped, leaves an undecided turn's message and the queue unsent on their cards, not in the editor", async () => {
+	it("when main is stopped, gives an undecided turn's message and the queue back to the editor in order", async () => {
 		const turn = vi.fn((_args: SpanTurnArgs) => Promise.withResolvers<TurnResult>().promise);
 		const prompt = mainPrompt();
 		const session = fakeSession(turn as unknown as Turn, { prompt, isStreaming: true });
@@ -2855,9 +2889,41 @@ describe("BtwController while working", () => {
 		await controller.flush();
 		await drain();
 		expect(prompt).not.toHaveBeenCalled();
-		expect(composer.text()).toBe("");
+		expect(composer.text()).toBe("also add new arrivals\n\nand make it blue");
 		for (const text of ["also add new arrivals", "and make it blue"])
-			expect(cardText(ctx, text)).toContain("Not sent");
+			expect(cardText(ctx, text)).toContain("Back in the editor");
+	});
+
+	it("keeps a returned message out of a focused /btw note or tangent until the composer is the chat's", async () => {
+		const turn = vi.fn((_args: SpanTurnArgs) => Promise.withResolvers<TurnResult>().promise);
+		turn.mockImplementationOnce(async () => reply("An answer."));
+		const session = fakeSession(turn as unknown as Turn, { prompt: mainPrompt(), isStreaming: true });
+		const ctx = makeCtx(session);
+		setNative(ctx.shell, true);
+		const composer = fakeComposer();
+		Object.assign(ctx, { composer });
+		const controller = track(new BtwController(ctx));
+		await controller.start("Why?");
+		await drain();
+		const note = noteIn(ctx.shell);
+		note.press("btw-focus");
+		expect(controller.isFocused()).toBe(true);
+
+		expect(await controller.askWhileWorking(said("use blue"))).toBe(true);
+		await until(() => turn.mock.calls.length === 2);
+		controller.endWorkingSpan("stopped");
+		await drain();
+		// Enter would send the note a follow-up.
+		expect(composer.text()).toBe("");
+
+		note.press("btw-blur");
+		Object.assign(ctx, { tangentFocus: "Tangent" });
+		controller.returnUnsentDrafts();
+		expect(composer.text()).toBe("");
+
+		Object.assign(ctx, { tangentFocus: undefined });
+		controller.returnUnsentDrafts();
+		expect(composer.text()).toBe("use blue");
 	});
 
 	it("when main finishes while the first turn is still starting, sends each message exactly once, in order", async () => {
@@ -2895,15 +2961,18 @@ describe("BtwController while working", () => {
 		expect(turn.mock.calls[1]![0].history).toEqual([]);
 	});
 
-	it("keeps a message still in the double-Enter window on its card, unsent, when main is stopped", async () => {
+	it("gives a message still in the double-Enter window back to the editor when main is stopped", async () => {
 		const turn = vi.fn((_args: SpanTurnArgs) => Promise.withResolvers<TurnResult>().promise);
 		const session = fakeSession(turn as unknown as Turn, { prompt: mainPrompt(), isStreaming: true });
 		const ctx = makeCtx(session);
+		const composer = fakeComposer();
+		Object.assign(ctx, { composer });
 		const controller = track(new BtwController(ctx));
 		const stage = controller.stageAside(said("use blue"))!;
 		controller.endWorkingSpan("stopped");
 		expect(await stage.runEnded).toBe("stopped");
-		expect(cardText(ctx, "use blue")).toContain("Not sent");
+		expect(cardText(ctx, "use blue")).toContain("Back in the editor");
+		expect(composer.text()).toBe("use blue");
 		expect(turn).not.toHaveBeenCalled();
 	});
 
@@ -2919,7 +2988,7 @@ describe("BtwController while working", () => {
 		expect(transcriptCards(ctx, "use blue")).toHaveLength(0);
 	});
 
-	it("keeps a message main refused on its card, unsent", async () => {
+	it("gives a message main refused back to the editor", async () => {
 		const turn = vi.fn(async (_args: SpanTurnArgs) => {
 			throw new Error("overloaded");
 		});
@@ -2933,8 +3002,8 @@ describe("BtwController while working", () => {
 		const controller = track(new BtwController(ctx));
 
 		expect(await controller.askWhileWorking(said("use blue"))).toBe(true);
-		await until(() => cardText(ctx, "use blue").includes("Not sent"));
-		expect(composer.text()).toBe("");
+		await until(() => cardText(ctx, "use blue").includes("Back in the editor"));
+		expect(composer.text()).toBe("use blue");
 		expect(prompt).toHaveBeenCalledTimes(1);
 	});
 

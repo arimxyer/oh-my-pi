@@ -10,6 +10,7 @@ import {
 	isLocalAgentSession,
 	localObfuscator,
 } from "../../session/agent-session-handle";
+import type { AgentSessionEvent } from "../../session/agent-session-events";
 import type { DroppedPrompt } from "../../session/agent-session-types";
 import {
 	type BtwHistoryRecord,
@@ -35,6 +36,7 @@ import {
 import { BTW_INJECT_MESSAGE_TYPE } from "../../session/messages";
 import { AgentRegistry } from "../../registry/agent-registry";
 import { acceptPromptReceipt } from "../../session/prompt-receipt";
+import { watchQueuedDelivery } from "../../session/queued-messages";
 import { restoreDetachedDraft } from "../../slash-commands/helpers/draft";
 import { capturePage } from "../../tools/browser/page-shot";
 import { actionKey } from "../../ui/keys/hints";
@@ -137,10 +139,12 @@ export function turnEndFacts(message: AssistantMessage, toolResults: number): Tu
 }
 
 /**
- * How a run whose last reply is `last` ended. A stop or a provider failure leaves its unjudged messages unsent,
+ * How the run `end` reports ended. A stop or a provider failure leaves its unjudged messages unsent,
  * rather than sending them into the same failure.
  */
-export function runOutcome(last: AssistantMessage | undefined): "finished" | "stopped" {
+export function runOutcome(end: Extract<AgentSessionEvent, { type: "agent_end" }>): "finished" | "stopped" {
+	if (end.stopped) return "stopped";
+	const last = end.messages.findLast(message => message.role === "assistant");
 	return last?.stopReason === "aborted" || last?.stopReason === "error" ? "stopped" : "finished";
 }
 
@@ -172,6 +176,8 @@ interface SideCardView {
 	unstarted?: boolean;
 	/** Its history store closed: a rebuild restores the topic from history instead of this card. */
 	detached?: boolean;
+	/** Releases of the transcript rows it stands in for (`showInAsideCard`). */
+	releases?: (() => void)[];
 	/** Session id when this card opened. */
 	readonly sessionId: string;
 	/** Owning session for secret names (fixed at creation so view switches keep them). */
@@ -699,7 +705,7 @@ export class BtwController {
 			if (event.type === "turn_end" && event.message.role === "assistant") {
 				this.#noteTurnEnd(span, turnEndFacts(event.message, event.toolResults.length));
 			} else if (event.type === "agent_end") {
-				outcome = runOutcome(event.messages.findLast(message => message.role === "assistant"));
+				outcome = runOutcome(event);
 				if (session.runStartedAt === undefined) this.#endSpan(span, outcome);
 			}
 		});
@@ -1203,8 +1209,22 @@ export class BtwController {
 		return shown ? shown.has(card.block) : untrack(this.ctx.shell.transcript.blocks).includes(card.block);
 	}
 
+	/** Has `card` stand in for the transcript row of its queued request `message`. */
+	#showRequestInCard(card: SideCardView, message: AgentMessage): void {
+		const release = showInAsideCard(message, () => this.#cardShown(card) || this.#returns(card));
+		// A card already gone keeps no record.
+		if (card.detached || !this.#cardOrder.peek().includes(card)) release();
+		else (card.releases ??= []).push(release);
+	}
+
+	#releaseRows(card: SideCardView): void {
+		for (const release of card.releases ?? []) release();
+		card.releases = undefined;
+	}
+
 	/** Takes a card away. */
 	#dropCard(card: SideCardView): void {
+		this.#releaseRows(card);
 		if (card.block) {
 			this.ctx.shell.transcript.remove(card.block);
 			card.block = undefined;
@@ -1219,6 +1239,10 @@ export class BtwController {
 
 	/** Whether the composer now writes to `span`'s agent, in the session its messages were sent from. */
 	#composerShows(span: BtwSpan): boolean {
+		// A main-session approval takes a focused subagent's composer: its submissions steer main.
+		if (span.agentId !== undefined && this.ctx.approvalOwnsComposer) return false;
+		// A focused /btw note or tangent takes the composer's drafts.
+		if (this.#focus.peek() !== undefined || this.ctx.tangentFocus !== undefined) return false;
 		return (
 			this.ctx.focusedAgentId === span.agentId &&
 			this.#sessionManager.getSessionId() === span.sessionId &&
@@ -1233,11 +1257,14 @@ export class BtwController {
 			this.#restoredDrafts.add(message);
 			this.#unsentDrafts.push({ span, message });
 		}
-		this.#returnDrafts();
+		this.returnUnsentDrafts();
 	}
 
-	/** Puts the unsent messages due in this view back in front of the draft; a session left takes its messages along. */
-	#returnDrafts(): void {
+	/**
+	 * Puts the unsent messages whose recipient the composer now addresses back in front of the draft; a session
+	 * left takes its messages along. Call when the composer's recipient changes.
+	 */
+	returnUnsentDrafts(): void {
 		if (this.#unsentDrafts.length === 0) return;
 		const due: BtwSpanMessage[] = [];
 		this.#unsentDrafts = this.#unsentDrafts.filter(({ span, message }) => {
@@ -1355,14 +1382,14 @@ export class BtwController {
 	}
 
 	/**
-	 * Watches an aside turn's queued steer in its agent's session until that records it (`message_end`) or the user
-	 * takes it back (`queue_update` while neither queued nor recorded).
+	 * Marks an aside turn's queued steer once its agent's session records it, or once the user takes it back.
+	 * Returns how to report which: a session homed here is watched, a worker's home reports its own
+	 * (`onQueuedDelivery`; the messages here are copies).
 	 */
-	#watchAsideDelivery(span: BtwSpan, turnIndex: number, message: AgentMessage): void {
+	#watchAsideDelivery(span: BtwSpan, turnIndex: number, message: AgentMessage): (taken: boolean) => void {
 		const { session } = span;
-		// A worker's messages are copies here: neither its queue nor its events can be matched to this one.
-		if (!isLocalAgentSession(session)) return;
 		const finish = (taken: boolean): void => {
+			if (!this.#deliveries.has(message)) return;
 			this.#stopWatchingDelivery(message);
 			const prev = span.metaByTurn.get(turnIndex) ?? { autoSteer: true };
 			span.metaByTurn.set(turnIndex, {
@@ -1372,18 +1399,9 @@ export class BtwController {
 			});
 			this.#syncSpanCards(span);
 		};
-		const stop = session.subscribe(event => {
-			if (event.type === "message_end" && event.message === message) finish(true);
-			else if (event.type === "queue_update") {
-				// The session can take a message out and put it back in one go: inspect once it is done.
-				queueMicrotask(() => {
-					if (!this.#deliveries.has(message) || session.isQueuedMessage(message)) return;
-					// Recorded already: its `message_end` follows.
-					if (!session.messages.includes(message)) finish(false);
-				});
-			}
-		});
+		const stop = isLocalAgentSession(session) ? watchQueuedDelivery(session, message, finish) : () => {};
 		this.#deliveries.set(message, { sessionId: this.ctx.sessionManager.getSessionId(), stop });
+		return finish;
 	}
 
 	#stopWatchingDelivery(message: AgentMessage): void {
@@ -1569,6 +1587,8 @@ export class BtwController {
 		keywordSource?: string,
 	): Promise<void> {
 		const { session, sessionManager, agentId } = target;
+		// A worker's transcript gets copies of what it queued: an id in the details matches them to the card.
+		const deliveryId = inject && !isLocalAgentSession(session) ? Snowflake.next() : undefined;
 		if (isLocalAgentSession(session) && session.hasPendingDeferredExtensions) {
 			const generation = this.#generation;
 			const sessionId = sessionManager.getSessionId();
@@ -1596,6 +1616,7 @@ export class BtwController {
 					message.role === "user" || (message.role === "custom" && message.customType === BTW_INJECT_MESSAGE_TYPE),
 			);
 		const userBefore = lastUserMessage();
+		let delivered: ((taken: boolean) => void) | undefined;
 		const reclaim = (prompt: DroppedPrompt): void => {
 			reclaimed = true;
 			settle(false, prompt.reason);
@@ -1613,9 +1634,9 @@ export class BtwController {
 					onQueued?.(message);
 					const prev = span.metaByTurn.get(turnIndex) ?? { autoSteer: true };
 					span.metaByTurn.set(turnIndex, { ...prev, injected: message });
-					this.#watchAsideDelivery(span, turnIndex, message);
+					delivered = this.#watchAsideDelivery(span, turnIndex, message);
 					const card = span.turnCards.get(turnIndex);
-					if (card) showInAsideCard(message, () => this.#cardShown(card) || this.#returns(card));
+					if (card) this.#showRequestInCard(card, message);
 				}
 				// A held queue entry is not a refusal, nor receipt acceptance. Settled after the delivery
 				// watch starts, so a card whose request can still be withdrawn is not marked sent.
@@ -1643,9 +1664,16 @@ export class BtwController {
 						content: images?.length ? [{ type: "text", text }, ...images] : text,
 						display: true,
 						attribution: "user",
-						...(agentId === undefined ? {} : { details: { agent: agentId } }),
+						...(agentId === undefined
+							? {}
+							: { details: { agent: agentId, ...(deliveryId ? { delivery: deliveryId } : {}) } }),
 					},
-					{ ...delivery, queueChipText: text, keywordSource },
+					{
+						...delivery,
+						queueChipText: text,
+						keywordSource,
+						...(deliveryId ? { onQueuedDelivery: (taken: boolean) => delivered?.(taken) } : {}),
+					},
 				);
 			}
 			// A held queue entry can be admitted later. Only an unqueued refusal returns the draft.
@@ -1716,6 +1744,7 @@ export class BtwController {
 				if (card.sessionId !== this.#sessionManager.getSessionId()) this.#dropCard(card);
 				else {
 					card.detached = true;
+					this.#releaseRows(card);
 					this.#cards.delete(card.id);
 				}
 			}
@@ -2418,7 +2447,7 @@ export class BtwController {
 	 */
 	async placeNotes(): Promise<void> {
 		this.#restoreCards();
-		this.#returnDrafts();
+		this.returnUnsentDrafts();
 		if (!this.ctx.shell.native()) {
 			const request = this.#viewRequest;
 			if (request?.docks && request !== this.#docked && !this.#historyOverlay) this.#dock(request);

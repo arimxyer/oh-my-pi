@@ -1542,6 +1542,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#settledAgentEnd: AgentEndEvent | undefined;
 	/** A run is open: from its first `agent_start` until its `agent_end` (see {@link isRunActive}). */
 	#runActive = false;
+	/** An interrupt hit the open run and no loop has started since: its `agent_end` says `stopped`. */
+	#runStopped = false;
 	/** The open run's latest loop end; undefined while that loop is live or still routing. */
 	#loopEnd: LoopEnd | undefined;
 	/** Settles when the open run ends or is abandoned; see {@link waitForRunEnd}. */
@@ -6366,6 +6368,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			// so every subscriber sees it before the next loop.
 			if (this.#loopEnd) this.#pauseLoop(this.#loopEnd);
 			this.#loopEnd = undefined;
+			this.#runStopped = false;
 			this.#openRun();
 			this.#runEpoch++;
 			this.#maintenance.noteTurnStarted();
@@ -7851,8 +7854,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			return;
 		}
 		const end = this.#loopEnd;
+		const stopped = this.#runStopped;
 		this.#closeRun();
-		void this.#emitSessionEvent(end.event).catch(error =>
+		void this.#emitSessionEvent(stopped ? { ...end.event, stopped: true } : end.event).catch(error =>
 			logger.warn("agent_end session event emission failed", { error: String(error) }),
 		);
 		// A subscriber may queue input from `agent_end` itself (a collab guest's steer racing
@@ -7877,6 +7881,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** Close the open run; without a following `agent_end`, a transition or dispose abandons it. */
 	#closeRun(): void {
 		this.#runActive = false;
+		this.#runStopped = false;
 		if (this.backgroundLifecycle === "externalHost") this.#closePassiveDeliveries();
 		this.#loopEnd = undefined;
 		this.#emitRunState("idle");
@@ -14458,11 +14463,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			for (const notice of prependMessages) this.agent.steer(notice);
 			this.agent.steer(normalizedAppMessage);
 			// A /btw answer sent to main is new parent work: an open yield-to-ask must not park it.
-			if (
-				!options?.queueOnly &&
-				message.customType === BTW_INJECT_MESSAGE_TYPE &&
-				message.attribution === "user"
-			) {
+			if (!options?.queueOnly && message.customType === BTW_INJECT_MESSAGE_TYPE && message.attribution === "user") {
 				this.#recovery.cancelPendingYieldAsk();
 			}
 		}
@@ -15947,6 +15948,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		// every later background completion for the rest of the session. A paused run counts:
 		// stopping it ends the wait, so the jobs it awaited fold their results into context.
 		const pausedRun = this.#runActive && !this.isStreaming;
+		if (userInterrupt && this.#runActive) this.#runStopped = true;
 		if (userInterrupt && (this.isStreaming || this.agent.hasQueuedMessages() || pausedRun)) {
 			this.#advisors.autoResumeSuppressed = true;
 			// The post-turn unwind (`isStreaming` without a live loop) already settled its turn.

@@ -329,15 +329,33 @@ export function BtwToAgent(props: {
 
 /** `btw → main` messages a side card shows, each with whether the transcript has that card or puts it back. */
 const asideCards = new WeakMap<object, () => boolean>();
+/** By delivery id: a worker-thread agent's transcript gets copies of the message queued on it. */
+const asideDeliveries = new Map<string, () => boolean>();
 
-/** Records that `message` (a queued `btw → main` request) shows in a side card while `shown` holds. */
-export function showInAsideCard(message: object, shown: () => boolean): void {
-	asideCards.set(message, shown);
+function deliveryIdOf(message: object): string | undefined {
+	const { details } = message as { details?: { delivery?: unknown } };
+	return typeof details?.delivery === "string" ? details.delivery : undefined;
 }
 
-/** Whether a side card already shows `message`: main's transcript then draws nothing for it. */
+/**
+ * Records that `message` (a queued `btw → main` request) shows in a side card while `shown` holds. Returns the
+ * record's release, which the card's owner calls when the card leaves for good: a record matched by delivery id
+ * lives until then, one matched by `message` itself as long as the message.
+ */
+export function showInAsideCard(message: object, shown: () => boolean): () => void {
+	const id = deliveryIdOf(message);
+	if (id === undefined) {
+		asideCards.set(message, shown);
+		return () => {};
+	}
+	asideDeliveries.set(id, shown);
+	return () => void asideDeliveries.delete(id);
+}
+
+/** Whether a side card already shows `message`: its agent's transcript then draws nothing for it. */
 export function shownInAsideCard(message: object): boolean {
-	return asideCards.get(message)?.() ?? false;
+	const id = deliveryIdOf(message);
+	return (id === undefined ? asideCards.get(message) : asideDeliveries.get(id))?.() ?? false;
 }
 
 /**

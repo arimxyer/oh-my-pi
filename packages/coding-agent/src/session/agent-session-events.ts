@@ -23,7 +23,14 @@ import type { CacheWarmingRefreshEnd, CacheWarmingRefreshStart } from "./cache-w
  * the extension `agent_end` keep their per-loop `agent_end` shape (see `loop-end-wire.ts`).
  */
 export type AgentSessionEvent =
-	| AgentEvent
+	| Exclude<AgentEvent, { type: "agent_end" }>
+	| (Extract<AgentEvent, { type: "agent_end" }> & {
+			/**
+			 * A user or kill interrupt ended the run, also one that cut off only its wait: the last
+			 * reply can then look successful. Not carried on the wires.
+			 */
+			stopped?: true;
+	  })
 	| {
 			type: "agent_pause";
 			/** Messages of the model loop that stopped, as its `agent_end` would carry them. */

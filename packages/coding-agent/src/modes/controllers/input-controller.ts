@@ -431,7 +431,7 @@ export class InputController {
 	// one session can never run on a single Enter in another.
 	#armedBareCommand: { text: string; sessionId: string } | undefined;
 	/** The last Enter, while its message may become an aside: an empty Enter right after it calls `direct` to steer instead. */
-	#asideEnter: { readonly at: number; readonly direct: () => void } | undefined;
+	#asideEnter: { readonly at: number; readonly direct: () => void; readonly toRecipient: () => boolean } | undefined;
 	/** Settles when the last message held as a possible aside may go out; the next one waits for it, so they keep order. */
 	#asideHold: Promise<unknown> = Promise.resolve();
 	/** Image pastes not yet in the draft (clipboard reads, path loads); input meanwhile waits in {@link #heldInput}. */
@@ -1848,7 +1848,7 @@ export class InputController {
 			const asideEnter = this.#asideEnter;
 			this.#asideEnter = undefined;
 			if (
-				asideEnter &&
+				asideEnter?.toRecipient() &&
 				!text &&
 				!hasPendingImages &&
 				!richText?.length &&
@@ -2559,7 +2559,15 @@ export class InputController {
 	#holdForAside(): AsideHold {
 		const { promise, resolve } = Promise.withResolvers<void>();
 		this.#asideHold = Promise.all([Bun.sleep(DIRECT_DOUBLE_ENTER_MS), this.#asideHold]);
-		this.#asideEnter = { at: Date.now(), direct: resolve };
+		// A second Enter sent to another agent or conversation is that one's own empty Enter.
+		const recipient = this.#recipient();
+		const manager = recipient === this.ctx.session ? this.ctx.sessionManager : recipient.sessionManager;
+		const sessionId = manager.getSessionId();
+		this.#asideEnter = {
+			at: Date.now(),
+			direct: resolve,
+			toRecipient: () => this.#recipient() === recipient && manager.getSessionId() === sessionId,
+		};
 		return { held: this.#asideHold, pressed: promise };
 	}
 
@@ -2591,7 +2599,7 @@ export class InputController {
 			this.ctx.showStatus("The session changed: your message not sent", feedback.hint);
 			return true;
 		}
-		// Its card says it was not sent; the composer is the user's alone.
+		// The side controller gives it back to this recipient's editor.
 		if (outcome === "stopped") return true;
 		if (outcome === "aside" && session.isStreaming && !session.isCompacting) {
 			if (stage ? await stage.commit() : await this.ctx.askBtwWhileWorking(message)) return true;

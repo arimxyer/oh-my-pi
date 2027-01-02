@@ -3,7 +3,7 @@
 import { type Accessor, type JSXNode, signal } from "@oh-my-pi/pi-tui";
 import { formatThinkingForDisplay, hasDisplayableThinking } from "../../../session/transcript/thinking-display";
 import { type SideAnswerSecrets, sideMarkdown } from "./btw-answer";
-import "../../styles/messages/thinking";
+import "../../styles/messages/assistant";
 
 /** How the view shows thinking (reactive). */
 export interface SideThinkingDisplay {
@@ -65,6 +65,7 @@ export function SideThinking(props: {
 			collapsible
 			collapsed={view.collapsed(scope, live)}
 			onToggle={collapsed => view.fold(scope, collapsed)}
+			term={{ bodyOnly: true }}
 		>
 			<text key="head" spans={[{ s: "muted", t: live ? "Thinking…" : "Thought" }]} />
 			<md key="body" links={[]} {...sideMarkdown(props.text, props.obfuscator)} stream={live || undefined} />

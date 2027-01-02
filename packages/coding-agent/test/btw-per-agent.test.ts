@@ -17,6 +17,7 @@ import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manage
 import { Shell } from "@oh-my-pi/pi-coding-agent/ui/shell/index";
 import { TempDir, untilAborted } from "@oh-my-pi/pi-utils";
 import { type RichText, flattenRichText } from "@oh-my-pi/pi-wire";
+import { shownInAsideCard } from "../src/ui/transcript/btw-aside";
 import { DEFAULT_FIGURE_CELL } from "../src/ui/transcript/figures";
 import { agentsThreadService } from "../src/thread/services/agents";
 import { identityThreadService } from "../src/thread/services/identity";
@@ -125,6 +126,8 @@ describe("/btw and asides per agent, on real sessions with mock models", () => {
 		const composer = {
 			pendingImages: [],
 			pendingImageLinks: [],
+			pendingAudios: [],
+			pendingAudioLinks: [],
 			tabIdle: () => false,
 			richText: () => rich,
 			setRichText: (next: RichText) => {
@@ -154,8 +157,7 @@ describe("/btw and asides per agent, on real sessions with mock models", () => {
 		const controller = new BtwController(ctx as unknown as InteractiveModeContext);
 		controllers.push(controller);
 		main.session.subscribe(event => {
-			if (event.type === "agent_end" && !main.session.isRunActive)
-				controller.endWorkingSpan(runOutcome(event.messages.findLast(message => message.role === "assistant")));
+			if (event.type === "agent_end" && !main.session.isRunActive) controller.endWorkingSpan(runOutcome(event));
 		});
 		const view = async (id?: string, session: AgentViewSession = main.session) => {
 			ctx.focusedAgentId = id;
@@ -274,7 +276,7 @@ describe("/btw and asides per agent, on real sessions with mock models", () => {
 		expect(errors).toEqual([]);
 	});
 
-	it("leaves an undecided message on its card, unsent, when the subagent is interrupted", async () => {
+	it("gives an interrupted subagent's undecided message back once the editor addresses it again", async () => {
 		const [main, worker] = [rig("Main"), rig("Worker")];
 		await Promise.all([main.work(), worker.work()]);
 		const { controller, view, cards, draft } = host(main);
@@ -288,6 +290,7 @@ describe("/btw and asides per agent, on real sessions with mock models", () => {
 		await view("Worker", worker.session);
 		expect(cards()).toContain("check the footer");
 		expect(cards()).toContain("Not sent");
+		expect(draft()).toContain("check the footer");
 		expect(worker.session.messages.filter(message => message.role === "user")).toHaveLength(1);
 		await controller.flush();
 		const { sessionManager, sessionId } = worker.session;
@@ -337,10 +340,12 @@ describe("/btw and asides per agent, on real sessions with mock models", () => {
 		await view("Worker", worker.session);
 		expect(cards().match(/Not sent/g)).toHaveLength(2);
 		expect(cards()).toMatch(/FIRST.*SECOND/s);
+		expect(draft().join("")).toMatch(/FIRST.*SECOND/s);
 		await controller.flush();
 	});
 
-	it("steers a subagent homed on a worker thread through its mirror", async () => {
+	/** A working subagent `W1` homed on a worker thread, as main mirrors it; its model waits for the gate. */
+	async function threadWorker() {
 		const ready = Promise.withResolvers<AgentsProbe>();
 		const probeService: ThreadService = {
 			name: "agents-probe",
@@ -356,21 +361,54 @@ describe("/btw and asides per agent, on real sessions with mock models", () => {
 		const probe = await ready.promise;
 		await probe.open("W1", { gated: true });
 		const remote = mirrorOf(AgentRegistry.global().get("W1")!.session);
-		const main = rig("Main");
-		const { controller, view, errors } = host(main);
 		const running = remote.prompt("worker task");
 		await waitFor(() => remote.isStreaming);
+		return { probe, remote, running };
+	}
+
+	it("steers a subagent homed on a worker thread through its mirror", async () => {
+		const { probe, remote, running } = await threadWorker();
+		const main = rig("Main");
+		const { controller, view, cards, errors } = host(main);
 		await view("W1", remote);
 		// The fixture's side model passes every message on as `Check the footer.`
 		expect(await controller.askWhileWorking(said("also check the footer"))).toBe(true);
 		await waitFor(() => remote.getQueuedMessages().steering.length === 1);
+		// Queued on the worker is not delivered: the user can still take it back.
+		expect(cards()).not.toContain("Passed to the agent");
 		await probe.openGate();
 		await running;
 		await waitFor(() =>
 			remote.messages.some(message => message.role === "custom" && message.content === "Check the footer."),
 		);
+		// Its card shows the request: the transcript's copy of the delivered message draws no second row.
+		const delivered = remote.messages.find(message => message.role === "custom")!;
+		expect(shownInAsideCard(delivered)).toBe(true);
+		// The run's end folds the card: unfolded, it says the agent took the request.
+		await waitFor(() => cards().includes("expand"));
+		expect(controller.handleFoldKey()).toBe(true);
+		await waitFor(() => cards().includes("Passed to the agent"));
 		await controller.flush();
 		expect(main.session.messages).toEqual([]);
 		expect(errors).toEqual([]);
+		// The session ends: the card gives up its record, though its block is still on screen.
+		await controller.dispose();
+		expect(shownInAsideCard(delivered)).toBe(false);
+	});
+
+	it("marks a steer withdrawn from a worker-thread subagent's queue as back in the editor", async () => {
+		const { probe, remote, running } = await threadWorker();
+		const { controller, view, cards } = host(rig("Main"));
+		await view("W1", remote);
+		expect(await controller.askWhileWorking(said("also check the footer"))).toBe(true);
+		await waitFor(() => remote.getQueuedMessages().steering.length === 1);
+
+		await remote.withdrawQueuedInput();
+
+		await waitFor(() => cards().includes("Back in the editor"));
+		expect(cards()).not.toContain("Passed to the agent");
+		await probe.openGate();
+		await running;
+		await controller.flush();
 	});
 });

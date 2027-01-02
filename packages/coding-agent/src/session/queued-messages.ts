@@ -3,6 +3,7 @@ import type { AssistantMessage, ImageContent } from "@oh-my-pi/pi-ai";
 import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { expandUnwrappedPastes, legacyTextToRichText, readMessageAudios, richTextToPlainCopy } from "../atoms";
 import { MAGIC_KEYWORDS } from "../modes/magic-keywords";
+import type { AgentSession } from "./agent-session";
 import type { RestoredQueuedMessage } from "./agent-session-types";
 import { type CustomMessage, readQueueChipText, SKILL_PROMPT_MESSAGE_TYPE, type SkillPromptDetails } from "./messages";
 
@@ -25,6 +26,40 @@ function queuedImageContent(message: AgentMessage): ImageContent[] | undefined {
 		}
 	}
 	return images.length > 0 ? images : undefined;
+}
+
+/**
+ * Reports once what became of `message`, just queued on `session`: true when the transcript records it
+ * (`message_end`), false when it leaves the queues without (`queue_update` while neither queued nor recorded).
+ * Returns the stop function.
+ */
+export function watchQueuedDelivery(
+	session: Pick<AgentSession, "subscribe" | "isQueuedMessage" | "messages">,
+	message: AgentMessage,
+	settle: (taken: boolean) => void,
+): () => void {
+	let watching = true;
+	const finish = (taken: boolean): void => {
+		if (!watching) return;
+		stop();
+		settle(taken);
+	};
+	const unsubscribe = session.subscribe(event => {
+		if (event.type === "message_end" && event.message === message) finish(true);
+		else if (event.type === "queue_update") {
+			// The session can take a message out and put it back in one go: inspect once it is done.
+			queueMicrotask(() => {
+				if (!watching || session.isQueuedMessage(message)) return;
+				// Recorded already: its `message_end` follows.
+				if (!session.messages.includes(message)) finish(false);
+			});
+		}
+	});
+	const stop = (): void => {
+		watching = false;
+		unsubscribe();
+	};
+	return stop;
 }
 
 /** Whether a queued message should render in the queue UI. */

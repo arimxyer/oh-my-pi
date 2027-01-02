@@ -662,6 +662,12 @@ export type CustomPromptOptions = Pick<
 	keywordSource?: string;
 	queueChipText?: string;
 	queueOnly?: boolean;
+	/**
+	 * For a session homed on another thread, whose queued messages are copies here: its home calls this once
+	 * the queued message reaches the transcript (true) or leaves the queue without (false). In-process
+	 * callers watch the message themselves (`watchQueuedDelivery`).
+	 */
+	onQueuedDelivery?: (taken: boolean) => void;
 };
 
 /** Payload for {@link AgentSession.setPromptDropped}: a user prompt cancelled

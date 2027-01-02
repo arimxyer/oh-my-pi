@@ -6,6 +6,7 @@ import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import { ASYNC_RESULT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
+import { USER_INTERRUPT_LABEL } from "@oh-my-pi/pi-coding-agent/session/messages";
 import { TAN_RESULT_MESSAGE_TYPE } from "@oh-my-pi/pi-coding-agent/session/transcript/messages";
 import { useSessionHarness } from "./helpers/agent-session-8";
 
@@ -323,6 +324,21 @@ describe("AgentSession run held open by a child agent or an owned job", () => {
 		expect(modelCalls).toBe(1);
 		expect(session.isRunActive).toBe(false);
 		expect(runEvents).toEqual(["pause:true", "end"]);
+	});
+
+	it("reports a Stop that cut off only the wait, though the run's last reply succeeded", async () => {
+		const ends: boolean[] = [];
+		session.subscribe(event => {
+			if (event.type === "agent_end") ends.push(event.stopped === true);
+		});
+		registerOpenJob("bash", "run the gate", {});
+		await promptUntilIdle("Start the gate, then stop");
+		expect(session.isRunActive).toBe(true);
+
+		await session.abort({ reason: USER_INTERRUPT_LABEL });
+		await session.waitForRunEnd();
+
+		expect(ends).toEqual([true]);
 	});
 
 	it("ends the paused run when the shell job it waited on is retired", async () => {

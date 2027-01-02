@@ -37,7 +37,10 @@ export function toWireEvent(event: AgentSessionEvent): WireSessionEvent {
 			...(event.awaiting ? { awaitingAsyncWork: true } : {}),
 		};
 	}
-	if (event.type === "agent_end") return { ...event, isTerminal: true, yielded: true };
+	if (event.type === "agent_end") {
+		const { stopped: _, ...end } = event;
+		return { ...end, isTerminal: true, yielded: true };
+	}
 	return event;
 }
 

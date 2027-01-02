@@ -84,6 +84,20 @@ describe("Enter while main works", () => {
 			expect(t.session.prompt.mock.calls[0]![0]).toBe("for main");
 		});
 
+		it("leaves a subagent's held aside alone when the second Enter is main's", async () => {
+			const t = focused(true);
+			const first = t.submit("check the footer");
+			// Back on main, whose queued input an empty Enter sends now.
+			Object.defineProperty(t.ctx, "focusedAgentId", { value: undefined, configurable: true });
+			Object.defineProperty(t.ctx, "viewSession", { value: t.ctx.session, configurable: true });
+			Object.assign(t.session, { hasInterruptibleInput: true });
+			await t.submit("");
+			expect(t.session.abort).toHaveBeenCalledTimes(1);
+			await first;
+			// The worker's message was not forced into a direct steer.
+			expect(t.prompt).not.toHaveBeenCalled();
+		});
+
 		it("steers the subagent on a quick second Enter, with steer, and when it is idle", async () => {
 			const quick = focused(true);
 			const first = quick.submit("check the footer");
